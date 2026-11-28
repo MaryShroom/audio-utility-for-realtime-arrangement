@@ -2,6 +2,10 @@
 // External Libraries
 #include <alsa/asoundlib.h>
 
+// Internal Libraries
+#include "AlsaOutput.hpp"
+#include "SineOscillator.hpp"
+
 // CPP Libraries
 #include <iostream>
 #include <algorithm>

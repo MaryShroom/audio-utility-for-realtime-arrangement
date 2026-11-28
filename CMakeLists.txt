@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(DAWG VERSION 0.1.0 LANGUAGES CXX)
+project(AURA VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,10 @@ find_package(ALSA REQUIRED)
 
 add_executable(aura
     src/main.cpp
+    src/AlsaOutput.cpp
+    src/SineOscillator.cpp
 )
 
+target_include_directories(aura PRIVATE include)
 target_link_libraries(aura PRIVATE ALSA::ALSA)
 target_compile_options(aura PRIVATE -Wall -Wextra -Wpedantic)
