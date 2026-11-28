@@ -1,4 +1,5 @@
 # Audio Utility for Realtime Arrangement
+A Digital Audio Workstation
 
 ## Development Tools
 ### Ubuntu 24.04
