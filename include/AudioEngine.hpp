@@ -8,6 +8,7 @@
 #include <functional>
 #include <span>
 #include <thread>
+#include <mutex>
 
 // Callback receives an interleaved sample span and the frame count to fill.
 // Keep this real-time safe: no heap allocations or locks inside the callback.
@@ -23,7 +24,7 @@ public:
     AudioEngine(const AudioEngine&) = delete;
     AudioEngine& operator=(const AudioEngine&) = delete;
 
-    // Allow moving ownership
+    // Disable moving (owns std::thread and std::mutex)
     AudioEngine(AudioEngine&&) = delete;
     AudioEngine& operator=(AudioEngine&&) = delete;
 
@@ -37,12 +38,14 @@ public:
     snd_pcm_uframes_t periodFrames() const noexcept { return periodFrames_; }
 
 private:
+    void stopLocked();
     void audioThreadLoop();
 
     AlsaOutput output_;
     snd_pcm_uframes_t periodFrames_ = 512;
     AudioProcessCallback callback_;
 
+    std::mutex controlMutex_;
     std::atomic<bool> running_{false};
     std::thread audioThread_;
 };

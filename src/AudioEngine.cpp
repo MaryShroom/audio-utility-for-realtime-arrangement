@@ -4,6 +4,7 @@
 #include <iostream>
 #include <utility>
 #include <vector>
+#include <algorithm>
 
 AudioEngine::AudioEngine(const AudioConfig& config, snd_pcm_uframes_t periodFrames)
     : output_(config), periodFrames_(periodFrames) {}
@@ -13,21 +14,26 @@ AudioEngine::~AudioEngine() {
 }
 
 void AudioEngine::setCallback(AudioProcessCallback callback) {
-    if (running_.load(std::memory_order_acquire)) stop();
+    std::lock_guard<std::mutex> lock(controlMutex_);
+    if (running_.load(std::memory_order_acquire) || audioThread_.joinable()) stopLocked();
     callback_ = std::move(callback);
 }
 
 void AudioEngine::start() {
-    if (running_.exchange(true, std::memory_order_acq_rel)) return; // Already running
+    std::lock_guard<std::mutex> lock(controlMutex_);
+    if (running_.load(std::memory_order_acquire)) return; // Already running
+    if (audioThread_.joinable()) audioThread_.join(); // Cleanup thread if audioThreadLoop exited early on error
+    running_.store(true, std::memory_order_release);
     audioThread_ = std::thread(&AudioEngine::audioThreadLoop, this);
 }
 
 void AudioEngine::stop() {
-    if (!running_.exchange(false, std::memory_order_acq_rel)) {
-        if (audioThread_.joinable()) audioThread_.join();
-        return;
-    }
+    std::lock_guard<std::mutex> lock(controlMutex_);
+    stopLocked();
+}
 
+void AudioEngine::stopLocked() {
+    running_.store(false, std::memory_order_release);
     if (audioThread_.joinable()) audioThread_.join();
 }
 
@@ -36,7 +42,7 @@ void AudioEngine::audioThreadLoop() {
     // Pre-allocated outside the real-time write loop to avoid heap allocations
     std::vector<float> interleavedBuffer(static_cast<std::size_t>(periodFrames_) * numChannels, 0.0f);
 
-    // Audio synthesis & playback loop
+    // Audio synthesis & playback loop strictly lock-free
     while (running_.load(std::memory_order_acquire)) {
         std::span<float> bufferSpan(interleavedBuffer);
 
