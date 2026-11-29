@@ -30,8 +30,8 @@ public:
     unsigned int channels() const noexcept { return channels_; }
 
     snd_pcm_sframes_t writeFrames(std::span<const float> interleavedSamples, snd_pcm_uframes_t frames);
-    void recoverUnderrun();
-    void drain();
+    int recoverUnderrun();
+    int drain();
 
 private:
     snd_pcm_t* handle_ = nullptr;

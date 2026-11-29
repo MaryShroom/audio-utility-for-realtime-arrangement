@@ -1,8 +1,9 @@
 #include "AlsaOutput.hpp"
 
-#include <iostream>
+#include <cerrno>
 #include <stdexcept>
 #include <utility>
+#include <string>
 
 AlsaOutput::AlsaOutput(const AudioConfig& config)
     : actualSampleRate_(config.sampleRate), channels_(config.channels) {
@@ -53,13 +54,20 @@ AlsaOutput& AlsaOutput::operator=(AlsaOutput&& other) noexcept {
 
 snd_pcm_sframes_t AlsaOutput::writeFrames(std::span<const float> interleavedSamples, snd_pcm_uframes_t frames) {
     if (handle_ == nullptr) return -ENODEV;
+
+    const std::size_t requiredSamples = static_cast<std::size_t>(frames) * channels_;
+
+    if (interleavedSamples.size() < requiredSamples) return -EINVAL;
+
     return snd_pcm_writei(handle_, interleavedSamples.data(), frames);
 }
 
-void AlsaOutput::recoverUnderrun() {
-    if (handle_ != nullptr) snd_pcm_prepare(handle_);
+int AlsaOutput::recoverUnderrun() {
+    if (handle_ == nullptr) return -ENODEV;
+    return snd_pcm_prepare(handle_);
 }
 
-void AlsaOutput::drain() {
-    if (handle_ != nullptr) snd_pcm_drain(handle_);
+int AlsaOutput::drain() {
+    if (handle_ == nullptr) return -ENODEV;
+    return snd_pcm_drain(handle_);
 }
