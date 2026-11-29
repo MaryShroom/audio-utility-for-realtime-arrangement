@@ -11,7 +11,7 @@ add_executable(aura
     src/main.cpp
     src/AlsaOutput.cpp
     src/AudioEngine.cpp
-    src/SineOscillator.cpp
+    src/Oscillator.cpp
 )
 
 target_include_directories(aura PRIVATE include)

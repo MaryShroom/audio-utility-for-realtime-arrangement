@@ -1,7 +1,7 @@
 // Audio Utility for Realtime Arrangement
 // Internal Libraries
 #include "AudioEngine.hpp"
-#include "SineOscillator.hpp"
+#include "Oscillator.hpp"
 
 // CPP Libraries
 #include <iostream>
@@ -23,12 +23,14 @@ int main() {
         };
 
         AudioEngine engine(config, 512);
-        SineOscillator osc(440.0f, static_cast<float>(engine.sampleRate()), 0.2f);
+        Oscillator osc(440.0f, static_cast<float>(engine.sampleRate()), 0.2f, Waveform::Sawtooth);
 
         const unsigned int channels = engine.channels();
         std::vector<float> monoScratch(engine.periodFrames(), 0.0f);
 
         engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
+            if (channels == 0 || frames > interleavedSamples.size() / channels) return;
+
             std::span<float> monoSlice(monoScratch.data(), frames);
             osc.fillBuffer(monoSlice);
 
@@ -36,12 +38,11 @@ int main() {
             for (snd_pcm_uframes_t frame = 0; frame < frames; ++frame) {
                 const float sample = monoSlice[frame];
                 for (unsigned int ch = 0; ch < channels; ++ch)
-                    if (frames > interleavedSamples.size() / channels)
-                        interleavedSamples[static_cast<std::size_t>(frame) * channels + ch] = sample;
+                    interleavedSamples[static_cast<std::size_t>(frame) * channels + ch] = sample;
             }
         });
 
-        std::cout << "Playing 440 hz sine wave on audio engine thread...\n";
+        std::cout << "Playing 440 hz sawtooth wave on audio engine thread...\n";
         engine.start();
 
         std::this_thread::sleep_for(std::chrono::seconds(2));
