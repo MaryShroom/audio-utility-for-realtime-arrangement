@@ -1,6 +1,6 @@
 // Audio Utility for Realtime Arrangement
 // Internal Libraries
-#include "AlsaOutput.hpp"
+#include "AudioEngine.hpp"
 #include "SineOscillator.hpp"
 
 // CPP Libraries
@@ -8,9 +8,9 @@
 #include <cstddef>
 #include <stdexcept>
 #include <vector>
-#include <algorithm>
-#include <cerrno>
 #include <span>
+#include <chrono>
+#include <thread>
 
 int main() {
     try {
@@ -22,64 +22,30 @@ int main() {
             .latencyUs = 50000
         };
 
-        AlsaOutput audioOut(config);
-        SineOscillator osc(440.0f, static_cast<float>(audioOut.sampleRate()), 0.2f);
+        AudioEngine engine(config, 512);
+        SineOscillator osc(440.0f, static_cast<float>(engine.sampleRate()), 0.2f);
 
-        constexpr snd_pcm_uframes_t periodFrames = 512;
-        constexpr float durationSeconds = 2.0f;
+        const unsigned int channels = engine.channels();
+        std::vector<float> monoScratch(engine.periodFrames(), 0.0f);
 
-        const unsigned int channels = audioOut.channels();
-        std::vector<float> monoBuffer(periodFrames, 0.0f);
-        std::vector<float> interleavedBuffer(static_cast<std::size_t>(periodFrames) * channels, 0.0f);
-
-        const std::size_t totalFrames = static_cast<std::size_t>(durationSeconds * static_cast<float>(audioOut.sampleRate()));
-        std::size_t framesWritten = 0;
-
-        std::cout << "Playing 400 hz sine wave...\n";
-
-        // Audio synthesis & playback loop
-        while (framesWritten < totalFrames) {
-            const std::size_t remainingFrames = totalFrames - framesWritten;
-            const auto framesToWrite = static_cast<snd_pcm_uframes_t>(std::min<std::size_t>(periodFrames, remainingFrames));
-
-            std::span<float> activeMono(monoBuffer.data(), framesToWrite);
-            osc.fillBuffer(activeMono);
+        engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
+            std::span<float> monoSlice(monoScratch.data(), frames);
+            osc.fillBuffer(monoSlice);
 
             // Copy mono samples into interleaved stereo channels
-            for (snd_pcm_uframes_t frame = 0; frame < framesToWrite; ++frame) {
-                const float s = activeMono[frame];
-                for (unsigned int ch = 0; ch < audioOut.channels(); ++ch)
-                    interleavedBuffer[static_cast<std::size_t>(frame) * channels + ch] = s;
+            for (snd_pcm_uframes_t frame = 0; frame < frames; ++frame) {
+                const float sample = monoSlice[frame];
+                for (unsigned int ch = 0; ch < channels; ++ch)
+                    interleavedSamples[static_cast<std::size_t>(frame) * channels + ch] = sample;
             }
+        });
 
-            // Write audio frames to ALSA
-            const snd_pcm_sframes_t result = audioOut.writeFrames(interleavedBuffer, framesToWrite);
-            if (result == -EPIPE) {
-                // Buffer underrun occured. recover and keep going
-                std::cerr << "ALSA underrun (-EPIPE), recovering...\n";
-                const int recErr = audioOut.recoverUnderrun();
-                if (recErr < 0) {
-                    std::cerr << "ALSA prepare failed: " << snd_strerror(recErr) << "\n";
-                    break;
-                }
-            } else if (result == -ESTRPIPE) {
-                std::cerr << "ALSA stream suspended (-ESTRPIPE), recovering...\n";
-                const int recErr = audioOut.recoverSuspended();
-                if (recErr < 0) {
-                    std::cerr << "ALSA resume/prepare failed: " << snd_strerror(recErr) << "\n";
-                    break;
-                }
-            } else if (result < 0) {
-                std::cerr << "ALSA write error: " << snd_strerror(static_cast<int>(result)) << "\n";
-                break;
-            } else {
-                framesWritten += static_cast<std::size_t>(result);
-            }
-        }
+        std::cout << "Playing 400 hz sine wave on audio engine thread...\n";
+        engine.start();
 
-        // Drain remaining buffered audio and cleanup
-        const int drainErr = audioOut.drain();
-        if (drainErr < 0) std::cerr << "ALSA drain warning: " << snd_strerror(drainErr) << "\n";
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+
+        engine.stop();
         std::cout << "Closed cleanly.\n";
     } catch (const std::exception& ex) {
         std::cerr << "Error: " << ex.what() << "\n";

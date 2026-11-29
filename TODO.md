@@ -12,9 +12,9 @@
 - [x] **Audio Backend Connection**
   - [x] Wrap ALSA PCM output stream in an RAII class (`AlsaOutput`)
   - [x] Handle ALSA buffer underruns (`-EPIPE`) gracefully
-- [ ] **Sample Rate & Buffer Loop / Callback**
+- [x] **Sample Rate & Buffer Loop / Callback**
   - [x] Configure sample rate (`48000` Hz), stereo channels, and frame-based period buffers
-  - [ ] Refactor blocking write loop into a dedicated audio engine thread / callback abstraction
+  - [x] Refactor blocking write loop into a dedicated audio engine thread / callback abstraction
 - [ ] **Basic Oscillators**
   - [x] Implement `SineOscillator`
   - [ ] Add `SquareOscillator`, `SawtoothOscillator`, and `TriangleOscillator` (or a unified `Oscillator` base/waveform enum)

@@ -10,6 +10,7 @@ find_package(ALSA REQUIRED)
 add_executable(aura
     src/main.cpp
     src/AlsaOutput.cpp
+    src/AudioEngine.cpp
     src/SineOscillator.cpp
 )
 
