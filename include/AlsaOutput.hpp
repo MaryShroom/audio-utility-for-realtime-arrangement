@@ -31,6 +31,7 @@ public:
 
     snd_pcm_sframes_t writeFrames(std::span<const float> interleavedSamples, snd_pcm_uframes_t frames);
     int recoverUnderrun();
+    int recoverSuspended();
     int drain();
 
 private:

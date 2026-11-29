@@ -64,7 +64,7 @@ int main() {
                 }
             } else if (result == -ESTRPIPE) {
                 std::cerr << "ALSA stream suspended (-ESTRPIPE), recovering...\n";
-                const int recErr = audioOut.recoverUnderrun();
+                const int recErr = audioOut.recoverSuspended();
                 if (recErr < 0) {
                     std::cerr << "ALSA resume/prepare failed: " << snd_strerror(recErr) << "\n";
                     break;

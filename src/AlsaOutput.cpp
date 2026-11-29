@@ -67,6 +67,22 @@ int AlsaOutput::recoverUnderrun() {
     return snd_pcm_prepare(handle_);
 }
 
+int AlsaOutput::recoverSuspended() {
+    if (handle_ == nullptr) return -ENODEV;
+
+    int err = snd_pcm_resume(handle_);
+    if (err == -EAGAIN) {
+        // Driver is still waking up, wait few moments and retry once
+        snd_pcm_wait(handle_, 100);
+        err = snd_pcm_resume(handle_);
+    }
+
+    // Fallback for driver/hardware that don't support snd_pcm_resume (-ENOSYS)
+    if (err < 0) err = snd_pcm_prepare(handle_);
+
+    return err;
+}
+
 int AlsaOutput::drain() {
     if (handle_ == nullptr) return -ENODEV;
     return snd_pcm_drain(handle_);
