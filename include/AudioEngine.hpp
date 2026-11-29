@@ -18,7 +18,7 @@ using AudioProcessCallback =
 class AudioEngine {
 public:
     AudioEngine(const AudioConfig& config, snd_pcm_uframes_t periodFrames = 512);
-    ~AudioEngine();
+    ~AudioEngine() noexcept;
 
     // Disable copying
     AudioEngine(const AudioEngine&) = delete;
@@ -33,6 +33,9 @@ public:
     void stop();
 
     bool isRunning() const noexcept { return running_.load(std::memory_order_acquire); }
+    int lastError() const noexcept { return lastError_.load(std::memory_order_acquire); }
+    void clearLastError() noexcept { lastError_.store(0, std::memory_order_release); }
+
     unsigned int sampleRate() const noexcept { return output_.sampleRate(); }
     unsigned int channels() const noexcept { return output_.channels(); }
     snd_pcm_uframes_t periodFrames() const noexcept { return periodFrames_; }
@@ -47,5 +50,6 @@ private:
 
     std::mutex controlMutex_;
     std::atomic<bool> running_{false};
+    std::atomic<int> lastError_{0};
     std::thread audioThread_;
 };

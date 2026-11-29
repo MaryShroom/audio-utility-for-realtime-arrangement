@@ -29,7 +29,7 @@ AlsaOutput::AlsaOutput(const AudioConfig& config)
     };
 }
 
-AlsaOutput::~AlsaOutput() {
+AlsaOutput::~AlsaOutput() noexcept {
     if (handle_ != nullptr) {
         snd_pcm_close(handle_);
         handle_ = nullptr;

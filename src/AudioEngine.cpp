@@ -1,16 +1,23 @@
 #include "AudioEngine.hpp"
 
 #include <cerrno>
-#include <iostream>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 #include <algorithm>
 
 AudioEngine::AudioEngine(const AudioConfig& config, snd_pcm_uframes_t periodFrames)
-    : output_(config), periodFrames_(periodFrames) {}
+    : output_(config), periodFrames_(periodFrames) {
+    if (periodFrames_ == 0) throw std::invalid_argument("periodFrames must be greater than zero");
+    if (output_.channels() == 0) throw std::invalid_argument("AudioConfig channels must be greater than zero");
+}
 
-AudioEngine::~AudioEngine() {
-    stop();
+AudioEngine::~AudioEngine() noexcept {
+    try {
+        stop();
+    } catch (...) {
+        // Never allow exceptions to escape a destructor
+    }
 }
 
 void AudioEngine::setCallback(AudioProcessCallback callback) {
@@ -23,6 +30,7 @@ void AudioEngine::start() {
     std::lock_guard<std::mutex> lock(controlMutex_);
     if (running_.load(std::memory_order_acquire)) return; // Already running
     if (audioThread_.joinable()) audioThread_.join(); // Cleanup thread if audioThreadLoop exited early on error
+    lastError_.store(0, std::memory_order_release);
     running_.store(true, std::memory_order_release);
     audioThread_ = std::thread(&AudioEngine::audioThreadLoop, this);
 }
@@ -42,12 +50,18 @@ void AudioEngine::audioThreadLoop() {
     // Pre-allocated outside the real-time write loop to avoid heap allocations
     std::vector<float> interleavedBuffer(static_cast<std::size_t>(periodFrames_) * numChannels, 0.0f);
 
-    // Audio synthesis & playback loop strictly lock-free
+    // Audio synthesis & playback loop strictly lock-free and I/O-free
     while (running_.load(std::memory_order_acquire)) {
         std::span<float> bufferSpan(interleavedBuffer);
 
         if (callback_) {
-            callback_(bufferSpan, periodFrames_);
+            try {
+                callback_(bufferSpan, periodFrames_);
+            } catch (...) {
+                lastError_.store(-ECANCELED, std::memory_order_release);
+                running_.store(false, std::memory_order_release);
+                break;
+            }
         } else {
             std::fill(bufferSpan.begin(), bufferSpan.end(), 0.0f);
         }
@@ -62,24 +76,22 @@ void AudioEngine::audioThreadLoop() {
             const snd_pcm_sframes_t result = output_.writeFrames(slice, remaining);
             if (result == -EPIPE) {
                 // Buffer underrun occured. recover and keep going
-                std::cerr << "ALSA underrun (-EPIPE), recovering...\n";
                 const int recErr = output_.recoverUnderrun();
                 if (recErr < 0) {
-                    std::cerr << "ALSA prepare failed: " << snd_strerror(recErr) << "\n";
+                    lastError_.store(recErr, std::memory_order_release);
                     running_.store(false, std::memory_order_release);
                     break;
                 }
             } else if (result == -ESTRPIPE) {
                 // Device/hardware sleep occured. recover and keep going
-                std::cerr << "ALSA stream suspended (-ESTRPIPE), recovering...\n";
                 const int recErr = output_.recoverSuspended();
                 if (recErr < 0) {
-                    std::cerr << "ALSA resume/prepare failed: " << snd_strerror(recErr) << "\n";
+                    lastError_.store(recErr, std::memory_order_release);
                     running_.store(false, std::memory_order_release);
                     break;
                 }
             } else if (result < 0) {
-                std::cerr << "ALSA write error: " << snd_strerror(static_cast<int>(result)) << "\n";
+                lastError_.store(static_cast<int>(result), std::memory_order_release);
                 running_.store(false, std::memory_order_release);
                 break;
             } else {
@@ -89,5 +101,6 @@ void AudioEngine::audioThreadLoop() {
     }
 
     const int drainErr = output_.drain();
-    if (drainErr < 0) std::cerr << "ALSA drain warning: " << snd_strerror(drainErr) << "\n";
+    if (drainErr < 0 && lastError_.load(std::memory_order_acquire) == 0)
+        lastError_.store(drainErr, std::memory_order_release);
 }

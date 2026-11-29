@@ -36,16 +36,20 @@ int main() {
             for (snd_pcm_uframes_t frame = 0; frame < frames; ++frame) {
                 const float sample = monoSlice[frame];
                 for (unsigned int ch = 0; ch < channels; ++ch)
-                    interleavedSamples[static_cast<std::size_t>(frame) * channels + ch] = sample;
+                    if (frames > interleavedSamples.size() / channels)
+                        interleavedSamples[static_cast<std::size_t>(frame) * channels + ch] = sample;
             }
         });
 
-        std::cout << "Playing 400 hz sine wave on audio engine thread...\n";
+        std::cout << "Playing 440 hz sine wave on audio engine thread...\n";
         engine.start();
 
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
         engine.stop();
+        if (const int err = engine.lastError(); err < 0)
+            std::cerr << "Audio engine error: " << snd_strerror(err) << '\n';
+
         std::cout << "Closed cleanly.\n";
     } catch (const std::exception& ex) {
         std::cerr << "Error: " << ex.what() << "\n";

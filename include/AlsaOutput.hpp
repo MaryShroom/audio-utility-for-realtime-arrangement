@@ -16,7 +16,7 @@ struct AudioConfig {
 class AlsaOutput {
 public:
     explicit AlsaOutput(const AudioConfig& config);
-    ~AlsaOutput();
+    ~AlsaOutput() noexcept;
 
     // Disable copying
     AlsaOutput(const AlsaOutput&) = delete;
