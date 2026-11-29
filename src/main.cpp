@@ -47,6 +47,10 @@ int main() {
 
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
+        osc.setFreq(660.0f);
+        osc.setWaveform(Waveform::Triangle);
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+
         engine.stop();
         if (const int err = engine.lastError(); err < 0)
             std::cerr << "Audio engine error: " << snd_strerror(err) << '\n';

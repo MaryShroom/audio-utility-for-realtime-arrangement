@@ -17,7 +17,7 @@
   - [x] Refactor blocking write loop into a dedicated audio engine thread / callback abstraction
 - [ ] **Basic Oscillators**
   - [x] Implement `SineOscillator`
-  - [ ] Add `SquareOscillator`, `SawtoothOscillator`, and `TriangleOscillator` (or a unified `Oscillator` base/waveform enum)
+  - [x] Add `SquareOscillator`, `SawtoothOscillator`, and `TriangleOscillator` (or a unified `Oscillator` base/waveform enum)
 - [ ] **Master Gain & Clipping Protection**
   - [x] Clamp sample output to `[-1.0f, 1.0f]`
   - [ ] Add a dedicated master gain / limiter stage before writing to ALSA
