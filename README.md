@@ -23,6 +23,15 @@ cmake -B build_debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build_debug
 ```
 
+### Debug with AddressSanitizer + UndefinedBehaviorSanitizer Build
+
+``` bash
+cmake -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+cmake --build build-asan
+```
+
 ### Release Build
 
 ``` bash
@@ -35,6 +44,9 @@ cmake --build build_release
 ``` bash
 # Debug Build
 ./build_debug/aura
+
+# Debug with AddressSanitizer + UndefinedBehaviorSanitizer Build
+./build-asan/aura
 
 # Release Build
 ./build_release/aura
