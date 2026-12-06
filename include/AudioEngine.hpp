@@ -32,6 +32,9 @@ public:
     void start();
     void stop();
 
+    void setMasterGain(float gain) noexcept;
+    float masterGain() const noexcept;
+
     bool isRunning() const noexcept { return running_.load(std::memory_order_acquire); }
     int lastError() const noexcept { return lastError_.load(std::memory_order_acquire); }
     void clearLastError() noexcept { lastError_.store(0, std::memory_order_release); }
@@ -43,6 +46,8 @@ public:
 private:
     void stopLocked();
     void audioThreadLoop();
+    void applyMasterStage(std::span<float> interleavedSamples, float& smoothedGain) const noexcept;
+
 
     AlsaOutput output_;
     snd_pcm_uframes_t periodFrames_ = 512;
@@ -51,5 +56,6 @@ private:
     std::mutex controlMutex_;
     std::atomic<bool> running_{false};
     std::atomic<int> lastError_{0};
+    std::atomic<float> masterGain_{0.8f};
     std::thread audioThread_;
 };

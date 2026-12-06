@@ -5,6 +5,26 @@
 #include <utility>
 #include <vector>
 #include <algorithm>
+#include <cmath>
+
+namespace {
+constexpr float kMaxMasterGain = 2.0f;
+constexpr float kLimiterThreshold = 0.9f;
+
+inline float limitSample(float x) noexcept {
+    // Pass low/moderate signals linearly; softly compress peaks above threshold
+    const float absX = std::abs(x);
+    if (absX <= kLimiterThreshold) {
+        return x;
+    }
+
+    const float sign = (x >= 0.0f) ? 1.0f : -1.0f;
+    const float excess = absX - kLimiterThreshold;
+    const float headroom = 1.0f - kLimiterThreshold;
+    const float compressed = kLimiterThreshold + headroom * std::tanh(excess / headroom);
+    return std::clamp(sign * compressed, -1.0f, 1.0f);
+}
+} // namespace
 
 AudioEngine::AudioEngine(const AudioConfig& config, snd_pcm_uframes_t periodFrames)
     : output_(config), periodFrames_(periodFrames) {
@@ -45,10 +65,32 @@ void AudioEngine::stopLocked() {
     if (audioThread_.joinable()) audioThread_.join();
 }
 
+void AudioEngine::setMasterGain(float gain) noexcept {
+    const float clamped = std::clamp(gain, 0.0f, kMaxMasterGain);
+    masterGain_.store(clamped, std::memory_order_release);
+}
+
+float AudioEngine::masterGain() const noexcept {
+    return masterGain_.load(std::memory_order_acquire);
+}
+
+void AudioEngine::applyMasterStage(std::span<float> interleavedSamples, float& smoothedGain) const noexcept {
+    const float targetGain = masterGain_.load(std::memory_order_acquire);
+    // ~5 ms smoothing time constant relative to buffer size
+    const float coeff = 0.05f;
+
+    for (float& sample : interleavedSamples) {
+        smoothedGain += (targetGain - smoothedGain) * coeff;
+        sample = limitSample(sample * smoothedGain);
+    }
+}
+
 void AudioEngine::audioThreadLoop() {
     const unsigned int numChannels = output_.channels();
     // Pre-allocated outside the real-time write loop to avoid heap allocations
     std::vector<float> interleavedBuffer(static_cast<std::size_t>(periodFrames_) * numChannels, 0.0f);
+    float smoothedMasterGain = masterGain_.load(std::memory_order_acquire);
+
 
     // Audio synthesis & playback loop strictly lock-free and I/O-free
     while (running_.load(std::memory_order_acquire)) {
@@ -65,6 +107,8 @@ void AudioEngine::audioThreadLoop() {
         } else {
             std::fill(bufferSpan.begin(), bufferSpan.end(), 0.0f);
         }
+
+        applyMasterStage(bufferSpan, smoothedMasterGain);
 
         snd_pcm_sframes_t written = 0;
         while (written < static_cast<snd_pcm_sframes_t>(periodFrames_) && running_.load(std::memory_order_acquire)) {

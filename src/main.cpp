@@ -47,8 +47,13 @@ int main() {
 
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
+        std::cout << "Playing 660 hz triangle wave on audio engine thread...\n";
         osc.setFreq(660.0f);
         osc.setWaveform(Waveform::Triangle);
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+
+        std::cout << "Low volume...\n";
+        engine.setMasterGain(0.4f);
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
         engine.stop();
