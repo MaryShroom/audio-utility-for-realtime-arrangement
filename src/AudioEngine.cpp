@@ -74,10 +74,21 @@ float AudioEngine::masterGain() const noexcept {
     return masterGain_.load(std::memory_order_acquire);
 }
 
+void AudioEngine::setMuted(bool muted) noexcept {
+    muted_.store(muted, std::memory_order_release);
+}
+
+bool AudioEngine::isMuted() const noexcept {
+    return muted_.load(std::memory_order_acquire);
+}
+
 void AudioEngine::applyMasterStage(std::span<float> interleavedSamples, float& smoothedGain) const noexcept {
-    const float targetGain = masterGain_.load(std::memory_order_acquire);
-    // ~5 ms smoothing time constant relative to buffer size
-    const float coeff = 0.05f;
+    const float gain = masterGain_.load(std::memory_order_acquire);
+    const bool muted = muted_.load(std::memory_order_acquire);
+    const float targetGain = muted ? 0.0f : gain;
+
+    // Smooth gain changes per sample to avoid clicks or pops when muting/unmuting
+    constexpr float coeff = 0.05f;
 
     for (float& sample : interleavedSamples) {
         smoothedGain += (targetGain - smoothedGain) * coeff;

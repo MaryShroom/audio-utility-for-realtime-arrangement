@@ -56,6 +56,15 @@ int main() {
         engine.setMasterGain(0.4f);
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
+        std::cout << "Muted...\n";
+        engine.setMuted(true);
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+
+        std::cout << "Unmuted with full volume...\n";
+        engine.setMuted(false);
+        engine.setMasterGain(1.0f);
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+
         engine.stop();
         if (const int err = engine.lastError(); err < 0)
             std::cerr << "Audio engine error: " << snd_strerror(err) << '\n';

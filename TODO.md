@@ -18,9 +18,10 @@
 - [ ] **Basic Oscillators**
   - [x] Implement `SineOscillator`
   - [x] Add `SquareOscillator`, `SawtoothOscillator`, and `TriangleOscillator` (or a unified `Oscillator` base/waveform enum)
-- [ ] **Master Gain & Clipping Protection**
+- [x] **Master Gain & Clipping Protection**
   - [x] Clamp sample output to `[-1.0f, 1.0f]`
-  - [ ] Add a dedicated master gain / limiter stage before writing to ALSA
+  - [x] Add a dedicated master gain / limiter stage before writing to ALSA
+  - [x] Add muted/unmuted
 
 ---
 
