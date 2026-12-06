@@ -15,7 +15,7 @@
 - [x] **Sample Rate & Buffer Loop / Callback**
   - [x] Configure sample rate (`48000` Hz), stereo channels, and frame-based period buffers
   - [x] Refactor blocking write loop into a dedicated audio engine thread / callback abstraction
-- [ ] **Basic Oscillators**
+- [x] **Basic Oscillators**
   - [x] Implement `SineOscillator`
   - [x] Add `SquareOscillator`, `SawtoothOscillator`, and `TriangleOscillator` (or a unified `Oscillator` base/waveform enum)
 - [x] **Master Gain & Clipping Protection**

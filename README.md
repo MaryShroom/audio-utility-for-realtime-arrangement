@@ -32,6 +32,16 @@ cmake -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
 cmake --build build-asan
 ```
 
+### Debug with ThreadSanitizer Build
+
+``` bash
+cmake -B build-tsan -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
+cmake --build build-tsan
+```
+
 ### Release Build
 
 ``` bash
@@ -47,6 +57,9 @@ cmake --build build_release
 
 # Debug with AddressSanitizer + UndefinedBehaviorSanitizer Build
 ./build-asan/aura
+
+# Debug with ThreadSanitizer Build
+./build-tsan/aura
 
 # Release Build
 ./build_release/aura
