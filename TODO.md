@@ -62,10 +62,10 @@
 - [ ] **Piano Roll / Step Data Model**
   - [ ] Represent MIDI notes (`pitch`, `velocity`, `startBeat`, `durationBeats`) inside a `MidiClip`
   - [ ] Schedule MIDI events accurately within each audio processing block
-- [ ] **Polyphonic Synthesizer**
-  - [ ] Convert MIDI note numbers to frequencies ($f = 440 \times 2^{(n - 69) / 12}$)
-  - [ ] Implement an `AdsrEnvelope` generator (Attack, Decay, Sustain, Release)
-  - [ ] Build a `PolySynth` voice manager supporting multiple simultaneous notes and voice stealing
+- [x] **Polyphonic Synthesizer**
+  - [x] Convert MIDI note numbers to frequencies ($f = 440 \times 2^{(n - 69) / 12}$)
+  - [x] Implement an `AdsrEnvelope` generator (Attack, Decay, Sustain, Release)
+  - [x] Build a `PolySynth` voice manager supporting multiple simultaneous notes and voice stealing
 - [ ] **Metronome / Click Track**
   - [ ] Generate accented downbeat and regular beat clicks synced to `Transport` BPM
 
