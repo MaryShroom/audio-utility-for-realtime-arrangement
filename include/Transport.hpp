@@ -10,8 +10,17 @@ enum class TransportState : uint8_t {
     Paused = 2
 };
 
+struct MusicalPosition {
+    std::size_t bar{1};
+    double beatInBar{1.0};
+    double totalBeats{0.0};
+    std::int64_t ppqTick{0};
+};
+
 class Transport {
 public:
+    static constexpr int kDefaultPpq = 960;
+
     Transport() = default;
 
     void play() noexcept;
@@ -26,6 +35,29 @@ public:
     [[nodiscard]] std::size_t positionFrames() const noexcept;
     [[nodiscard]] bool isPlaying() const noexcept;
 
+    // Tempo, time signature & PPQ
+    void setBpm(double bpm) noexcept;
+    [[nodiscard]] double bpm() const noexcept;
+
+    void setTimeSignature(int numerator, int denominator) noexcept;
+    [[nodiscard]] int timeSignatureNumerator() const noexcept;
+    [[nodiscard]] int timeSignatureDenominator() const noexcept;
+
+    void setPpq(int ppq) noexcept;
+    [[nodiscard]] int ppq() const noexcept;
+
+    // Musical time conversions
+    [[nodiscard]] double samplesPerBeat(double sampleRate) const noexcept;
+    [[nodiscard]] double beatsPerBar() const noexcept;
+    [[nodiscard]] double framesToBeats(std::size_t frames, double sampleRate) const noexcept;
+    [[nodiscard]] std::size_t beatsToFrames(double beats, double sampleRate) const noexcept;
+    [[nodiscard]] std::int64_t beatsToPpq(double beats) const noexcept;
+    [[nodiscard]] double ppqToBeats(std::int64_t ticks) const noexcept;
+    [[nodiscard]] std::size_t ppqToFrames(std::int64_t ticks, double sampleRate) const noexcept;
+    [[nodiscard]] std::int64_t framesToPpq(std::size_t frames, double sampleRate) const noexcept;
+    [[nodiscard]] MusicalPosition positionAtFrames(std::size_t frames, double sampleRate) const noexcept;
+
+    // Seconds / frames helpers
     [[nodiscard]] double positionSeconds(unsigned int sampleRate) const noexcept;
     void seekSeconds(double seconds, unsigned int sampleRate) noexcept;
 
@@ -41,4 +73,8 @@ public:
 private:
     std::atomic<TransportState> state_{TransportState::Stopped};
     std::atomic<std::size_t> positionFrames_{0};
+    std::atomic<double> bpm_{120.0};
+    std::atomic<int> timeSigNum_{4};
+    std::atomic<int> timeSigDen_{4};
+    std::atomic<int> ppq_{kDefaultPpq};
 };

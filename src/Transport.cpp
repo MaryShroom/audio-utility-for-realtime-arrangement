@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 void Transport::play() noexcept {
     state_.store(TransportState::Playing, std::memory_order_release);
@@ -44,6 +45,117 @@ std::size_t Transport::positionFrames() const noexcept {
 
 bool Transport::isPlaying() const noexcept {
     return state() == TransportState::Playing;
+}
+
+void Transport::setBpm(double newBpm) noexcept {
+    if (!std::isfinite(newBpm)) return;
+    const double clamped = std::clamp(newBpm, 20.0, 999.0);
+    bpm_.store(clamped, std::memory_order_release);
+}
+
+double Transport::bpm() const noexcept {
+    return bpm_.load(std::memory_order_acquire);
+}
+
+void Transport::setTimeSignature(int numerator, int denominator) noexcept {
+    const int num = (numerator < 1) ? 1 : numerator;
+    int den = 4;
+    switch (denominator) {
+        case 1:
+        case 2:
+        case 4:
+        case 8:
+        case 16:
+            den = denominator;
+            break;
+        default:
+            den = 4;
+            break;
+    }
+    timeSigNum_.store(num, std::memory_order_release);
+    timeSigDen_.store(den, std::memory_order_release);
+}
+
+int Transport::timeSignatureNumerator() const noexcept {
+    return timeSigNum_.load(std::memory_order_acquire);
+}
+
+int Transport::timeSignatureDenominator() const noexcept {
+    return timeSigDen_.load(std::memory_order_acquire);
+}
+
+void Transport::setPpq(int newPpq) noexcept {
+    ppq_.store(newPpq > 0 ? newPpq : kDefaultPpq, std::memory_order_release);
+}
+
+int Transport::ppq() const noexcept {
+    return ppq_.load(std::memory_order_acquire);
+}
+
+double Transport::samplesPerBeat(double sampleRate) const noexcept {
+    if (sampleRate <= 0.0 || !std::isfinite(sampleRate)) return 0.0;
+    const double currentBpm = bpm();
+    if (currentBpm <= 0.0) return 0.0;
+    return (sampleRate * 60.0) / currentBpm;
+}
+
+double Transport::beatsPerBar() const noexcept {
+    const double num = static_cast<double>(timeSignatureNumerator());
+    const double den = static_cast<double>(timeSignatureDenominator());
+    return num * (4.0 / den);
+}
+
+double Transport::framesToBeats(std::size_t frames, double sampleRate) const noexcept {
+    const double spb = samplesPerBeat(sampleRate);
+    if (spb <= 0.0) return 0.0;
+    return static_cast<double>(frames) / spb;
+}
+
+std::size_t Transport::beatsToFrames(double beats, double sampleRate) const noexcept {
+    if (beats <= 0.0 || !std::isfinite(beats)) return 0;
+    const double spb = samplesPerBeat(sampleRate);
+    if (spb <= 0.0) return 0;
+    const double exactFrames = beats * spb;
+    const double maxFrames = static_cast<double>(std::numeric_limits<std::size_t>::max());
+    if (exactFrames >= maxFrames) {
+        return std::numeric_limits<std::size_t>::max();
+    }
+    return static_cast<std::size_t>(std::llround(exactFrames));
+}
+
+std::int64_t Transport::beatsToPpq(double beats) const noexcept {
+    if (!std::isfinite(beats)) return 0;
+    return static_cast<std::int64_t>(std::llround(beats * static_cast<double>(ppq())));
+}
+
+double Transport::ppqToBeats(std::int64_t ticks) const noexcept {
+    const int p = ppq();
+    if (p <= 0) return 0.0;
+    return static_cast<double>(ticks) / static_cast<double>(p);
+}
+
+std::size_t Transport::ppqToFrames(std::int64_t ticks, double sampleRate) const noexcept {
+    return beatsToFrames(ppqToBeats(ticks), sampleRate);
+}
+
+std::int64_t Transport::framesToPpq(std::size_t frames, double sampleRate) const noexcept {
+    return beatsToPpq(framesToBeats(frames, sampleRate));
+}
+
+MusicalPosition Transport::positionAtFrames(std::size_t frames, double sampleRate) const noexcept {
+    const double totalBeats = framesToBeats(frames, sampleRate);
+    const double bpb = beatsPerBar();
+    const double safeBpb = (bpb > 0.0) ? bpb : 4.0;
+
+    const std::size_t barIndex = static_cast<std::size_t>(totalBeats / safeBpb);
+    const double beatOffsetInBar = totalBeats - (static_cast<double>(barIndex) * safeBpb);
+
+    return MusicalPosition{
+        .bar = barIndex + 1,
+        .beatInBar = beatOffsetInBar + 1.0,
+        .totalBeats = totalBeats,
+        .ppqTick = beatsToPpq(totalBeats)
+    };
 }
 
 double Transport::positionSeconds(unsigned int sampleRate) const noexcept {

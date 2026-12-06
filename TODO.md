@@ -53,12 +53,12 @@
 ## Phase 3: MIDI, Sequencing & Virtual Instruments
 *Goal: Transition from static audio playback to musical sequencing and software synthesis.*
 
-- [ ] **MIDI Input & Parsing**
-  - [ ] Open ALSA Sequencer (`snd_seq_*`) or integrate `RtMidi` for hardware/virtual MIDI input
-  - [ ] Parse Note On, Note Off, and Control Change (CC) messages into lightweight structs
-- [ ] **Tempo, Beats & Time Signature**
-  - [ ] Add BPM and time signature (e.g., `4/4`) to `Transport`
-  - [ ] Implement conversions between musical time (bars, beats, PPQ ticks) and sample positions ($\text{samples\_per\_beat} = \frac{\text{sample\_rate} \times 60.0}{\text{bpm}}$)
+- [x] **MIDI Input & Parsing**
+  - [x] Open ALSA Sequencer (`snd_seq_*`) or integrate `RtMidi` for hardware/virtual MIDI input
+  - [x] Parse Note On, Note Off, and Control Change (CC) messages into lightweight structs
+- [x] **Tempo, Beats & Time Signature**
+  - [x] Add BPM and time signature (e.g., `4/4`) to `Transport`
+  - [x] Implement conversions between musical time (bars, beats, PPQ ticks) and sample positions ($\text{samples\_per\_beat} = \frac{\text{sample\_rate} \times 60.0}{\text{bpm}}$)
 - [ ] **Piano Roll / Step Data Model**
   - [ ] Represent MIDI notes (`pitch`, `velocity`, `startBeat`, `durationBeats`) inside a `MidiClip`
   - [ ] Schedule MIDI events accurately within each audio processing block
