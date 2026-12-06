@@ -6,6 +6,64 @@
 #include <utility>
 
 namespace {
+void updateAtomicMax(std::atomic<float>& target, float candidate) noexcept {
+    float current = target.load(std::memory_order_relaxed);
+    while (candidate > current &&
+           !target.compare_exchange_weak(
+               current,
+               candidate,
+               std::memory_order_release,
+               std::memory_order_relaxed)) {
+    }
+}
+
+void decayAtomic(std::atomic<float>& target, float factor) noexcept {
+    const float clampedFactor = std::clamp(factor, 0.0f, 1.0f);
+    float current = target.load(std::memory_order_acquire);
+    while (true) {
+        const float next = current * clampedFactor;
+        if (target.compare_exchange_weak(
+                current,
+                next,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire)) {
+            break;
+        }
+    }
+}
+} // namespace
+
+void PeakMeter::recordBlock(
+    std::span<const float> leftSamples,
+    std::span<const float> rightSamples
+) noexcept {
+    const std::size_t count = std::min(leftSamples.size(), rightSamples.size());
+    float blockPeakL = 0.0f;
+    float blockPeakR = 0.0f;
+
+    for (std::size_t i = 0; i < count; ++i) {
+        const float absL = std::fabs(leftSamples[i]);
+        const float absR = std::fabs(rightSamples[i]);
+        if (std::isfinite(absL) && absL > blockPeakL) blockPeakL = absL;
+
+        if (std::isfinite(absR) && absR > blockPeakR) blockPeakR = absR;
+    }
+
+    updateAtomicMax(left, blockPeakL);
+    updateAtomicMax(right, blockPeakR);
+}
+
+void PeakMeter::decay(float factor) noexcept {
+    decayAtomic(left, factor);
+    decayAtomic(right, factor);
+}
+
+void PeakMeter::reset() noexcept {
+    left.store(0.0f, std::memory_order_release);
+    right.store(0.0f, std::memory_order_release);
+}
+
+namespace {
 struct PanGains {
     float left{0.70710678f};
     float right{0.70710678f};
@@ -88,8 +146,22 @@ void Mixer::renderMaster(
         const float rightScale = gain * panGains.right;
 
         for (std::size_t i = 0; i < framesToRender; ++i) {
-            masterLeft[i] += scratchLeft_[i] * leftScale;
-            masterRight[i] += scratchRight_[i] * rightScale;
+            const float pannedL = scratchLeft_[i] * leftScale;
+            const float pannedR = scratchRight_[i] * rightScale;
+            scratchLeft_[i] = pannedL;
+            scratchRight_[i] = pannedR;
+            masterLeft[i] += pannedL;
+            masterRight[i] += pannedR;
         }
+
+        mTrack->meter.recordBlock(
+            std::span<const float>(scratchLeft_.data(), framesToRender),
+            std::span<const float>(scratchRight_.data(), framesToRender)
+        );
     }
+
+    masterMeter_.recordBlock(
+        masterLeft.first(framesToRender),
+        masterRight.first(framesToRender)
+    );
 }

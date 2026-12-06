@@ -46,7 +46,7 @@
   - [x] Define an `AudioEffect` interface (`process(std::span<float> left, std::span<float> right)`)
   - [x] Implement a one-pole low-pass/high-pass filter
   - [x] Implement a simple stereo delay/echo effect
-  - [ ] Add peak level metering per track and on the master bus
+  - [x] Add peak level metering per track and on the master bus
 
 ---
 

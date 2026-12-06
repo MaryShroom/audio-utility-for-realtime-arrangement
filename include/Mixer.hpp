@@ -9,6 +9,23 @@
 #include <string>
 #include <vector>
 
+struct PeakMeter {
+    std::atomic<float> left{0.0f};
+    std::atomic<float> right{0.0f};
+
+    void recordBlock(std::span<const float> leftSamples, std::span<const float> rightSamples) noexcept;
+    void decay(float factor) noexcept;
+    void reset() noexcept;
+
+    [[nodiscard]] float peakLeft() const noexcept {
+        return left.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] float peakRight() const noexcept {
+        return right.load(std::memory_order_acquire);
+    }
+};
+
 struct MixerTrack {
     std::unique_ptr<AudioTrack> track;
 
@@ -19,6 +36,11 @@ struct MixerTrack {
 
     explicit MixerTrack(std::string name = "Track")
         : track(std::make_unique<AudioTrack>(std::move(name))) {}
+
+    PeakMeter meter;
+
+    [[nodiscard]] float peakLeft() const noexcept { return meter.peakLeft(); }
+    [[nodiscard]] float peakRight() const noexcept { return meter.peakRight(); }
 
     void setGain(float newGain) noexcept {
         gain.store(newGain < 0.0f ? 0.0f : newGain, std::memory_order_release);
@@ -70,6 +92,18 @@ public:
     [[nodiscard]] MixerTrack& trackAt(std::size_t index) { return *tracks_.at(index); }
     [[nodiscard]] const MixerTrack& trackAt(std::size_t index) const { return *tracks_.at(index); }
 
+    [[nodiscard]] float masterPeakLeft() const noexcept { return masterMeter_.peakLeft(); }
+    [[nodiscard]] float masterPeakRight() const noexcept { return masterMeter_.peakRight(); }
+
+    void resetAllPeaks() noexcept {
+        masterMeter_.reset();
+        for (const auto& mTrack : tracks_) {
+            if (mTrack) {
+                mTrack->meter.reset();
+            }
+        }
+    }
+
     // Real-time audio thread entry point: zeroes masterLeft/masterRight,
     // renders active tracks, applies gain + constant-power pan, and sums into master.
     // Performs zero heap allocations and zero locks.
@@ -84,4 +118,6 @@ private:
     std::vector<std::unique_ptr<MixerTrack>> tracks_;
     std::vector<float> scratchLeft_;
     std::vector<float> scratchRight_;
+
+    PeakMeter masterMeter_;
 };
