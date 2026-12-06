@@ -28,9 +28,9 @@
 ## Phase 2: Audio Files, Transport & Basic Mixing
 *Goal: Build the foundation of a multitrack audio player and mixer.*
 
-- [ ] **WAV / Audio File Loading**
+- [x] **WAV / Audio File Loading**
   - [x] Integrate `libsndfile` or `dr_wav` into CMake
-  - [ ] Create an `AudioBuffer` / `AudioClipData` class to hold decoded PCM float samples and sample rate metadata
+  - [x] Create an `AudioBuffer` / `AudioClipData` class to hold decoded PCM float samples and sample rate metadata
 - [ ] **Transport Controls**
   - [ ] Implement `Transport` state machine (`Stopped`, `Playing`, `Paused`)
   - [ ] Track playhead position accurately in samples (with helper conversions to/from seconds)

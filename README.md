@@ -61,6 +61,14 @@ cmake --build build_release
 # Debug with ThreadSanitizer Build
 ./build-tsan/aura
 
+# If there are warnings about PulseAudio complaining before even running, add suppress external PulseAudio races in TSan
+cat << 'EOF' > ./build-tsan/tsan.supp
+race:libpulsecommon
+race:libpulse
+EOF
+# And run with TSAN_OPTIONS
+TSAN_OPTIONS="suppressions=tsan.supp" setarch x86_64 -R ./build-tsan/aura
+
 # Release Build
 ./build_release/aura
 ```

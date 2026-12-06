@@ -16,6 +16,7 @@ add_executable(aura
 
 target_sources(aura PRIVATE
     src/DrWavImpl.cpp
+    src/AudioClipData.cpp
 )
 
 target_include_directories(aura
