@@ -59,9 +59,9 @@
 - [x] **Tempo, Beats & Time Signature**
   - [x] Add BPM and time signature (e.g., `4/4`) to `Transport`
   - [x] Implement conversions between musical time (bars, beats, PPQ ticks) and sample positions ($\text{samples\_per\_beat} = \frac{\text{sample\_rate} \times 60.0}{\text{bpm}}$)
-- [ ] **Piano Roll / Step Data Model**
-  - [ ] Represent MIDI notes (`pitch`, `velocity`, `startBeat`, `durationBeats`) inside a `MidiClip`
-  - [ ] Schedule MIDI events accurately within each audio processing block
+- [x] **Piano Roll / Step Data Model**
+  - [x] Represent MIDI notes (`pitch`, `velocity`, `startBeat`, `durationBeats`) inside a `MidiClip`
+  - [x] Schedule MIDI events accurately within each audio processing block
 - [x] **Polyphonic Synthesizer**
   - [x] Convert MIDI note numbers to frequencies ($f = 440 \times 2^{(n - 69) / 12}$)
   - [x] Implement an `AdsrEnvelope` generator (Attack, Decay, Sustain, Release)
