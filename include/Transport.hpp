@@ -26,6 +26,18 @@ public:
     [[nodiscard]] std::size_t positionFrames() const noexcept;
     [[nodiscard]] bool isPlaying() const noexcept;
 
+    [[nodiscard]] double positionSeconds(unsigned int sampleRate) const noexcept;
+    void seekSeconds(double seconds, unsigned int sampleRate) noexcept;
+
+    [[nodiscard]] static constexpr double framesToSeconds(std::size_t frames, unsigned int sampleRate) noexcept {
+        if (sampleRate == 0) {
+            return 0.0;
+        }
+        return static_cast<double>(frames) / static_cast<double>(sampleRate);
+    }
+
+    [[nodiscard]] static std::size_t secondsToFrames(double seconds, unsigned int sampleRate) noexcept;
+
 private:
     std::atomic<TransportState> state_{TransportState::Stopped};
     std::atomic<std::size_t> positionFrames_{0};

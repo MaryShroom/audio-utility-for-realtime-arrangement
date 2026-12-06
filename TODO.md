@@ -32,11 +32,13 @@
   - [x] Integrate `libsndfile` or `dr_wav` into CMake
   - [x] Create an `AudioBuffer` / `AudioClipData` class to hold decoded PCM float samples and sample rate metadata
 - [ ] **Transport Controls**
-  - [ ] Implement `Transport` state machine (`Stopped`, `Playing`, `Paused`)
-  - [ ] Track playhead position accurately in samples (with helper conversions to/from seconds)
+  - [x] Implement `Transport` state machine (`Stopped`, `Playing`, `Paused`)
+  - [x] Track playhead position accurately in samples (with helper conversions to/from seconds)
+  - [ ] Enforce sample-rate matching / warning on clip load (pragmatic Phase 2 start; defer offline resampling or fractional phase stepping to a later setting/enhancement)
 - [ ] **Tracks & Clip Placement**
   - [ ] Create `AudioClip` struct (buffer reference, timeline start position in samples, clip offset, length)
   - [ ] Create `AudioTrack` class capable of scheduling and reading overlapping/sequential clips at the current playhead
+  - [ ] Apply deterministic channel mapping rules when reading clips into track/stereo buffers (e.g., mono duplicated to L/R, stereo mapped 1:1, extra channels safely clamped/folded down, zero heap allocations on the audio thread)
 - [ ] **Mixer Bus & Pan**
   - [ ] Sum active tracks into a stereo master bus
   - [ ] Add per-track volume gain, mute/solo flags, and constant-power stereo panning
