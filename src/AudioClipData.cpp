@@ -4,14 +4,18 @@
 
 #include <limits>
 #include <stdexcept>
+#include <iostream>
 
-AudioClipData AudioClipData::loadFromWavFile(const std::string& filePath) {
+AudioClipData AudioClipData::loadFromWavFile(
+    const std::string& path,
+    std::optional<std::uint32_t> expectedSampleRate
+) {
     unsigned int channels = 0;
     unsigned int sampleRate = 0;
     drwav_uint64 totalFrames = 0;
 
     float* rawSamples = drwav_open_file_and_read_pcm_frames_f32(
-        filePath.c_str(),
+        path.c_str(),
         &channels,
         &sampleRate,
         &totalFrames,
@@ -19,18 +23,18 @@ AudioClipData AudioClipData::loadFromWavFile(const std::string& filePath) {
     );
 
     if (rawSamples == nullptr) {
-        throw std::runtime_error("Failed to load WAV file: " + filePath);
+        throw std::runtime_error("Failed to load WAV file: " + path);
     }
 
     if (channels == 0 || sampleRate == 0 || totalFrames == 0) {
         drwav_free(rawSamples, nullptr);
-        throw std::runtime_error("Invalid or empty WAV audio data: " + filePath);
+        throw std::runtime_error("Invalid or empty WAV audio data: " + path);
     }
 
     const drwav_uint64 totalSampleCount64 = totalFrames * static_cast<drwav_uint64>(channels);
     if (totalSampleCount64 > static_cast<drwav_uint64>(std::numeric_limits<std::size_t>::max())) {
         drwav_free(rawSamples, nullptr);
-        throw std::runtime_error("WAV file exceeds addressable memory: " + filePath);
+        throw std::runtime_error("WAV file exceeds addressable memory: " + path);
     }
 
     AudioClipData clip;
@@ -42,5 +46,11 @@ AudioClipData AudioClipData::loadFromWavFile(const std::string& filePath) {
     clip.samples_.assign(rawSamples, rawSamples + totalSamples);
 
     drwav_free(rawSamples, nullptr);
+
+    if (expectedSampleRate.has_value() && clip.sampleRate_ != *expectedSampleRate)
+        std::cerr << "[Warning] Clip '" << path << "' has sample rate " << clip.sampleRate_
+                  << " Hz, expected " << *expectedSampleRate
+                  << " Hz (playback pitch/speed may differ without resampling).\n";
+
     return clip;
 }

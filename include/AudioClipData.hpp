@@ -5,11 +5,15 @@
 #include <span>
 #include <string>
 #include <vector>
+#include <optional>
 
 class AudioClipData {
 public:
     AudioClipData() = default;
-    static AudioClipData loadFromWavFile(const std::string& filePath);
+    static AudioClipData loadFromWavFile(
+        const std::string& path,
+        std::optional<std::uint32_t> expectedSampleRate = std::nullopt
+    );
 
     AudioClipData(const AudioClipData&) = delete;
     AudioClipData& operator=(const AudioClipData&) = delete;
@@ -17,11 +21,11 @@ public:
     AudioClipData& operator=(AudioClipData&&) noexcept = default;
 
     [[nodiscard]] bool empty() const noexcept { return samples_.empty() || channels_ == 0; }
-    [[nodiscard]] unsigned int sampleRate() const noexcept { return sampleRate_; }
-    [[nodiscard]] unsigned int channels() const noexcept { return channels_; }
+    [[nodiscard]] std::uint32_t sampleRate() const noexcept { return sampleRate_; }
+    [[nodiscard]] std::uint32_t channels() const noexcept { return channels_; }
     [[nodiscard]] std::size_t frameCount() const noexcept { return frameCount_; }
 
-    [[nodiscard]] std::span<const float> samples() const noexcept { return samples_; }
+    [[nodiscard]] const std::vector<float>& samples() const noexcept { return samples_; }
 
     [[nodiscard]] float sampleAt(std::size_t frame, unsigned int channel) const noexcept {
         if (frame >= frameCount_ || channel >= channels_) {
@@ -32,7 +36,7 @@ public:
 
 private:
     std::vector<float> samples_;
-    unsigned int sampleRate_{0};
-    unsigned int channels_{0};
+    std::uint32_t sampleRate_{0};
+    std::uint32_t channels_{0};
     std::size_t frameCount_{0};
 };

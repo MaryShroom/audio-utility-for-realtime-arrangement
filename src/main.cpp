@@ -55,8 +55,8 @@ int main() {
         masterDelay.setFeedback(0.35f);
         masterDelay.setMix(0.30f);
 
-        const AudioClipData clipDataA = AudioClipData::loadFromWavFile("test_a.wav");
-        const AudioClipData clipDataB = AudioClipData::loadFromWavFile("test_b.wav");
+        const AudioClipData clipDataA = AudioClipData::loadFromWavFile("test_a.wav", engine.sampleRate());
+        const AudioClipData clipDataB = AudioClipData::loadFromWavFile("test_b.wav", engine.sampleRate());
 
         MixerTrack& trackA = mixer.addTrack("Track A");
         MixerTrack& trackB = mixer.addTrack("Track B");
