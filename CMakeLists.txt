@@ -20,6 +20,7 @@ target_sources(aura PRIVATE
     src/Transport.cpp
     src/AudioTrack.cpp
     src/Mixer.cpp
+    src/MidiInput.cpp
     src/effects/OnePoleFilter.cpp
     src/effects/StereoDelay.cpp
 )
