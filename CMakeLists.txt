@@ -21,6 +21,7 @@ target_sources(aura PRIVATE
     src/AudioTrack.cpp
     src/Mixer.cpp
     src/effects/OnePoleFilter.cpp
+    src/effects/StereoDelay.cpp
 )
 
 target_include_directories(aura
