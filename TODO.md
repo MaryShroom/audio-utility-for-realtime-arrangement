@@ -35,13 +35,13 @@
   - [x] Implement `Transport` state machine (`Stopped`, `Playing`, `Paused`)
   - [x] Track playhead position accurately in samples (with helper conversions to/from seconds)
   - [ ] Enforce sample-rate matching / warning on clip load (pragmatic Phase 2 start; defer offline resampling or fractional phase stepping to a later setting/enhancement)
-- [ ] **Tracks & Clip Placement**
+- [x] **Tracks & Clip Placement**
   - [x] Create `AudioClip` struct (buffer reference, timeline start position in samples, clip offset, length)
   - [x] Create `AudioTrack` class capable of scheduling and reading overlapping/sequential clips at the current playhead
-  - [ ] Apply deterministic channel mapping rules when reading clips into track/stereo buffers (e.g., mono duplicated to L/R, stereo mapped 1:1, extra channels safely clamped/folded down, zero heap allocations on the audio thread)
-- [ ] **Mixer Bus & Pan**
-  - [ ] Sum active tracks into a stereo master bus
-  - [ ] Add per-track volume gain, mute/solo flags, and constant-power stereo panning
+  - [x] Apply deterministic channel mapping rules when reading clips into track/stereo buffers (e.g., mono duplicated to L/R, stereo mapped 1:1, extra channels safely clamped/folded down, zero heap allocations on the audio thread)
+- [x] **Mixer Bus & Pan**
+  - [x] Sum active tracks into a stereo master bus
+  - [x] Add per-track volume gain, mute/solo flags, and constant-power stereo panning
 - [ ] **Basic Real-Time Effects**
   - [ ] Define an `AudioEffect` interface (`process(std::span<float> left, std::span<float> right)`)
   - [ ] Implement a one-pole low-pass/high-pass filter
