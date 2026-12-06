@@ -1,0 +1,39 @@
+#pragma once
+
+#include "effects/AudioEffect.hpp"
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+enum class FilterMode : uint8_t {
+    LowPass = 0,
+    HighPass = 1
+};
+
+class OnePoleFilter final : public AudioEffect {
+public:
+    OnePoleFilter() = default;
+
+    void prepare(double sampleRate, std::size_t maxBlockFrames) override;
+    void reset() noexcept override;
+    void process(std::span<float> left, std::span<float> right) noexcept override;
+
+    void setCutoffHz(float cutoffHz) noexcept;
+    [[nodiscard]] float cutoffHz() const noexcept;
+
+    void setMode(FilterMode mode) noexcept;
+    [[nodiscard]] FilterMode mode() const noexcept;
+
+private:
+    void updateCoefficient() noexcept;
+
+    double sampleRate_{48000.0};
+    float coeff_{0.0f};
+    float zLeft_{0.0f};
+    float zRight_{0.0f};
+
+    std::atomic<float> cutoffHz_{1000.0f};
+    std::atomic<FilterMode> mode_{FilterMode::LowPass};
+};

@@ -1,0 +1,77 @@
+#include "effects/OnePoleFilter.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+void OnePoleFilter::prepare(double sampleRate, std::size_t /*maxBlockFrames*/) {
+    sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
+    updateCoefficient();
+    reset();
+}
+
+void OnePoleFilter::reset() noexcept {
+    zLeft_ = 0.0f;
+    zRight_ = 0.0f;
+}
+
+void OnePoleFilter::setCutoffHz(float cutoffHz) noexcept {
+    if (!std::isfinite(cutoffHz)) return;
+
+    const float clamped = std::clamp(cutoffHz, 10.0f, 20000.0f);
+    cutoffHz_.store(clamped, std::memory_order_release);
+}
+
+float OnePoleFilter::cutoffHz() const noexcept {
+    return cutoffHz_.load(std::memory_order_acquire);
+}
+
+void OnePoleFilter::setMode(FilterMode mode) noexcept {
+    mode_.store(mode, std::memory_order_release);
+}
+
+FilterMode OnePoleFilter::mode() const noexcept {
+    return mode_.load(std::memory_order_acquire);
+}
+
+void OnePoleFilter::updateCoefficient() noexcept {
+    const double sr = (sampleRate_ > 0.0) ? sampleRate_ : 48000.0;
+    const double maxCutoff = sr * 0.45;
+    const double fc = std::clamp(static_cast<double>(cutoffHz()), 10.0, std::max(10.0, maxCutoff));
+    const double x = -2.0 * std::numbers::pi_v<double> * fc / sr;
+    const float alpha = static_cast<float>(1.0 - std::exp(x));
+    coeff_ = std::clamp(alpha, 0.0f, 1.0f);
+}
+
+void OnePoleFilter::process(std::span<float> left, std::span<float> right) noexcept {
+    if (isBypassed()) return;
+
+    const std::size_t frames = effectiveFrameCount(left, right);
+    if (frames == 0) return;
+
+    updateCoefficient();
+    const FilterMode activeMode = mode();
+    const float alpha = coeff_;
+
+    float zL = zLeft_;
+    float zR = zRight_;
+
+    if (activeMode == FilterMode::LowPass) {
+        for (std::size_t i = 0; i < frames; ++i) {
+            zL += alpha * (left[i] - zL);
+            zR += alpha * (right[i] - zR);
+            left[i] = zL;
+            right[i] = zR;
+        }
+    } else {
+        for (std::size_t i = 0; i < frames; ++i) {
+            zL += alpha * (left[i] - zL);
+            zR += alpha * (right[i] - zR);
+            left[i] = left[i] - zL;
+            right[i] = right[i] - zR;
+        }
+    }
+
+    zLeft_ = zL;
+    zRight_ = zR;
+}

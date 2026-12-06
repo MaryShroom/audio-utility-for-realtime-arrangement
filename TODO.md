@@ -43,8 +43,8 @@
   - [x] Sum active tracks into a stereo master bus
   - [x] Add per-track volume gain, mute/solo flags, and constant-power stereo panning
 - [ ] **Basic Real-Time Effects**
-  - [ ] Define an `AudioEffect` interface (`process(std::span<float> left, std::span<float> right)`)
-  - [ ] Implement a one-pole low-pass/high-pass filter
+  - [x] Define an `AudioEffect` interface (`process(std::span<float> left, std::span<float> right)`)
+  - [x] Implement a one-pole low-pass/high-pass filter
   - [ ] Implement a simple stereo delay/echo effect
   - [ ] Add peak level metering per track and on the master bus
 

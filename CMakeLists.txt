@@ -20,6 +20,7 @@ target_sources(aura PRIVATE
     src/Transport.cpp
     src/AudioTrack.cpp
     src/Mixer.cpp
+    src/effects/OnePoleFilter.cpp
 )
 
 target_include_directories(aura
