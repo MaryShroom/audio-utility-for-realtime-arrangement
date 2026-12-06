@@ -18,6 +18,7 @@ target_sources(aura PRIVATE
     src/DrWavImpl.cpp
     src/AudioClipData.cpp
     src/Transport.cpp
+    src/AudioTrack.cpp
 )
 
 target_include_directories(aura
