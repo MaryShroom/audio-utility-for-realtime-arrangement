@@ -29,7 +29,7 @@
 *Goal: Build the foundation of a multitrack audio player and mixer.*
 
 - [ ] **WAV / Audio File Loading**
-  - [ ] Integrate `libsndfile` or `dr_wav` into CMake
+  - [x] Integrate `libsndfile` or `dr_wav` into CMake
   - [ ] Create an `AudioBuffer` / `AudioClipData` class to hold decoded PCM float samples and sample rate metadata
 - [ ] **Transport Controls**
   - [ ] Implement `Transport` state machine (`Stopped`, `Playing`, `Paused`)

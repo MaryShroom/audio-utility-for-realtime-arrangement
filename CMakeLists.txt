@@ -14,6 +14,15 @@ add_executable(aura
     src/Oscillator.cpp
 )
 
-target_include_directories(aura PRIVATE include)
+target_sources(aura PRIVATE
+    src/DrWavImpl.cpp
+)
+
+target_include_directories(aura
+    PRIVATE
+        include
+    SYSTEM PRIVATE
+        third_party
+)
 target_link_libraries(aura PRIVATE ALSA::ALSA)
 target_compile_options(aura PRIVATE -Wall -Wextra -Wpedantic)
