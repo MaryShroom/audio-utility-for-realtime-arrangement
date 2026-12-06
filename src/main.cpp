@@ -5,6 +5,10 @@
 #include "Mixer.hpp"
 #include "Transport.hpp"
 
+// Effects
+#include "effects/OnePoleFilter.hpp"
+#include "effects/StereoDelay.hpp"
+
 // CPP Libraries
 #include <iostream>
 #include <cstddef>
@@ -13,6 +17,15 @@
 #include <span>
 #include <chrono>
 #include <thread>
+
+namespace {
+void printMeters(const char* label, const Mixer& mixer, const MixerTrack& trackA, const MixerTrack& trackB) {
+    std::cout << "[" << label << "] "
+              << "Track A L/R: " << trackA.peakLeft() << "/" << trackA.peakRight() << " | "
+              << "Track B L/R: " << trackB.peakLeft() << "/" << trackB.peakRight() << " | "
+              << "Master L/R: " << mixer.masterPeakLeft() << "/" << mixer.masterPeakRight() << '\n';
+}
+} // namespace
 
 int main() {
     try {
@@ -28,9 +41,20 @@ int main() {
         Mixer mixer;
 
         const std::size_t period = static_cast<std::size_t>(engine.periodFrames());
+        const double sampleRate = static_cast<double>(engine.sampleRate());
         mixer.prepare(period);
 
-        // Load two test WAV files (ideally 48000 Hz)
+        OnePoleFilter filterA;
+        filterA.prepare(sampleRate, period);
+        filterA.setMode(FilterMode::LowPass);
+        filterA.setCutoffHz(1200.0f);
+
+        StereoDelay masterDelay(2.0f);
+        masterDelay.prepare(sampleRate, period);
+        masterDelay.setDelayMs(220.0f);
+        masterDelay.setFeedback(0.35f);
+        masterDelay.setMix(0.30f);
+
         const AudioClipData clipDataA = AudioClipData::loadFromWavFile("test_a.wav");
         const AudioClipData clipDataB = AudioClipData::loadFromWavFile("test_b.wav");
 
@@ -67,7 +91,12 @@ int main() {
             std::span<float> leftSpan(masterLeft.data(), nFrames);
             std::span<float> rightSpan(masterRight.data(), nFrames);
 
+            // Render mixer bus (includes per-track gain/pan/mute/solo & peak meters)
             mixer.renderMaster(framePos, nFrames, leftSpan, rightSpan);
+
+            // Apply filter and master stereo delay in-place
+            filterA.process(leftSpan, rightSpan);
+            masterDelay.process(leftSpan, rightSpan);
 
             for (std::size_t i = 0; i < nFrames; ++i) {
                 interleavedSamples[i * 2] = leftSpan[i];
@@ -78,36 +107,50 @@ int main() {
         transport.play();
         engine.start();
 
-        std::cout << "1. Center pan, both tracks active...\n";
+        mixer.resetAllPeaks();
+        std::cout << "1. Center pan + LPF (1200 Hz) + StereoDelay...\n";
         trackA.setPan(0.0f);
         trackB.setPan(0.0f);
         std::this_thread::sleep_for(std::chrono::seconds(2));
+        printMeters("Stage 1", mixer, trackA, trackB);
 
-        std::cout << "2. Pan Track A hard left (-1.0) and Track B hard right (+1.0)...\n";
+        mixer.resetAllPeaks();
+        std::cout << "2. Pan A left / B right + switch LPF to HPF (800 Hz)...\n";
         trackA.setPan(-1.0f);
         trackB.setPan(1.0f);
+        filterA.setMode(FilterMode::HighPass);
+        filterA.setCutoffHz(800.0f);
         std::this_thread::sleep_for(std::chrono::seconds(2));
+        printMeters("Stage 2", mixer, trackA, trackB);
 
-        std::cout << "3. Solo Track A only...\n";
+        mixer.resetAllPeaks();
+        std::cout << "3. Solo Track A + increase delay feedback/mix...\n";
         trackA.setSolo(true);
+        masterDelay.setFeedback(0.55f);
+        masterDelay.setMix(0.45f);
         std::this_thread::sleep_for(std::chrono::seconds(2));
+        printMeters("Stage 3", mixer, trackA, trackB);
 
-        std::cout << "4. Unsolo Track A, mute Track B, adjust Track A gain to 0.35...\n";
+        mixer.resetAllPeaks();
+        std::cout << "4. Unsolo A, mute B, lower Track A gain to 0.35...\n";
         trackA.setSolo(false);
         trackB.setMute(true);
         trackA.setGain(0.35f);
         std::this_thread::sleep_for(std::chrono::seconds(2));
+        printMeters("Stage 4", mixer, trackA, trackB);
 
-        std::cout << "5. Stop transport...\n";
+        std::cout << "5. Stop transport and reset effect states...\n";
+        engine.stop();
         transport.stop();
+        filterA.reset();
+        masterDelay.reset();
         std::this_thread::sleep_for(std::chrono::seconds(1));
 
-        engine.stop();
         if (const int err = engine.lastError(); err < 0) {
             std::cerr << "Audio engine error: " << snd_strerror(err) << '\n';
         }
 
-        std::cout << "Mixer test finished cleanly.\n";
+        std::cout << "Full integration test finished cleanly.\n";
     } catch (const std::exception& ex) {
         std::cerr << "Error: " << ex.what() << "\n";
         return 1;
