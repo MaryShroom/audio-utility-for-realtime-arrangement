@@ -31,10 +31,10 @@
 - [x] **WAV / Audio File Loading**
   - [x] Integrate `libsndfile` or `dr_wav` into CMake
   - [x] Create an `AudioBuffer` / `AudioClipData` class to hold decoded PCM float samples and sample rate metadata
-- [ ] **Transport Controls**
+- [x] **Transport Controls**
   - [x] Implement `Transport` state machine (`Stopped`, `Playing`, `Paused`)
   - [x] Track playhead position accurately in samples (with helper conversions to/from seconds)
-  - [ ] Enforce sample-rate matching / warning on clip load (pragmatic Phase 2 start; defer offline resampling or fractional phase stepping to a later setting/enhancement)
+  - [x] Enforce sample-rate matching / warning on clip load (pragmatic Phase 2 start; defer offline resampling or fractional phase stepping to a later setting/enhancement)
 - [x] **Tracks & Clip Placement**
   - [x] Create `AudioClip` struct (buffer reference, timeline start position in samples, clip offset, length)
   - [x] Create `AudioTrack` class capable of scheduling and reading overlapping/sequential clips at the current playhead
@@ -42,7 +42,7 @@
 - [x] **Mixer Bus & Pan**
   - [x] Sum active tracks into a stereo master bus
   - [x] Add per-track volume gain, mute/solo flags, and constant-power stereo panning
-- [ ] **Basic Real-Time Effects**
+- [x] **Basic Real-Time Effects**
   - [x] Define an `AudioEffect` interface (`process(std::span<float> left, std::span<float> right)`)
   - [x] Implement a one-pole low-pass/high-pass filter
   - [x] Implement a simple stereo delay/echo effect
