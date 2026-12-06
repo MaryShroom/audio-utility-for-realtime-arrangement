@@ -19,6 +19,7 @@ target_sources(aura PRIVATE
     src/AudioClipData.cpp
     src/Transport.cpp
     src/AudioTrack.cpp
+    src/Mixer.cpp
 )
 
 target_include_directories(aura

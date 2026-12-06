@@ -1,7 +1,9 @@
 // Audio Utility for Realtime Arrangement
 // Internal Libraries
 #include "AudioEngine.hpp"
-#include "Oscillator.hpp"
+#include "AudioClipData.hpp"
+#include "Mixer.hpp"
+#include "Transport.hpp"
 
 // CPP Libraries
 #include <iostream>
@@ -14,7 +16,6 @@
 
 int main() {
     try {
-        // Audio configuration
         AudioConfig config{
             .deviceName = "default",
             .sampleRate = 48000,
@@ -23,53 +24,90 @@ int main() {
         };
 
         AudioEngine engine(config, 512);
-        Oscillator osc(440.0f, static_cast<float>(engine.sampleRate()), 0.2f, Waveform::Sawtooth);
+        Transport transport;
+        Mixer mixer;
 
-        const unsigned int channels = engine.channels();
-        std::vector<float> monoScratch(engine.periodFrames(), 0.0f);
+        const std::size_t period = static_cast<std::size_t>(engine.periodFrames());
+        mixer.prepare(period);
+
+        // Load two test WAV files (ideally 48000 Hz)
+        const AudioClipData clipDataA = AudioClipData::loadFromWavFile("test_a.wav");
+        const AudioClipData clipDataB = AudioClipData::loadFromWavFile("test_b.wav");
+
+        MixerTrack& trackA = mixer.addTrack("Track A");
+        MixerTrack& trackB = mixer.addTrack("Track B");
+
+        trackA.track->addClip(AudioClip{
+            .data = &clipDataA,
+            .timelineStartFrame = 0,
+            .sourceOffsetFrame = 0,
+            .lengthFrames = clipDataA.frameCount()
+        });
+
+        trackB.track->addClip(AudioClip{
+            .data = &clipDataB,
+            .timelineStartFrame = 0,
+            .sourceOffsetFrame = 0,
+            .lengthFrames = clipDataB.frameCount()
+        });
+
+        std::vector<float> masterLeft(period, 0.0f);
+        std::vector<float> masterRight(period, 0.0f);
 
         engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
-            if (channels == 0 || frames > interleavedSamples.size() / channels) return;
+            const std::size_t nFrames = static_cast<std::size_t>(frames);
+            if (engine.channels() != 2 || nFrames > period || interleavedSamples.size() < nFrames * 2) {
+                return;
+            }
 
-            std::span<float> monoSlice(monoScratch.data(), frames);
-            osc.fillBuffer(monoSlice);
+            const std::size_t framePos = transport.isPlaying()
+                ? transport.advance(nFrames)
+                : transport.positionFrames();
 
-            // Copy mono samples into interleaved stereo channels
-            for (snd_pcm_uframes_t frame = 0; frame < frames; ++frame) {
-                const float sample = monoSlice[frame];
-                for (unsigned int ch = 0; ch < channels; ++ch)
-                    interleavedSamples[static_cast<std::size_t>(frame) * channels + ch] = sample;
+            std::span<float> leftSpan(masterLeft.data(), nFrames);
+            std::span<float> rightSpan(masterRight.data(), nFrames);
+
+            mixer.renderMaster(framePos, nFrames, leftSpan, rightSpan);
+
+            for (std::size_t i = 0; i < nFrames; ++i) {
+                interleavedSamples[i * 2] = leftSpan[i];
+                interleavedSamples[i * 2 + 1] = rightSpan[i];
             }
         });
 
-        std::cout << "Playing 440 hz sawtooth wave on audio engine thread...\n";
+        transport.play();
         engine.start();
 
+        std::cout << "1. Center pan, both tracks active...\n";
+        trackA.setPan(0.0f);
+        trackB.setPan(0.0f);
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
-        std::cout << "Playing 660 hz triangle wave on audio engine thread...\n";
-        osc.setFreq(660.0f);
-        osc.setWaveform(Waveform::Triangle);
+        std::cout << "2. Pan Track A hard left (-1.0) and Track B hard right (+1.0)...\n";
+        trackA.setPan(-1.0f);
+        trackB.setPan(1.0f);
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
-        std::cout << "Low volume...\n";
-        engine.setMasterGain(0.4f);
+        std::cout << "3. Solo Track A only...\n";
+        trackA.setSolo(true);
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
-        std::cout << "Muted...\n";
-        engine.setMuted(true);
+        std::cout << "4. Unsolo Track A, mute Track B, adjust Track A gain to 0.35...\n";
+        trackA.setSolo(false);
+        trackB.setMute(true);
+        trackA.setGain(0.35f);
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
-        std::cout << "Unmuted with full volume...\n";
-        engine.setMuted(false);
-        engine.setMasterGain(1.0f);
-        std::this_thread::sleep_for(std::chrono::seconds(2));
+        std::cout << "5. Stop transport...\n";
+        transport.stop();
+        std::this_thread::sleep_for(std::chrono::seconds(1));
 
         engine.stop();
-        if (const int err = engine.lastError(); err < 0)
+        if (const int err = engine.lastError(); err < 0) {
             std::cerr << "Audio engine error: " << snd_strerror(err) << '\n';
+        }
 
-        std::cout << "Closed cleanly.\n";
+        std::cout << "Mixer test finished cleanly.\n";
     } catch (const std::exception& ex) {
         std::cerr << "Error: " << ex.what() << "\n";
         return 1;
