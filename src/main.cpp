@@ -7,6 +7,7 @@
 #include "MidiInput.hpp"
 #include "MidiClip.hpp"
 #include "PolySynth.hpp"
+#include "Metronome.hpp"
 
 // Effects
 #include "effects/OnePoleFilter.hpp"
@@ -62,6 +63,10 @@ int main() {
         synth.prepare(static_cast<double>(engine.sampleRate()));
         synth.setWaveform(SynthWaveform::Sawtooth);
         synth.setAdsr(0.008f, 0.08f, 0.7f, 0.15f);
+
+        Metronome metronome;
+        std::vector<float> clickMono(period, 0.0f);
+        metronome.prepare(sampleRate);
 
         std::vector<float> synthMono(period, 0.0f);
         std::array<MidiEvent, kMaxBlockEvents> blockEvents{};
@@ -147,6 +152,12 @@ int main() {
                 masterRight[i] += synthMono[i];
             }
 
+            metronome.renderBlock(clickMono, transport, blockStartFrame, nFrames);
+            for (std::size_t i = 0; i < nFrames; ++i) {
+                masterLeft[i] += clickMono[i];
+                masterRight[i] += clickMono[i];
+            }
+
             masterDelay.process(
                 std::span<float>(masterLeft).first(nFrames),
                 std::span<float>(masterRight).first(nFrames)
@@ -196,6 +207,7 @@ int main() {
         std::cout << "5. Stop transport and reset effect states...\n";
         engine.stop();
         transport.stop();
+        metronome.reset();
         filterA.reset();
         masterDelay.reset();
         std::this_thread::sleep_for(std::chrono::seconds(1));

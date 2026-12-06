@@ -66,8 +66,8 @@
   - [x] Convert MIDI note numbers to frequencies ($f = 440 \times 2^{(n - 69) / 12}$)
   - [x] Implement an `AdsrEnvelope` generator (Attack, Decay, Sustain, Release)
   - [x] Build a `PolySynth` voice manager supporting multiple simultaneous notes and voice stealing
-- [ ] **Metronome / Click Track**
-  - [ ] Generate accented downbeat and regular beat clicks synced to `Transport` BPM
+- [x] **Metronome / Click Track**
+  - [x] Generate accented downbeat and regular beat clicks synced to `Transport` BPM
 
 ---
 
