@@ -57,14 +57,19 @@ void AudioTrack::renderStereo(
                 break;
             }
 
+            const float env = clip.envelopeGainAtTimelineFrame(frame);
+            if (env <= 0.0f) {
+                continue;
+            }
+
             const std::size_t baseIdx = srcFrame * static_cast<std::size_t>(srcChannels);
             if (srcChannels == 1) {
-                const float mono = srcSamples[baseIdx];
+                const float mono = srcSamples[baseIdx] * env;
                 leftOut[outIdx] += mono;
                 rightOut[outIdx] += mono;
             } else {
-                const float l = srcSamples[baseIdx];
-                const float r = (srcChannels >= 2) ? srcSamples[baseIdx + 1] : l;
+                const float l = srcSamples[baseIdx] * env;
+                const float r = ((srcChannels >= 2) ? srcSamples[baseIdx + 1] : l) * env;
                 leftOut[outIdx] += l;
                 rightOut[outIdx] += r;
             }

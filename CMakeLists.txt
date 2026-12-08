@@ -8,14 +8,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(ALSA REQUIRED)
 find_package(Threads REQUIRED)
 
-add_executable(aura
-    src/main.cpp
+set(AURA_ENGINE_SOURCES
     src/AlsaOutput.cpp
     src/AudioEngine.cpp
     src/Oscillator.cpp
-)
-
-target_sources(aura PRIVATE
     src/DrWavImpl.cpp
     src/AudioClipData.cpp
     src/Transport.cpp
@@ -25,6 +21,11 @@ target_sources(aura PRIVATE
     src/AudioCapture.cpp
     src/effects/OnePoleFilter.cpp
     src/effects/StereoDelay.cpp
+)
+
+add_executable(aura
+    src/main.cpp
+    ${AURA_ENGINE_SOURCES}
 )
 
 target_include_directories(aura
@@ -38,3 +39,20 @@ target_link_libraries(aura PRIVATE
     Threads::Threads
 )
 target_compile_options(aura PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(aura_test
+    src/test_file.cpp
+    ${AURA_ENGINE_SOURCES}
+)
+
+target_include_directories(aura_test
+    PRIVATE
+        include
+    SYSTEM PRIVATE
+        third_party
+)
+target_link_libraries(aura_test PRIVATE
+    ALSA::ALSA
+    Threads::Threads
+)
+target_compile_options(aura_test PRIVATE -Wall -Wextra -Wpedantic)

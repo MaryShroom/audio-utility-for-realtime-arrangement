@@ -78,10 +78,10 @@
   - [x] Open ALSA PCM capture stream (`SND_PCM_STREAM_CAPTURE`)
   - [x] Use a lock-free Single-Producer Single-Consumer (SPSC) ring buffer to pass recorded samples from the audio thread to a disk-writer `std::jthread`
   - [x] Save recorded audio directly to WAV files without blocking real-time playback
-- [ ] **Non-Destructive Clip Editing**
-  - [ ] Support trimming clip start/end points without modifying underlying audio buffers
-  - [ ] Support splitting clips at a playhead position and duplicating regions
-  - [ ] Apply short linear/cosine fade-ins and fade-outs at clip boundaries to prevent clicks
+- [x] **Non-Destructive Clip Editing**
+  - [x] Support trimming clip start/end points without modifying underlying audio buffers
+  - [x] Support splitting clips at a playhead position and duplicating regions
+  - [x] Apply short linear/cosine fade-ins and fade-outs at clip boundaries to prevent clicks
 - [ ] **Automation Lanes**
   - [ ] Store timestamped automation breakpoints for parameters (volume, pan, filter cutoff)
   - [ ] Interpolate parameter values smoothly per block or per sample during playback
