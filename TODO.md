@@ -74,10 +74,10 @@
 ## Phase 4: Recording, Editing & Arrangement
 *Goal: Turn the playback engine into an interactive production and recording workspace.*
 
-- [ ] **Audio Input Recording**
-  - [ ] Open ALSA PCM capture stream (`SND_PCM_STREAM_CAPTURE`)
-  - [ ] Use a lock-free Single-Producer Single-Consumer (SPSC) ring buffer to pass recorded samples from the audio thread to a disk-writer `std::jthread`
-  - [ ] Save recorded audio directly to WAV files without blocking real-time playback
+- [x] **Audio Input Recording**
+  - [x] Open ALSA PCM capture stream (`SND_PCM_STREAM_CAPTURE`)
+  - [x] Use a lock-free Single-Producer Single-Consumer (SPSC) ring buffer to pass recorded samples from the audio thread to a disk-writer `std::jthread`
+  - [x] Save recorded audio directly to WAV files without blocking real-time playback
 - [ ] **Non-Destructive Clip Editing**
   - [ ] Support trimming clip start/end points without modifying underlying audio buffers
   - [ ] Support splitting clips at a playhead position and duplicating regions

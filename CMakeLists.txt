@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(ALSA REQUIRED)
+find_package(Threads REQUIRED)
 
 add_executable(aura
     src/main.cpp
@@ -21,6 +22,7 @@ target_sources(aura PRIVATE
     src/AudioTrack.cpp
     src/Mixer.cpp
     src/MidiInput.cpp
+    src/AudioCapture.cpp
     src/effects/OnePoleFilter.cpp
     src/effects/StereoDelay.cpp
 )
@@ -31,5 +33,8 @@ target_include_directories(aura
     SYSTEM PRIVATE
         third_party
 )
-target_link_libraries(aura PRIVATE ALSA::ALSA)
+target_link_libraries(aura PRIVATE
+    ALSA::ALSA
+    Threads::Threads
+)
 target_compile_options(aura PRIVATE -Wall -Wextra -Wpedantic)
