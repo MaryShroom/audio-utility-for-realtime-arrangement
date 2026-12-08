@@ -82,9 +82,9 @@
   - [x] Support trimming clip start/end points without modifying underlying audio buffers
   - [x] Support splitting clips at a playhead position and duplicating regions
   - [x] Apply short linear/cosine fade-ins and fade-outs at clip boundaries to prevent clicks
-- [ ] **Automation Lanes**
-  - [ ] Store timestamped automation breakpoints for parameters (volume, pan, filter cutoff)
-  - [ ] Interpolate parameter values smoothly per block or per sample during playback
+- [x] **Automation Lanes**
+  - [x] Store timestamped automation breakpoints for parameters (volume, pan, filter cutoff)
+  - [x] Interpolate parameter values smoothly per block or per sample during playback
 - [ ] **Project Save / Load**
   - [ ] Serialize project metadata, tracks, clips, MIDI patterns, tempo, and automation to disk (e.g., JSON via `nlohmann/json`)
   - [ ] Restore full session state and reload referenced audio files cleanly
