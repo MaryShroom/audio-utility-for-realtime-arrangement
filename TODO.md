@@ -85,9 +85,9 @@
 - [x] **Automation Lanes**
   - [x] Store timestamped automation breakpoints for parameters (volume, pan, filter cutoff)
   - [x] Interpolate parameter values smoothly per block or per sample during playback
-- [ ] **Project Save / Load**
-  - [ ] Serialize project metadata, tracks, clips, MIDI patterns, tempo, and automation to disk (e.g., JSON via `nlohmann/json`)
-  - [ ] Restore full session state and reload referenced audio files cleanly
+- [x] **Project Save / Load**
+  - [x] Serialize project metadata, tracks, clips, MIDI patterns, tempo, and automation to disk (e.g., JSON via `nlohmann/json`)
+  - [x] Restore full session state and reload referenced audio files cleanly
 
 ---
 

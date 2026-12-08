@@ -19,6 +19,8 @@ set(AURA_ENGINE_SOURCES
     src/Mixer.cpp
     src/MidiInput.cpp
     src/AudioCapture.cpp
+    src/Json.cpp
+    src/ProjectSerializer.cpp
     src/effects/OnePoleFilter.cpp
     src/effects/StereoDelay.cpp
 )
