@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <algorithm>
+#include <cmath>
 
 int main() {
     constexpr unsigned int kSampleRate = 48000;
@@ -25,39 +27,39 @@ int main() {
     session.transport.ppq = 960;
     session.transport.sampleRate = kSampleRate;
 
-    MidiClip midiClip{0.0, 4.0};
+    MidiClip midiClip{0.0, 0.0};
     midiClip.addNote(MidiNote{
         .pitch = 60,
         .velocity = 100,
         .channel = 0,
         .startBeat = 0.0,
-        .durationBeats = 0.75
+        .durationBeats = 0.9
     });
     midiClip.addNote(MidiNote{
         .pitch = 64,
         .velocity = 95,
         .channel = 0,
         .startBeat = 1.0,
-        .durationBeats = 0.75
+        .durationBeats = 0.9
     });
     midiClip.addNote(MidiNote{
         .pitch = 67,
         .velocity = 100,
         .channel = 0,
         .startBeat = 2.0,
-        .durationBeats = 0.75
+        .durationBeats = 0.9
     });
 
     PolySynth<16> synth;
     synth.prepare(static_cast<double>(kSampleRate));
     synth.setWaveform(SynthWaveform::Triangle);
     synth.setAdsr(0.005f, 0.06f, 0.75f, 0.12f);
-    synth.setMasterGain(0.25f);
+    synth.setMasterGain(0.6f);
 
     Metronome metronome;
     metronome.prepare(static_cast<double>(kSampleRate));
-    metronome.setEnabled(true);
-    metronome.setGain(0.20f);
+    metronome.setEnabled(false);
+    metronome.setGain(0.08f);
 
     Mixer mixer;
     mixer.prepare(kPeriod);
@@ -94,6 +96,12 @@ int main() {
         bouncePath,
         std::optional<std::uint32_t>{kSampleRate}
     );
+
+    float peak = 0.0f;
+    for (float s : bounced.samples()) {
+        peak = std::max(peak, std::fabs(s));
+    }
+    std::cout << "Bounced peak amplitude: " << peak << '\n';
 
     std::cout << "Bounced frames: " << res.renderedFrames
               << " | Progress final: " << lastProgressFrames

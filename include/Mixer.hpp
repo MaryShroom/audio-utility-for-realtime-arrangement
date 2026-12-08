@@ -8,6 +8,24 @@
 #include <span>
 #include <string>
 #include <vector>
+#include <array>
+
+static constexpr std::size_t kMaxSendsPerTrack = 4;
+static constexpr std::size_t kMaxReturnBuses = 4;
+
+struct SendSlot {
+    std::atomic<std::size_t> busIndex{0};
+    std::atomic<float> level{0.0f};
+    std::atomic<bool> enabled{false};
+    std::atomic<bool> preFader{false};
+
+    void configure(std::size_t bus, float sendLevel, bool isEnabled, bool isPreFader = false) noexcept {
+        busIndex.store(bus, std::memory_order_release);
+        level.store(sendLevel < 0.0f ? 0.0f : sendLevel, std::memory_order_release);
+        preFader.store(isPreFader, std::memory_order_release);
+        enabled.store(isEnabled, std::memory_order_release);
+    }
+};
 
 struct PeakMeter {
     std::atomic<float> left{0.0f};
@@ -26,8 +44,49 @@ struct PeakMeter {
     }
 };
 
+struct ReturnBus {
+    std::atomic<float> gain{1.0f};
+    std::atomic<float> pan{0.0f};
+    std::atomic<bool> mute{false};
+
+    std::vector<float> accumLeft;
+    std::vector<float> accumRight;
+
+    PeakMeter meter;
+
+    void setGain(float newGain) noexcept {
+        gain.store(newGain < 0.0f ? 0.0f : newGain, std::memory_order_release);
+    }
+
+    [[nodiscard]] float getGain() const noexcept {
+        return gain.load(std::memory_order_acquire);
+    }
+
+    void setPan(float newPan) noexcept {
+        if (newPan < -1.0f) newPan = -1.0f;
+        if (newPan > 1.0f) newPan = 1.0f;
+        pan.store(newPan, std::memory_order_release);
+    }
+
+    [[nodiscard]] float getPan() const noexcept {
+        return pan.load(std::memory_order_acquire);
+    }
+
+    void setMute(bool muted) noexcept {
+        mute.store(muted, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool isMuted() const noexcept {
+        return mute.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] float peakLeft() const noexcept { return meter.peakLeft(); }
+    [[nodiscard]] float peakRight() const noexcept { return meter.peakRight(); }
+};
+
 struct MixerTrack {
     std::unique_ptr<AudioTrack> track;
+    std::array<SendSlot, kMaxSendsPerTrack> sends{};
 
     std::atomic<float> gain{1.0f};
     std::atomic<float> pan{0.0f}; // -1.0f (left) .. 0.0f (center) .. +1.0f (right)
@@ -75,6 +134,16 @@ struct MixerTrack {
     [[nodiscard]] bool isSolo() const noexcept {
         return solo.load(std::memory_order_acquire);
     }
+
+    [[nodiscard]] std::size_t sendCount() const noexcept { return kMaxSendsPerTrack; }
+
+    [[nodiscard]] SendSlot& sendAt(std::size_t index) {
+        return sends.at(index);
+    }
+
+    [[nodiscard]] const SendSlot& sendAt(std::size_t index) const {
+        return sends.at(index);
+    }
 };
 
 class Mixer {
@@ -95,8 +164,21 @@ public:
     [[nodiscard]] float masterPeakLeft() const noexcept { return masterMeter_.peakLeft(); }
     [[nodiscard]] float masterPeakRight() const noexcept { return masterMeter_.peakRight(); }
 
+    [[nodiscard]] std::size_t returnBusCount() const noexcept { return returnBuses_.size(); }
+
+    [[nodiscard]] ReturnBus& returnBusAt(std::size_t index) {
+        return returnBuses_.at(index);
+    }
+
+    [[nodiscard]] const ReturnBus& returnBusAt(std::size_t index) const {
+        return returnBuses_.at(index);
+    }
+
     void resetAllPeaks() noexcept {
         masterMeter_.reset();
+        for (auto& bus : returnBuses_) {
+            bus.meter.reset();
+        }
         for (const auto& mTrack : tracks_) {
             if (mTrack) {
                 mTrack->meter.reset();
@@ -118,6 +200,8 @@ private:
     std::vector<std::unique_ptr<MixerTrack>> tracks_;
     std::vector<float> scratchLeft_;
     std::vector<float> scratchRight_;
+
+    std::array<ReturnBus, kMaxReturnBuses> returnBuses_{};
 
     PeakMeter masterMeter_;
 };

@@ -83,6 +83,11 @@ struct PanGains {
 void Mixer::prepare(std::size_t maxFrames) {
     scratchLeft_.assign(maxFrames, 0.0f);
     scratchRight_.assign(maxFrames, 0.0f);
+
+    for (auto& bus : returnBuses_) {
+        bus.accumLeft.assign(maxFrames, 0.0f);
+        bus.accumRight.assign(maxFrames, 0.0f);
+    }
 }
 
 MixerTrack& Mixer::addTrack(std::string name) {
