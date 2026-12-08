@@ -1,10 +1,15 @@
 #include "AudioCapture.hpp"
+#include "AudioClip.hpp"
 #include "AudioEngine.hpp"
 #include "AudioRecorder.hpp"
+#include "AudioTrack.hpp"
+#include "AutomationLane.hpp"
 #include "Metronome.hpp"
 #include "MidiClip.hpp"
 #include "MidiInput.hpp"
+#include "Mixer.hpp"
 #include "PolySynth.hpp"
+#include "ProjectSerializer.hpp"
 #include "Transport.hpp"
 
 #include <algorithm>
@@ -12,14 +17,97 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <iostream>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
-int main() {
+namespace {
+
+ProjectSession makeDefaultSession(unsigned int sampleRate) {
+    ProjectSession session;
+    session.formatVersion = 1;
+    session.projectName = "AURA Default Session";
+    session.transport.bpm = 120.0;
+    session.transport.timeSignatureNumerator = 4;
+    session.transport.timeSignatureDenominator = 4;
+    session.transport.ppq = 960;
+    session.transport.sampleRate = sampleRate;
+
+    ProjectMidiClip mc;
+    mc.name = "2-Bar Pattern";
+    mc.startBeat = 0.0;
+    mc.lengthBeats = 8.0;
+    mc.notes = {
+        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.0, .durationBeats = 0.75},
+        {.pitch = 64, .velocity = 95,  .channel = 0, .startBeat = 1.0, .durationBeats = 0.75},
+        {.pitch = 67, .velocity = 100, .channel = 0, .startBeat = 2.0, .durationBeats = 0.75},
+        {.pitch = 72, .velocity = 110, .channel = 0, .startBeat = 3.0, .durationBeats = 1.50},
+        {.pitch = 67, .velocity = 90,  .channel = 0, .startBeat = 4.5, .durationBeats = 0.75},
+        {.pitch = 64, .velocity = 90,  .channel = 0, .startBeat = 5.5, .durationBeats = 0.75},
+        {.pitch = 60, .velocity = 105, .channel = 0, .startBeat = 6.5, .durationBeats = 1.50},
+    };
+    session.midiClips.push_back(std::move(mc));
+    return session;
+}
+
+void populateMixerFromSession(Mixer& mixer, const ProjectSession& session, std::size_t maxFrames) {
+    mixer.clearTracks();
+    mixer.prepare(maxFrames);
+
+    for (const ProjectTrack& pTrack : session.tracks) {
+        MixerTrack& mTrack = mixer.addTrack(pTrack.name);
+        mTrack.setGain(pTrack.gain);
+        mTrack.setPan(pTrack.pan);
+        mTrack.setMute(pTrack.mute);
+        mTrack.setSolo(pTrack.solo);
+
+        if (mTrack.track) {
+            for (const ProjectAudioClip& pClip : pTrack.clips) {
+                const auto srcData = session.findAudioSource(pClip.sourceId);
+                if (!srcData) {
+                    continue;
+                }
+                AudioClip clip{
+                    .data = srcData.get(),
+                    .timelineStartFrame = pClip.timelineStartFrame,
+                    .sourceOffsetFrame = pClip.sourceOffsetFrame,
+                    .lengthFrames = pClip.lengthFrames,
+                    .fadeInFrames = pClip.fadeInFrames,
+                    .fadeOutFrames = pClip.fadeOutFrames,
+                    .fadeCurve = pClip.fadeCurve
+                };
+                if (clip.isValid()) {
+                    mTrack.track->addClip(clip);
+                }
+            }
+        }
+    }
+}
+
+void applyTrackAutomation(Mixer& mixer, const ProjectSession& session, std::size_t frame) noexcept {
+    const std::size_t count = std::min(mixer.trackCount(), session.tracks.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        MixerTrack& mTrack = mixer.trackAt(i);
+        for (const AutomationLane& lane : session.tracks[i].automationLanes) {
+            if (lane.targetParam() == "track.gain") {
+                mTrack.setGain(lane.valueAtFrame(frame));
+            } else if (lane.targetParam() == "track.pan") {
+                mTrack.setPan(lane.valueAtFrame(frame));
+            }
+        }
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
     try {
+        const std::string projectPath = (argc > 1) ? argv[1] : "session.aura.json";
+
         AudioConfig config{
             .deviceName = "default",
             .sampleRate = 48000,
@@ -31,25 +119,44 @@ int main() {
         const std::size_t period = static_cast<std::size_t>(engine.periodFrames());
         const double sampleRate = static_cast<double>(engine.sampleRate());
 
+        ProjectSession session = makeDefaultSession(engine.sampleRate());
+        if (const ProjectLoadResult loaded = loadProjectFromFile(projectPath, engine.sampleRate()); loaded && loaded.session) {
+            session = *loaded.session;
+            std::cout << "Loaded project '" << session.projectName << "' from " << projectPath << '\n';
+        } else {
+            std::cout << "Using default session (" << loaded.error << ")\n";
+        }
+
         Transport transport;
-        transport.setBpm(120.0);
-        transport.setTimeSignature(4, 4);
-        transport.setPpq(960);
+        transport.setBpm(session.transport.bpm);
+        transport.setTimeSignature(
+            session.transport.timeSignatureNumerator,
+            session.transport.timeSignatureDenominator
+        );
+        transport.setPpq(session.transport.ppq);
+
+        Mixer mixer;
+        populateMixerFromSession(mixer, session, period);
+
+        MidiClip clip{0.0, 0.0};
+        if (!session.midiClips.empty()) {
+            const ProjectMidiClip& mc = session.midiClips.front();
+            clip = MidiClip{mc.startBeat, mc.lengthBeats};
+            for (const ProjectMidiNote& n : mc.notes) {
+                clip.addNote(MidiNote{
+                    .pitch = static_cast<std::uint8_t>(std::clamp(n.pitch, 0, 127)),
+                    .velocity = static_cast<std::uint8_t>(std::clamp(n.velocity, 0, 127)),
+                    .channel = static_cast<std::uint8_t>(std::clamp(n.channel, 0, 15)),
+                    .startBeat = n.startBeat,
+                    .durationBeats = n.durationBeats
+                });
+            }
+        }
 
         MidiInput midiInput;
         if (!midiInput.open("AURA Phase3 MIDI", "Input")) {
             std::cerr << "Warning: could not open ALSA MIDI port; continuing with clip + metronome.\n";
         }
-
-        // 2-bar (8-beat) test pattern at 120 BPM (4 seconds total)
-        MidiClip clip{0.0, 0.0};
-        clip.addNote(MidiNote{.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.0, .durationBeats = 0.75}); // C4
-        clip.addNote(MidiNote{.pitch = 64, .velocity = 95,  .channel = 0, .startBeat = 1.0, .durationBeats = 0.75}); // E4
-        clip.addNote(MidiNote{.pitch = 67, .velocity = 100, .channel = 0, .startBeat = 2.0, .durationBeats = 0.75}); // G4
-        clip.addNote(MidiNote{.pitch = 72, .velocity = 110, .channel = 0, .startBeat = 3.0, .durationBeats = 1.50}); // C5
-        clip.addNote(MidiNote{.pitch = 67, .velocity = 90,  .channel = 0, .startBeat = 4.5, .durationBeats = 0.75}); // G4
-        clip.addNote(MidiNote{.pitch = 64, .velocity = 90,  .channel = 0, .startBeat = 5.5, .durationBeats = 0.75}); // E4
-        clip.addNote(MidiNote{.pitch = 60, .velocity = 105, .channel = 0, .startBeat = 6.5, .durationBeats = 1.50}); // C4
 
         PolySynth<16> synth;
         synth.prepare(sampleRate);
@@ -83,6 +190,8 @@ int main() {
         constexpr std::size_t kMaxBlockEvents = 256;
         std::vector<float> synthMono(period, 0.0f);
         std::vector<float> clickMono(period, 0.0f);
+        std::vector<float> mixLeft(period, 0.0f);
+        std::vector<float> mixRight(period, 0.0f);
         std::array<MidiEvent, kMaxBlockEvents> blockEvents{};
 
         std::atomic<std::size_t> liveMidiCount{0};
@@ -127,14 +236,23 @@ int main() {
                     });
             }
 
-            // 3. Render synth + metronome and mix to stereo output
+            // 3. Render synth + metronome + mixer tracks (zero allocations)
             synth.renderBlock(synthMono, nFrames, activeEvents);
             metronome.renderBlock(clickMono, transport, blockStartFrame, nFrames);
 
+            applyTrackAutomation(mixer, session, blockStartFrame);
+            mixer.renderMaster(
+                blockStartFrame,
+                nFrames,
+                std::span<float>(mixLeft).first(nFrames),
+                std::span<float>(mixRight).first(nFrames)
+            );
+
             for (std::size_t i = 0; i < nFrames; ++i) {
-                const float outSample = std::clamp(synthMono[i] + clickMono[i], -1.0f, 1.0f);
-                interleavedSamples[i * 2] = outSample;
-                interleavedSamples[i * 2 + 1] = outSample;
+                const float l = std::clamp(synthMono[i] + clickMono[i] + mixLeft[i], -1.0f, 1.0f);
+                const float r = std::clamp(synthMono[i] + clickMono[i] + mixRight[i], -1.0f, 1.0f);
+                interleavedSamples[i * 2] = l;
+                interleavedSamples[i * 2 + 1] = r;
             }
         });
 
@@ -162,7 +280,7 @@ int main() {
             }
         }
 
-        std::cout << "Phase 3 + Phase 4 capture test running at " << transport.bpm() << " BPM ("
+        std::cout << "Session '" << session.projectName << "' running at " << transport.bpm() << " BPM ("
                   << transport.timeSignatureNumerator() << "/"
                   << transport.timeSignatureDenominator() << ", PPQ=" << transport.ppq() << ").\n"
                   << "Send live MIDI to 'AURA Phase3 MIDI:Input' or watch musical position for 8 seconds...\n";
@@ -199,7 +317,11 @@ int main() {
             std::cerr << "Audio engine error: " << snd_strerror(err) << '\n';
         }
 
-        std::cout << "Capture & playback test finished cleanly.\n";
+        if (const ProjectSaveResult saved = saveProjectToFile(session, projectPath); !saved) {
+            std::cerr << "Warning: could not save session to " << projectPath << ": " << saved.error << '\n';
+        }
+
+        std::cout << "Session & playback test finished cleanly.\n";
     } catch (const std::exception& ex) {
         std::cerr << "Error: " << ex.what() << "\n";
         return 1;
