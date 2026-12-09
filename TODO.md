@@ -100,8 +100,8 @@
 - [ ] **Graphical User Interface**
   - [ ] Integrate GUI framework (e.g., Dear ImGui + SDL2/OpenGL) decoupled from the real-time audio thread
   - [ ] Render timeline arrangement view, audio waveforms, piano roll editor, mixer faders, and transport bar
-- [ ] **Aux / Send Buses & Routing**
-  - [ ] Support pre/post-fader sends from tracks to shared return buses (reverb/delay) and submix groups
+- [x] **Aux / Send Buses & Routing**
+  - [x] Support pre/post-fader sends from tracks to shared return buses (reverb/delay) and submix groups
 - [x] **Offline Rendering (Export / Bounce)**
   - [x] Run the audio graph faster than real time (disconnected from ALSA hardware timing) to render mixes directly to WAV/FLAC
 - [ ] **Undo / Redo & Latency Compensation**
