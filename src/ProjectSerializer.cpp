@@ -114,6 +114,33 @@ std::optional<bool> getBoolField(const JsonValue& obj, std::string_view key) noe
     return *v->asBool();
 }
 
+JsonValue serializeSends(const std::vector<ProjectSendSlot>& sends) {
+    JsonValue::Array arr;
+    arr.reserve(sends.size());
+    for (const auto& slot : sends) {
+        JsonValue::Object obj;
+        obj.emplace("busIndex", JsonValue(slot.busIndex));
+        obj.emplace("level", JsonValue(static_cast<double>(std::max(0.0f, slot.level))));
+        obj.emplace("enabled", JsonValue(slot.enabled));
+        obj.emplace("preFader", JsonValue(slot.preFader));
+        arr.emplace_back(std::move(obj));
+    }
+    return JsonValue(std::move(arr));
+}
+
+JsonValue serializeReturnBuses(const std::vector<ProjectReturnBus>& buses) {
+    JsonValue::Array arr;
+    arr.reserve(buses.size());
+    for (const auto& bus : buses) {
+        JsonValue::Object obj;
+        obj.emplace("gain", JsonValue(static_cast<double>(std::max(0.0f, bus.gain))));
+        obj.emplace("pan", JsonValue(static_cast<double>(std::clamp(bus.pan, -1.0f, 1.0f))));
+        obj.emplace("mute", JsonValue(bus.mute));
+        arr.emplace_back(std::move(obj));
+    }
+    return JsonValue(std::move(arr));
+}
+
 JsonValue serializeTransport(const ProjectTransportData& t) {
     JsonValue::Object obj;
     obj.emplace("bpm", JsonValue(t.bpm));
@@ -187,6 +214,8 @@ JsonValue serializeTracks(const std::vector<ProjectTrack>& tracks) {
         obj.emplace("solo", JsonValue(tr.solo));
         obj.emplace("clips", serializeClips(tr.clips));
         obj.emplace("automationLanes", serializeAutomationLanes(tr.automationLanes));
+        obj.emplace("sends", serializeSends(tr.sends));
+
         arr.emplace_back(std::move(obj));
     }
     return JsonValue(std::move(arr));
@@ -231,6 +260,7 @@ ProjectSaveResult saveProjectToFile(const ProjectSession& session, const std::st
     root.emplace("audioSources", serializeAudioSources(session.audioSources));
     root.emplace("tracks", serializeTracks(session.tracks));
     root.emplace("midiClips", serializeMidiClips(session.midiClips));
+    root.emplace("returnBuses", serializeReturnBuses(session.returnBuses));
 
     const std::string jsonText = stringifyJson(JsonValue(std::move(root)), 2);
     if (!writeAllBytesAtomic(fs::path(filePath), jsonText))
@@ -394,6 +424,21 @@ ProjectLoadResult loadProjectFromFile(
                 }
             }
 
+            if (const JsonValue* sendsArr = getField(trVal, "sends"); sendsArr && sendsArr->isArray()) {
+                for (const JsonValue& sVal : *sendsArr->asArray()) {
+                    if (!sVal.isObject()) continue;
+
+                    ProjectSendSlot slot;
+                    slot.busIndex = getSizeTField(sVal, "busIndex").value_or(0);
+                    if (const auto lvl = getNumberField(sVal, "level")) {
+                        slot.level = std::max(0.0f, static_cast<float>(*lvl));
+                    }
+                    if (const auto en = getBoolField(sVal, "enabled")) slot.enabled = *en;
+                    if (const auto pre = getBoolField(sVal, "preFader")) slot.preFader = *pre;
+                    track.sends.push_back(slot);
+                }
+            }
+
             out.tracks.push_back(std::move(track));
         }
     }
@@ -422,6 +467,22 @@ ProjectLoadResult loadProjectFromFile(
             }
 
             out.midiClips.push_back(std::move(mc));
+        }
+    }
+
+    if (const JsonValue* busesArr = getField(root, "returnBuses"); busesArr && busesArr->isArray()) {
+        for (const JsonValue& bVal : *busesArr->asArray()) {
+            if (!bVal.isObject()) continue;
+
+            ProjectReturnBus bus;
+            if (const auto g = getNumberField(bVal, "gain")) {
+                bus.gain = std::max(0.0f, static_cast<float>(*g));
+            }
+            if (const auto p = getNumberField(bVal, "pan")) {
+                bus.pan = std::clamp(static_cast<float>(*p), -1.0f, 1.0f);
+            }
+            if (const auto m = getBoolField(bVal, "mute")) bus.mute = *m;
+            out.returnBuses.push_back(bus);
         }
     }
 

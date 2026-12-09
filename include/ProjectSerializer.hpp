@@ -12,6 +12,19 @@
 #include <unordered_map>
 #include <vector>
 
+struct ProjectSendSlot {
+    std::size_t busIndex{0};
+    float level{0.0f};
+    bool enabled{false};
+    bool preFader{false};
+};
+
+struct ProjectReturnBus {
+    float gain{1.0f};
+    float pan{0.0f};
+    bool mute{false};
+};
+
 struct ProjectTransportData {
     double bpm{120.0};
     int timeSignatureNumerator{4};
@@ -44,6 +57,7 @@ struct ProjectTrack {
     bool solo{false};
     std::vector<ProjectAudioClip> clips;
     std::vector<AutomationLane> automationLanes;
+    std::vector<ProjectSendSlot> sends;
 };
 
 struct ProjectMidiNote {
@@ -68,6 +82,7 @@ struct ProjectSession {
     std::vector<ProjectAudioSource> audioSources;
     std::vector<ProjectTrack> tracks;
     std::vector<ProjectMidiClip> midiClips;
+    std::vector<ProjectReturnBus> returnBuses;
 
     [[nodiscard]] std::shared_ptr<const AudioClipData> findAudioSource(const std::string& sourceId) const noexcept {
         for (const auto& src : audioSources) {
