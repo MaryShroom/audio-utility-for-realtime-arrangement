@@ -1,0 +1,396 @@
+#include "ClapHost.hpp"
+
+#include <dlfcn.h>
+
+#include <algorithm>
+#include <utility>
+
+namespace {
+
+std::uint32_t emptyInEventsSize(const clap_input_events_t* /*list*/) {
+    return 0;
+}
+
+const clap_event_header_t* emptyInEventsGet(
+    const clap_input_events_t* /*list*/,
+    std::uint32_t /*index*/
+) {
+    return nullptr;
+}
+
+bool emptyOutEventsTryPush(
+    const clap_output_events_t* /*list*/,
+    const clap_event_header_t* /*event*/
+) {
+    return false;
+}
+
+} // namespace
+
+ClapPluginInstance::ClapPluginInstance(
+    void* dlHandle,
+    const clap_plugin_entry_t* entry,
+    const clap_plugin_factory_t* factory,
+    const std::string& pluginId,
+    const std::string& hostName,
+    const std::string& hostVersion
+)
+    : dlHandle_(dlHandle),
+      entry_(entry),
+      factory_(factory),
+      hostName_(hostName),
+      hostVersion_(hostVersion) {
+    emptyInEvents_.ctx = this;
+    emptyInEvents_.size = emptyInEventsSize;
+    emptyInEvents_.get = emptyInEventsGet;
+
+    emptyOutEvents_.ctx = this;
+    emptyOutEvents_.try_push = emptyOutEventsTryPush;
+
+    inputBuffer_.data32 = inputChannelPtrs_.data();
+    inputBuffer_.data64 = nullptr;
+    inputBuffer_.channel_count = 2;
+    inputBuffer_.latency = 0;
+    inputBuffer_.constant_mask = 0;
+
+    outputBuffer_.data32 = outputChannelPtrs_.data();
+    outputBuffer_.data64 = nullptr;
+    outputBuffer_.channel_count = 2;
+    outputBuffer_.latency = 0;
+    outputBuffer_.constant_mask = 0;
+
+    if (!factory_ || !factory_->create_plugin) {
+        lastError_ = "Invalid CLAP plugin factory";
+        release();
+        return;
+    }
+
+    host_.host_data = this;
+    host_.name = hostName_.c_str();
+    host_.vendor = "MaryShroom";
+    host_.url = "";
+    host_.version = hostVersion_.c_str();
+    host_.get_extension = &ClapPluginInstance::hostGetExtension;
+    host_.request_restart = &ClapPluginInstance::hostRequestRestart;
+    host_.request_process = &ClapPluginInstance::hostRequestProcess;
+    host_.request_callback = &ClapPluginInstance::hostRequestCallback;
+
+    plugin_ = factory_->create_plugin(factory_, &host_, pluginId.c_str());
+    if (!plugin_) {
+        lastError_ = "CLAP factory create_plugin failed for id: " + pluginId;
+        release();
+        return;
+    }
+
+    if (plugin_->init && !plugin_->init(plugin_)) {
+        lastError_ = "CLAP plugin init() returned false";
+        release();
+        return;
+    }
+
+    if (plugin_->get_extension) {
+        latencyExt_ = static_cast<const clap_plugin_latency_t*>(
+            plugin_->get_extension(plugin_, CLAP_EXT_LATENCY)
+        );
+    }
+}
+
+ClapPluginInstance::~ClapPluginInstance() noexcept {
+    release();
+}
+
+ClapPluginInstance::ClapPluginInstance(ClapPluginInstance&& other) noexcept
+    : dlHandle_(std::exchange(other.dlHandle_, nullptr)),
+      entry_(std::exchange(other.entry_, nullptr)),
+      factory_(std::exchange(other.factory_, nullptr)),
+      plugin_(std::exchange(other.plugin_, nullptr)),
+      latencyExt_(std::exchange(other.latencyExt_, nullptr)),
+      hostName_(std::move(other.hostName_)),
+      hostVersion_(std::move(other.hostVersion_)),
+      host_(other.host_),
+      active_(std::exchange(other.active_, false)),
+      processing_(std::exchange(other.processing_, false)),
+      lastError_(std::move(other.lastError_)),
+      inputChannelPtrs_(other.inputChannelPtrs_),
+      outputChannelPtrs_(other.outputChannelPtrs_),
+      inputBuffer_(other.inputBuffer_),
+      outputBuffer_(other.outputBuffer_),
+      emptyInEvents_(other.emptyInEvents_),
+      emptyOutEvents_(other.emptyOutEvents_) {
+    if (plugin_) {
+        host_.host_data = this;
+        inputBuffer_.data32 = inputChannelPtrs_.data();
+        outputBuffer_.data32 = outputChannelPtrs_.data();
+        emptyInEvents_.ctx = this;
+        emptyOutEvents_.ctx = this;
+    }
+}
+
+ClapPluginInstance& ClapPluginInstance::operator=(ClapPluginInstance&& other) noexcept {
+    if (this != &other) {
+        release();
+        dlHandle_ = std::exchange(other.dlHandle_, nullptr);
+        entry_ = std::exchange(other.entry_, nullptr);
+        factory_ = std::exchange(other.factory_, nullptr);
+        plugin_ = std::exchange(other.plugin_, nullptr);
+        latencyExt_ = std::exchange(other.latencyExt_, nullptr);
+        hostName_ = std::move(other.hostName_);
+        hostVersion_ = std::move(other.hostVersion_);
+        host_ = other.host_;
+        active_ = std::exchange(other.active_, false);
+        processing_ = std::exchange(other.processing_, false);
+        lastError_ = std::move(other.lastError_);
+        inputChannelPtrs_ = other.inputChannelPtrs_;
+        outputChannelPtrs_ = other.outputChannelPtrs_;
+        inputBuffer_ = other.inputBuffer_;
+        outputBuffer_ = other.outputBuffer_;
+        emptyInEvents_ = other.emptyInEvents_;
+        emptyOutEvents_ = other.emptyOutEvents_;
+        if (plugin_) {
+            host_.host_data = this;
+            inputBuffer_.data32 = inputChannelPtrs_.data();
+            outputBuffer_.data32 = outputChannelPtrs_.data();
+            emptyInEvents_.ctx = this;
+            emptyOutEvents_.ctx = this;
+        }
+    }
+    return *this;
+}
+
+void ClapPluginInstance::release() noexcept {
+    stopProcessing();
+    deactivate();
+    if (plugin_) {
+        if (plugin_->destroy) {
+            plugin_->destroy(plugin_);
+        }
+        plugin_ = nullptr;
+    }
+    latencyExt_ = nullptr;
+    factory_ = nullptr;
+    entry_ = nullptr;
+    if (dlHandle_) {
+        dlclose(dlHandle_);
+        dlHandle_ = nullptr;
+    }
+}
+
+bool ClapPluginInstance::activate(
+    double sampleRate,
+    std::uint32_t minFrames,
+    std::uint32_t maxFrames
+) noexcept {
+    if (!plugin_ || !plugin_->activate) return false;
+    if (active_) return true;
+
+    const std::uint32_t safeMin = (minFrames > 0) ? minFrames : 1u;
+    const std::uint32_t safeMax = std::max(safeMin, maxFrames);
+    if (!plugin_->activate(plugin_, sampleRate, safeMin, safeMax)) {
+        lastError_ = "CLAP plugin activate() failed";
+        return false;
+    }
+    active_ = true;
+    return true;
+}
+
+void ClapPluginInstance::deactivate() noexcept {
+    stopProcessing();
+    if (plugin_ && active_ && plugin_->deactivate) {
+        plugin_->deactivate(plugin_);
+    }
+    active_ = false;
+}
+
+bool ClapPluginInstance::startProcessing() noexcept {
+    if (!plugin_ || !active_) return false;
+    if (processing_) return true;
+    if (plugin_->start_processing && !plugin_->start_processing(plugin_)) {
+        lastError_ = "CLAP plugin start_processing() failed";
+        return false;
+    }
+    processing_ = true;
+    return true;
+}
+
+void ClapPluginInstance::stopProcessing() noexcept {
+    if (plugin_ && processing_ && plugin_->stop_processing) {
+        plugin_->stop_processing(plugin_);
+    }
+    processing_ = false;
+}
+
+std::uint32_t ClapPluginInstance::getReportedLatencySamples() const noexcept {
+    if (!plugin_ || !latencyExt_ || !latencyExt_->get) {
+        return 0u;
+    }
+    return latencyExt_->get(plugin_);
+}
+
+bool ClapPluginInstance::processStereo(
+    std::span<float> left,
+    std::span<float> right,
+    std::int64_t steadyTimeSamples
+) noexcept {
+    if (!plugin_ || !active_ || !plugin_->process) {
+        return false;
+    }
+    const std::size_t n = std::min(left.size(), right.size());
+    if (n == 0) return true;
+
+    inputChannelPtrs_[0] = left.data();
+    inputChannelPtrs_[1] = right.data();
+    outputChannelPtrs_[0] = left.data();
+    outputChannelPtrs_[1] = right.data();
+    inputBuffer_.data32 = inputChannelPtrs_.data();
+    outputBuffer_.data32 = outputChannelPtrs_.data();
+
+    clap_process_t proc{};
+    proc.steady_time = steadyTimeSamples;
+    proc.frames_count = static_cast<std::uint32_t>(n);
+    proc.transport = nullptr;
+    proc.audio_inputs = &inputBuffer_;
+    proc.audio_outputs = &outputBuffer_;
+    proc.audio_inputs_count = 1;
+    proc.audio_outputs_count = 1;
+    proc.in_events = &emptyInEvents_;
+    proc.out_events = &emptyOutEvents_;
+
+    const clap_process_status status = plugin_->process(plugin_, &proc);
+    return status != CLAP_PROCESS_ERROR;
+}
+
+const void* ClapPluginInstance::hostGetExtension(
+    const clap_host_t* /*host*/,
+    const char* /*extensionId*/
+) noexcept {
+    return nullptr;
+}
+
+void ClapPluginInstance::hostRequestRestart(const clap_host_t* /*host*/) noexcept {}
+void ClapPluginInstance::hostRequestProcess(const clap_host_t* /*host*/) noexcept {}
+void ClapPluginInstance::hostRequestCallback(const clap_host_t* /*host*/) noexcept {}
+
+ClapLibrary::ClapLibrary(const std::string& path) {
+    open(path);
+}
+
+ClapLibrary::~ClapLibrary() noexcept {
+    close();
+}
+
+ClapLibrary::ClapLibrary(ClapLibrary&& other) noexcept
+    : path_(std::move(other.path_)),
+      handle_(std::exchange(other.handle_, nullptr)),
+      entry_(std::exchange(other.entry_, nullptr)),
+      factory_(std::exchange(other.factory_, nullptr)),
+      lastError_(std::move(other.lastError_)) {}
+
+ClapLibrary& ClapLibrary::operator=(ClapLibrary&& other) noexcept {
+    if (this != &other) {
+        close();
+        path_ = std::move(other.path_);
+        handle_ = std::exchange(other.handle_, nullptr);
+        entry_ = std::exchange(other.entry_, nullptr);
+        factory_ = std::exchange(other.factory_, nullptr);
+        lastError_ = std::move(other.lastError_);
+    }
+    return *this;
+}
+
+void ClapLibrary::releaseHandleOnly() noexcept {
+    factory_ = nullptr;
+    entry_ = nullptr;
+    if (handle_) {
+        dlclose(handle_);
+        handle_ = nullptr;
+    }
+}
+
+bool ClapLibrary::open(const std::string& path) {
+    close();
+    path_ = path;
+    lastError_.clear();
+
+    handle_ = dlopen(path_.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!handle_) {
+        const char* err = dlerror();
+        lastError_ = err ? err : "dlopen failed";
+        return false;
+    }
+
+    dlerror(); // clear stale error
+    auto* rawSym = dlsym(handle_, "clap_entry");
+    const char* symErr = dlerror();
+    if (symErr || !rawSym) {
+        lastError_ = symErr ? symErr : "Missing clap_entry symbol";
+        releaseHandleOnly();
+        return false;
+    }
+
+    entry_ = static_cast<const clap_plugin_entry_t*>(rawSym);
+    if (!entry_->init || !entry_->init(path_.c_str())) {
+        lastError_ = "clap_entry->init() failed";
+        releaseHandleOnly();
+        return false;
+    }
+
+    if (!entry_->get_factory) {
+        lastError_ = "clap_entry->get_factory is null";
+        entry_->deinit();
+        releaseHandleOnly();
+        return false;
+    }
+
+    const void* rawFactory = entry_->get_factory(CLAP_PLUGIN_FACTORY_ID);
+    factory_ = static_cast<const clap_plugin_factory_t*>(rawFactory);
+    if (!factory_) {
+        lastError_ = "CLAP_PLUGIN_FACTORY_ID not found";
+        entry_->deinit();
+        releaseHandleOnly();
+        return false;
+    }
+
+    return true;
+}
+
+void ClapLibrary::close() noexcept {
+    if (entry_ && entry_->deinit) entry_->deinit();
+
+    releaseHandleOnly();
+}
+
+std::vector<ClapPluginInfo> ClapLibrary::listPlugins() const {
+    std::vector<ClapPluginInfo> result;
+    if (!factory_ || !factory_->get_plugin_count || !factory_->get_plugin_descriptor) {
+        return result;
+    }
+
+    const std::uint32_t count = factory_->get_plugin_count(factory_);
+    result.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const clap_plugin_descriptor_t* desc = factory_->get_plugin_descriptor(factory_, i);
+        if (!desc) continue;
+
+        ClapPluginInfo info;
+        if (desc->id) info.id = desc->id;
+        if (desc->name) info.name = desc->name;
+        if (desc->version) info.version = desc->version;
+        if (desc->vendor) info.vendor = desc->vendor;
+        result.push_back(std::move(info));
+    }
+    return result;
+}
+
+ClapPluginInstance ClapLibrary::createInstance(const std::string& pluginId) {
+    if (!isOpen() || !factory_) {
+        return ClapPluginInstance(nullptr, nullptr, nullptr, pluginId);
+    }
+
+    // Transfer ownership of the dlopen handle & initialized entry to the instance
+    // so the shared library stays loaded for the lifetime of the plugin instance.
+    void* ownedHandle = std::exchange(handle_, nullptr);
+    const clap_plugin_entry_t* ownedEntry = std::exchange(entry_, nullptr);
+    const clap_plugin_factory_t* ownedFactory = std::exchange(factory_, nullptr);
+
+    return ClapPluginInstance(ownedHandle, ownedEntry, ownedFactory, pluginId);
+}

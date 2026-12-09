@@ -95,7 +95,7 @@
 *Goal: Scale AURA into a complete digital audio workstation.*
 
 - [ ] **Plugin Hosting (LV2 / CLAP / VST3)**
-  - [ ] Choose primary Linux plugin standard (CLAP or LV2 recommended to start)
+  - [x] Choose primary Linux plugin standard (CLAP `1.2.11` headers vendored; `ClapLibrary` & `ClapPluginInstance` implemented)
   - [ ] Dynamically load external instruments and effects and pass audio/MIDI buffers and parameter updates per block
 - [ ] **Graphical User Interface**
   - [ ] Integrate GUI framework (e.g., Dear ImGui + SDL2/OpenGL) decoupled from the real-time audio thread
@@ -107,3 +107,15 @@
 - [x] **Undo / Redo & Latency Compensation**
   - [x] Implement Command pattern history stack for non-destructive edits
   - [x] Measure plugin/effect processing latency and align tracks automatically (Plugin Delay Compensation)
+
+---
+
+## Features
+*Planned and upcoming feature expansions beyond core Phase 5 milestones.*
+
+- [ ] **Additional Plugin Formats**
+  - [ ] Add LV2 plugin hosting support
+  - [ ] Add VST3 plugin hosting support
+- [ ] **Extended CLAP Hosting**
+  - [ ] Forward MIDI/note events and parameter automation to CLAP plugins per audio block
+  - [ ] Wire `ClapPluginInstance` into tracks/buses and sync reported latency with `LatencyCompensator`
