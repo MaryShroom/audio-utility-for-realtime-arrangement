@@ -118,6 +118,16 @@ void Mixer::renderMaster(
     std::fill_n(masterLeft.begin(), framesToRender, 0.0f);
     std::fill_n(masterRight.begin(), framesToRender, 0.0f);
 
+    for (auto& bus : returnBuses_) {
+        const std::size_t busFrames = std::min({
+            framesToRender,
+            bus.accumLeft.size(),
+            bus.accumRight.size()
+        });
+        std::fill_n(bus.accumLeft.begin(), busFrames, 0.0f);
+        std::fill_n(bus.accumRight.begin(), busFrames, 0.0f);
+    }
+
     bool anySolo = false;
     for (const auto& mTrack : tracks_) {
         if (mTrack && mTrack->isSolo()) {
@@ -134,7 +144,19 @@ void Mixer::renderMaster(
         if (muted || (anySolo && !soloed)) continue;
 
         const float gain = mTrack->getGain();
-        if (gain <= 0.0f) continue;
+        bool hasActivePreFaderSend = false;
+        if (gain <= 0.0f) {
+            for (const auto& send : mTrack->sends) {
+                if (send.enabled.load(std::memory_order_acquire) &&
+                    send.preFader.load(std::memory_order_acquire) &&
+                    send.level.load(std::memory_order_acquire) > 0.0f &&
+                    send.busIndex.load(std::memory_order_acquire) < returnBuses_.size()) {
+                    hasActivePreFaderSend = true;
+                    break;
+                }
+            }
+            if (!hasActivePreFaderSend) continue;
+        }
 
         std::fill_n(scratchLeft_.begin(), framesToRender, 0.0f);
         std::fill_n(scratchRight_.begin(), framesToRender, 0.0f);
@@ -145,6 +167,26 @@ void Mixer::renderMaster(
             std::span<float>(scratchLeft_.data(), framesToRender),
             std::span<float>(scratchRight_.data(), framesToRender)
         );
+
+        for (const auto& send : mTrack->sends) {
+            if (!send.enabled.load(std::memory_order_acquire)) continue;
+            if (!send.preFader.load(std::memory_order_acquire)) continue;
+
+            const float sendLevel = send.level.load(std::memory_order_acquire);
+            const std::size_t busIdx = send.busIndex.load(std::memory_order_acquire);
+            if (sendLevel <= 0.0f || busIdx >= returnBuses_.size()) continue;
+
+            auto& bus = returnBuses_[busIdx];
+            const std::size_t busFrames = std::min({
+                framesToRender,
+                bus.accumLeft.size(),
+                bus.accumRight.size()
+            });
+            for (std::size_t i = 0; i < busFrames; ++i) {
+                bus.accumLeft[i] += scratchLeft_[i] * sendLevel;
+                bus.accumRight[i] += scratchRight_[i] * sendLevel;
+            }
+        }
 
         const PanGains panGains = computeConstantPowerPan(mTrack->getPan());
         const float leftScale = gain * panGains.left;
@@ -159,9 +201,67 @@ void Mixer::renderMaster(
             masterRight[i] += pannedR;
         }
 
+        for (const auto& send : mTrack->sends) {
+            if (!send.enabled.load(std::memory_order_acquire)) continue;
+            if (send.preFader.load(std::memory_order_acquire)) continue;
+
+            const float sendLevel = send.level.load(std::memory_order_acquire);
+            const std::size_t busIdx = send.busIndex.load(std::memory_order_acquire);
+            if (sendLevel <= 0.0f || busIdx >= returnBuses_.size()) continue;
+
+            auto& bus = returnBuses_[busIdx];
+            const std::size_t busFrames = std::min({
+                framesToRender,
+                bus.accumLeft.size(),
+                bus.accumRight.size()
+            });
+            for (std::size_t i = 0; i < busFrames; ++i) {
+                bus.accumLeft[i] += scratchLeft_[i] * sendLevel;
+                bus.accumRight[i] += scratchRight_[i] * sendLevel;
+            }
+        }
+
         mTrack->meter.recordBlock(
             std::span<const float>(scratchLeft_.data(), framesToRender),
             std::span<const float>(scratchRight_.data(), framesToRender)
+        );
+    }
+
+    for (auto& bus : returnBuses_) {
+        const std::size_t busFrames = std::min({
+            framesToRender,
+            bus.accumLeft.size(),
+            bus.accumRight.size()
+        });
+        if (busFrames == 0) continue;
+
+        if (bus.isMuted()) {
+            bus.meter.recordBlock(
+                std::span<const float>(bus.accumLeft.data(), 0),
+                std::span<const float>(bus.accumRight.data(), 0)
+            );
+            continue;
+        }
+
+        const float busGain = bus.getGain();
+        if (busGain <= 0.0f) continue;
+
+        const PanGains busPan = computeConstantPowerPan(bus.getPan());
+        const float busScaleL = busGain * busPan.left;
+        const float busScaleR = busGain * busPan.right;
+
+        for (std::size_t i = 0; i < busFrames; ++i) {
+            const float outL = bus.accumLeft[i] * busScaleL;
+            const float outR = bus.accumRight[i] * busScaleR;
+            bus.accumLeft[i] = outL;
+            bus.accumRight[i] = outR;
+            masterLeft[i] += outL;
+            masterRight[i] += outR;
+        }
+
+        bus.meter.recordBlock(
+            std::span<const float>(bus.accumLeft.data(), busFrames),
+            std::span<const float>(bus.accumRight.data(), busFrames)
         );
     }
 
