@@ -28,6 +28,21 @@ set(AURA_ENGINE_SOURCES
     src/effects/StereoDelay.cpp
 )
 
+set(AURA_INCLUDE_DIRS
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+set(AURA_SYSTEM_INCLUDE_DIRS
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap/include
+)
+
+set(AURA_LIBS
+    ALSA::ALSA
+    Threads::Threads
+    ${CMAKE_DL_LIBS}
+)
+
 add_executable(aura
     src/main.cpp
     ${AURA_ENGINE_SOURCES}
@@ -35,14 +50,11 @@ add_executable(aura
 
 target_include_directories(aura
     PRIVATE
-        include
+        ${AURA_INCLUDE_DIRS}
     SYSTEM PRIVATE
-        third_party
+        ${AURA_SYSTEM_INCLUDE_DIRS}
 )
-target_link_libraries(aura PRIVATE
-    ALSA::ALSA
-    Threads::Threads
-)
+target_link_libraries(aura PRIVATE ${AURA_LIBS})
 target_compile_options(aura PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(aura_test
@@ -52,12 +64,9 @@ add_executable(aura_test
 
 target_include_directories(aura_test
     PRIVATE
-        include
+        ${AURA_INCLUDE_DIRS}
     SYSTEM PRIVATE
-        third_party
+        ${AURA_SYSTEM_INCLUDE_DIRS}
 )
-target_link_libraries(aura_test PRIVATE
-    ALSA::ALSA
-    Threads::Threads
-)
+target_link_libraries(aura_test PRIVATE ${AURA_LIBS})
 target_compile_options(aura_test PRIVATE -Wall -Wextra -Wpedantic)
