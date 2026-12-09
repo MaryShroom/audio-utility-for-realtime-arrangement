@@ -4,6 +4,10 @@
 #include "OfflineRenderer.hpp"
 #include "PolySynth.hpp"
 #include "ProjectSerializer.hpp"
+#include "AudioClip.hpp"
+#include "UndoStack.hpp"
+#include "LatencyCompensator.hpp"
+#include "ClipCommands.hpp"
 
 #include <algorithm>
 #include <array>
@@ -479,6 +483,105 @@ int main() {
     }
 
     std::cout << "Send & Return Bus serialization & Mixer sync passed!\n";
+
+    // --- Undo / Redo Command Stack Check ---
+    {
+        std::vector<AudioClip> testClips{
+            AudioClip{
+                .data = &sineClip,
+                .timelineStartFrame = 0,
+                .sourceOffsetFrame = 0,
+                .lengthFrames = std::min<std::size_t>(kClipFrames, sineClip.frameCount())
+            }
+        };
+
+        const AudioClip originalClip = testClips[0];
+        AudioClip trimmedClip = originalClip;
+        if (!trimmedClip.trimStartTo(240)) {
+            std::cerr << "Failed to trim test clip for UndoStack check!\n";
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        UndoStack undoStack{16};
+        if (undoStack.canUndo() || undoStack.canRedo()) {
+            std::cerr << "Fresh UndoStack should not have undo/redo items!\n";
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        undoStack.execute(std::make_unique<SetAudioClipCommand>(
+            testClips, 0, trimmedClip, "Trim Clip Start"
+        ));
+
+        if (!undoStack.canUndo() || undoStack.canRedo() ||
+            testClips[0].timelineStartFrame != 240 ||
+            testClips[0].lengthFrames != trimmedClip.lengthFrames) {
+            std::cerr << "SetAudioClipCommand execute failed!\n";
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        if (!undoStack.undo() ||
+            testClips[0].timelineStartFrame != originalClip.timelineStartFrame ||
+            testClips[0].lengthFrames != originalClip.lengthFrames ||
+            !undoStack.canRedo()) {
+            std::cerr << "UndoStack::undo failed to restore original clip!\n";
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        if (!undoStack.redo() ||
+            testClips[0].timelineStartFrame != 240 ||
+            testClips[0].lengthFrames != trimmedClip.lengthFrames ||
+            undoStack.canRedo()) {
+            std::cerr << "UndoStack::redo failed to re-apply trimmed clip!\n";
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        std::cout << "Undo / Redo command stack checks passed!\n";
+    }
+
+    // --- Latency Compensator Alignment Check ---
+    {
+        constexpr std::size_t kDelayDiff = 16; // small delay so it fits inside a single 512-sample block
+        LatencyCompensator latencyComp(2);
+        latencyComp.setReportedLatency(0, 64);
+        latencyComp.setReportedLatency(1, 64 - kDelayDiff);
+        latencyComp.recalculateCompensation();
+        latencyComp.prepareDelayLines(128);
+
+        if (latencyComp.maxLatencySamples() != 64 ||
+            latencyComp.compensationDelay(0) != 0 ||
+            latencyComp.compensationDelay(1) != kDelayDiff) {
+            std::cerr << "LatencyCompensator delay calculation mismatch!\n";
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        // Send an impulse (1.0f at frame 0, 0.0f thereafter) on both channels
+        std::vector<float> ch0L(kPeriod, 0.0f), ch0R(kPeriod, 0.0f);
+        std::vector<float> ch1L(kPeriod, 0.0f), ch1R(kPeriod, 0.0f);
+        ch0L[0] = 1.0f;
+        ch0R[0] = 1.0f;
+        ch1L[0] = 1.0f;
+        ch1R[0] = 1.0f;
+
+        latencyComp.compensateChannel(0, ch0L, ch0R);
+        latencyComp.compensateChannel(1, ch1L, ch1R);
+
+        if (!approxEqual(ch0L[0], 1.0f) ||
+            !approxEqual(ch1L[0], 0.0f) ||
+            !approxEqual(ch1L[kDelayDiff], 1.0f)) {
+            std::cerr << "LatencyCompensator impulse delay mismatch (expected impulse at frame "
+                      << kDelayDiff << " on ch1)!\n";
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        std::cout << "Latency compensator alignment checks passed!\n";
+    }
 
     cleanupTestArtifacts(tempArtifacts);
     return 0;

@@ -22,6 +22,8 @@ set(AURA_ENGINE_SOURCES
     src/Json.cpp
     src/OfflineRenderer.cpp
     src/ProjectSerializer.cpp
+    src/LatencyCompensator.cpp
+    src/UndoStack.cpp
     src/effects/OnePoleFilter.cpp
     src/effects/StereoDelay.cpp
 )

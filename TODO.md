@@ -104,6 +104,6 @@
   - [x] Support pre/post-fader sends from tracks to shared return buses (reverb/delay) and submix groups
 - [x] **Offline Rendering (Export / Bounce)**
   - [x] Run the audio graph faster than real time (disconnected from ALSA hardware timing) to render mixes directly to WAV/FLAC
-- [ ] **Undo / Redo & Latency Compensation**
-  - [ ] Implement Command pattern history stack for non-destructive edits
-  - [ ] Measure plugin/effect processing latency and align tracks automatically (Plugin Delay Compensation)
+- [x] **Undo / Redo & Latency Compensation**
+  - [x] Implement Command pattern history stack for non-destructive edits
+  - [x] Measure plugin/effect processing latency and align tracks automatically (Plugin Delay Compensation)
