@@ -10,11 +10,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <span>
 #include <string>
 #include <vector>
+
+namespace fs = std::filesystem;
 
 namespace {
 bool approxEqual(float a, float b, float eps = 1e-5f) noexcept {
@@ -81,6 +84,40 @@ bool writeStereoSineWav(
 
     return out.good();
 }
+
+void applySessionRoutingToMixer(const ProjectSession& session, Mixer& targetMixer) {
+    const std::size_t busCount = std::min(session.returnBuses.size(), targetMixer.returnBusCount());
+    for (std::size_t b = 0; b < busCount; ++b) {
+        ReturnBus& bus = targetMixer.returnBusAt(b);
+        const ProjectReturnBus& pBus = session.returnBuses[b];
+        bus.setGain(pBus.gain);
+        bus.setPan(pBus.pan);
+        bus.setMute(pBus.mute);
+    }
+
+    const std::size_t trackCount = std::min(session.tracks.size(), targetMixer.trackCount());
+    for (std::size_t t = 0; t < trackCount; ++t) {
+        MixerTrack& mTrack = targetMixer.trackAt(t);
+        const ProjectTrack& pTrack = session.tracks[t];
+        mTrack.setGain(pTrack.gain);
+        mTrack.setPan(pTrack.pan);
+        mTrack.setMute(pTrack.mute);
+        mTrack.setSolo(pTrack.solo);
+
+        const std::size_t sendCount = std::min(pTrack.sends.size(), mTrack.sendCount());
+        for (std::size_t s = 0; s < sendCount; ++s) {
+            const ProjectSendSlot& pSend = pTrack.sends[s];
+            mTrack.sendAt(s).configure(pSend.busIndex, pSend.level, pSend.enabled, pSend.preFader);
+        }
+    }
+}
+
+void cleanupTestArtifacts(const std::vector<std::string>& paths) noexcept {
+    for (const auto& p : paths) {
+        std::error_code ec;
+        fs::remove(p, ec);
+    }
+}
 } // namespace
 
 int main() {
@@ -89,6 +126,8 @@ int main() {
     constexpr std::size_t kTotalFrames = kSampleRate * 2; // 2 seconds offline bounce
     const std::string bouncePath = "test_bounce.wav";
     const std::string sineWavPath = "test_aux_sine.wav";
+    const std::string projectPath = "test_routing_project.json";
+    const std::vector<std::string> tempArtifacts{bouncePath, sineWavPath, projectPath};
 
     ProjectSession session;
     session.formatVersion = 1;
@@ -161,6 +200,7 @@ int main() {
 
     if (!res) {
         std::cerr << "Offline render failed: " << res.error << '\n';
+        cleanupTestArtifacts(tempArtifacts);
         return 1;
     }
 
@@ -186,6 +226,7 @@ int main() {
         bounced.channels() != 2 ||
         bounced.sampleRate() != kSampleRate) {
         std::cerr << "Bounce output mismatch!\n";
+        cleanupTestArtifacts(tempArtifacts);
         return 1;
     }
 
@@ -202,6 +243,7 @@ int main() {
     constexpr std::size_t kClipFrames = kSampleRate / 4;
     if (!writeStereoSineWav(sineWavPath, kSampleRate, kClipFrames, 440.0, 0.5f)) {
         std::cerr << "Failed to write sine test WAV!\n";
+        cleanupTestArtifacts(tempArtifacts);
         return 1;
     }
     const AudioClipData sineClip = AudioClipData::loadFromWavFile(
@@ -210,6 +252,7 @@ int main() {
     );
     if (sineClip.empty() || sineClip.frameCount() == 0) {
         std::cerr << "Failed to load sine test WAV into AudioClipData!\n";
+        cleanupTestArtifacts(tempArtifacts);
         return 1;
     }
 
@@ -243,6 +286,7 @@ int main() {
 
     if (!(bus0.peakLeft() > 0.0f) || !(routingMixer.masterPeakLeft() > 0.0f)) {
         std::cerr << "Pre-fader send at gain=0 failed to feed return/master!\n";
+        cleanupTestArtifacts(tempArtifacts);
         return 1;
     }
     std::cout << "Pre-fader (gain=0) bus0 peakL: " << bus0.peakLeft()
@@ -256,6 +300,7 @@ int main() {
 
     if (!approxEqual(bus0.peakLeft(), 0.0f) || !approxEqual(bus0.peakRight(), 0.0f)) {
         std::cerr << "Post-fader send at gain=0 should produce zero return bus peak!\n";
+        cleanupTestArtifacts(tempArtifacts);
         return 1;
     }
 
@@ -265,6 +310,7 @@ int main() {
     const float postFaderPeakAt08 = bus0.peakLeft();
     if (!(postFaderPeakAt08 > 0.0f)) {
         std::cerr << "Post-fader send at gain=0.8 failed to feed return bus!\n";
+        cleanupTestArtifacts(tempArtifacts);
         return 1;
     }
     std::cout << "Post-fader (gain=0.8) bus0 peakL: " << postFaderPeakAt08 << '\n';
@@ -278,6 +324,7 @@ int main() {
     if (!(hardLeftPeakL > 0.0f) || !(hardLeftPeakR < 1e-4f)) {
         std::cerr << "Return bus hard-left pan mismatch (L=" << hardLeftPeakL
                   << ", R=" << hardLeftPeakR << ")!\n";
+        cleanupTestArtifacts(tempArtifacts);
         return 1;
     }
 
@@ -289,6 +336,7 @@ int main() {
     if (!(hardRightPeakR > 0.0f) || !(hardRightPeakL < 1e-4f)) {
         std::cerr << "Return bus hard-right pan mismatch (L=" << hardRightPeakL
                   << ", R=" << hardRightPeakR << ")!\n";
+        cleanupTestArtifacts(tempArtifacts);
         return 1;
     }
 
@@ -301,6 +349,7 @@ int main() {
     if (!approxEqual(routingMixer.masterPeakLeft(), 0.0f) ||
         !approxEqual(routingMixer.masterPeakRight(), 0.0f)) {
         std::cerr << "Muted return bus still contributed to master!\n";
+        cleanupTestArtifacts(tempArtifacts);
         return 1;
     }
     bus0.setMute(false);
@@ -310,5 +359,127 @@ int main() {
     routingMixer.renderMaster(0, kPeriod, outL, outR);
     std::cout << "Aux / Send Bus & Return Bus routing checks passed!\n";
 
+    // --- Send & Return Bus Project Serialization & Mixer Sync Check ---
+    ProjectSession routingSession;
+    routingSession.formatVersion = 1;
+    routingSession.projectName = "AURA Routing Serialization Test";
+    routingSession.transport = session.transport;
+
+    routingSession.returnBuses.push_back(ProjectReturnBus{
+        .gain = 0.75f,
+        .pan = -0.35f,
+        .mute = false
+    });
+    routingSession.returnBuses.push_back(ProjectReturnBus{
+        .gain = 0.4f,
+        .pan = 0.6f,
+        .mute = true
+    });
+
+    ProjectTrack serializedTrack;
+    serializedTrack.name = "Lead Bus Track";
+    serializedTrack.gain = 0.9f;
+    serializedTrack.pan = -0.15f;
+    serializedTrack.mute = false;
+    serializedTrack.solo = false;
+    serializedTrack.sends.push_back(ProjectSendSlot{
+        .busIndex = 0,
+        .level = 0.55f,
+        .enabled = true,
+        .preFader = true
+    });
+    serializedTrack.sends.push_back(ProjectSendSlot{
+        .busIndex = 1,
+        .level = 0.25f,
+        .enabled = true,
+        .preFader = false
+    });
+    routingSession.tracks.push_back(std::move(serializedTrack));
+
+    const ProjectSaveResult saveRes = saveProjectToFile(routingSession, projectPath);
+    if (!saveRes) {
+        std::cerr << "Project save failed: " << saveRes.error << '\n';
+        cleanupTestArtifacts(tempArtifacts);
+        return 1;
+    }
+
+    const ProjectLoadResult loadRes = loadProjectFromFile(
+        projectPath,
+        std::optional<unsigned int>{kSampleRate}
+    );
+    if (!loadRes || !loadRes.session.has_value()) {
+        std::cerr << "Project load failed: " << loadRes.error << '\n';
+        cleanupTestArtifacts(tempArtifacts);
+        return 1;
+    }
+
+    const ProjectSession& loaded = *loadRes.session;
+    if (loaded.returnBuses.size() != 2 ||
+        !approxEqual(loaded.returnBuses[0].gain, 0.75f) ||
+        !approxEqual(loaded.returnBuses[0].pan, -0.35f) ||
+        loaded.returnBuses[0].mute != false ||
+        !approxEqual(loaded.returnBuses[1].gain, 0.4f) ||
+        !approxEqual(loaded.returnBuses[1].pan, 0.6f) ||
+        loaded.returnBuses[1].mute != true) {
+        std::cerr << "Loaded returnBuses mismatch!\n";
+        cleanupTestArtifacts(tempArtifacts);
+        return 1;
+    }
+
+    if (loaded.tracks.size() != 1 || loaded.tracks[0].sends.size() != 2) {
+        std::cerr << "Loaded tracks/sends count mismatch!\n";
+        cleanupTestArtifacts(tempArtifacts);
+        return 1;
+    }
+
+    const ProjectSendSlot& s0 = loaded.tracks[0].sends[0];
+    const ProjectSendSlot& s1 = loaded.tracks[0].sends[1];
+    if (s0.busIndex != 0 || !approxEqual(s0.level, 0.55f) || !s0.enabled || !s0.preFader ||
+        s1.busIndex != 1 || !approxEqual(s1.level, 0.25f) || !s1.enabled || s1.preFader) {
+        std::cerr << "Loaded send slots mismatch!\n";
+        cleanupTestArtifacts(tempArtifacts);
+        return 1;
+    }
+
+    Mixer syncedMixer;
+    syncedMixer.prepare(kPeriod);
+    syncedMixer.addTrack(loaded.tracks[0].name);
+    applySessionRoutingToMixer(loaded, syncedMixer);
+
+    const ReturnBus& syncedBus0 = syncedMixer.returnBusAt(0);
+    const ReturnBus& syncedBus1 = syncedMixer.returnBusAt(1);
+    const MixerTrack& syncedTrack = syncedMixer.trackAt(0);
+    const SendSlot& syncedSend0 = syncedTrack.sendAt(0);
+    const SendSlot& syncedSend1 = syncedTrack.sendAt(1);
+
+    if (!approxEqual(syncedBus0.getGain(), 0.75f) ||
+        !approxEqual(syncedBus0.getPan(), -0.35f) ||
+        syncedBus0.isMuted() != false ||
+        !approxEqual(syncedBus1.getGain(), 0.4f) ||
+        !approxEqual(syncedBus1.getPan(), 0.6f) ||
+        syncedBus1.isMuted() != true) {
+        std::cerr << "Synced return buses on Mixer mismatch!\n";
+        cleanupTestArtifacts(tempArtifacts);
+        return 1;
+    }
+
+    if (!approxEqual(syncedTrack.getGain(), 0.9f) ||
+        !approxEqual(syncedTrack.getPan(), -0.15f) ||
+        syncedSend0.busIndex.load() != 0 ||
+        !approxEqual(syncedSend0.level.load(), 0.55f) ||
+        syncedSend0.enabled.load() != true ||
+        syncedSend0.preFader.load() != true ||
+        syncedSend1.busIndex.load() != 1 ||
+        !approxEqual(syncedSend1.level.load(), 0.25f) ||
+        syncedSend1.enabled.load() != true ||
+        syncedSend1.preFader.load() != false) {
+        std::cerr << "Synced track & send slots on Mixer mismatch!\n";
+        cleanupTestArtifacts(tempArtifacts);
+        return 1;
+    }
+
+    std::cout << "Send & Return Bus serialization & Mixer sync passed!\n";
+
+    cleanupTestArtifacts(tempArtifacts);
     return 0;
 }
