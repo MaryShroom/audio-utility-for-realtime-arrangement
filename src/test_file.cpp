@@ -8,15 +8,18 @@
 #include "UndoStack.hpp"
 #include "LatencyCompensator.hpp"
 #include "ClipCommands.hpp"
+#include "ClapHost.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -116,6 +119,32 @@ void applySessionRoutingToMixer(const ProjectSession& session, Mixer& targetMixe
     }
 }
 
+std::string findOptionalClapPluginPath() {
+    if (const char* envPath = std::getenv("AURA_TEST_CLAP_PATH"); envPath && *envPath != '\0') {
+        std::error_code ec;
+        if (fs::exists(envPath, ec)) {
+            return envPath;
+        }
+    }
+
+    std::vector<fs::path> searchDirs{"/usr/lib/clap"};
+    if (const char* home = std::getenv("HOME"); home && *home != '\0') {
+        searchDirs.push_back(fs::path(home) / ".clap");
+    }
+
+    for (const auto& dir : searchDirs) {
+        std::error_code ec;
+        if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) continue;
+        for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
+            if (entry.is_regular_file(ec) && entry.path().extension() == ".clap") {
+                return entry.path().string();
+            }
+        }
+    }
+
+    return {};
+}
+
 void cleanupTestArtifacts(const std::vector<std::string>& paths) noexcept {
     for (const auto& p : paths) {
         std::error_code ec;
@@ -131,7 +160,10 @@ int main() {
     const std::string bouncePath = "test_bounce.wav";
     const std::string sineWavPath = "test_aux_sine.wav";
     const std::string projectPath = "test_routing_project.json";
-    const std::vector<std::string> tempArtifacts{bouncePath, sineWavPath, projectPath};
+    const std::string invalidClapPath = "test_invalid_plugin.clap";
+    const std::vector<std::string> tempArtifacts{
+        bouncePath, sineWavPath, projectPath, invalidClapPath
+    };
 
     ProjectSession session;
     session.formatVersion = 1;
@@ -581,6 +613,81 @@ int main() {
         }
 
         std::cout << "Latency compensator alignment checks passed!\n";
+    }
+
+    // --- ClapLibrary & ClapPluginInstance Unit Checks ---
+    {
+        ClapLibrary missingLib;
+        if (missingLib.isOpen() ||
+            missingLib.open("/nonexistent_aura_path/missing_plugin.clap") ||
+            missingLib.lastError().empty()) {
+            std::cerr << "ClapLibrary missing path check failed!\n";
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        {
+            std::ofstream bogus(invalidClapPath, std::ios::binary);
+            bogus << "not a valid shared library";
+        }
+        ClapLibrary invalidLib(invalidClapPath);
+        if (invalidLib.isOpen() || invalidLib.lastError().empty()) {
+            std::cerr << "ClapLibrary invalid binary check failed!\n";
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        ClapLibrary movedFrom;
+        ClapLibrary movedTo(std::move(movedFrom));
+        if (movedTo.isOpen() || !movedTo.listPlugins().empty()) {
+            std::cerr << "ClapLibrary default move check failed!\n";
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        const std::string liveClapPath = findOptionalClapPluginPath();
+        if (!liveClapPath.empty()) {
+            ClapLibrary liveLib(liveClapPath);
+            if (!liveLib.isOpen()) {
+                std::cerr << "Failed to open CLAP library '" << liveClapPath
+                          << "': " << liveLib.lastError() << '\n';
+                cleanupTestArtifacts(tempArtifacts);
+                return 1;
+            }
+
+            const std::vector<ClapPluginInfo> plugins = liveLib.listPlugins();
+            if (!plugins.empty()) {
+                ClapPluginInstance inst = liveLib.createInstance(plugins.front().id);
+                if (!inst.isValid()) {
+                    std::cerr << "Failed to create CLAP instance '" << plugins.front().id
+                              << "': " << inst.lastError() << '\n';
+                    cleanupTestArtifacts(tempArtifacts);
+                    return 1;
+                }
+
+                if (inst.activate(static_cast<double>(kSampleRate), 1u, static_cast<std::uint32_t>(kPeriod))) {
+                    (void)inst.getReportedLatencySamples();
+                    const bool started = inst.startProcessing();
+                    std::vector<float> testL(64, 0.0f);
+                    std::vector<float> testR(64, 0.0f);
+                    testL[0] = 0.25f;
+                    testR[0] = 0.25f;
+                    (void)inst.processStereo(testL, testR, 0);
+                    if (started) {
+                        inst.stopProcessing();
+                    }
+                    inst.deactivate();
+                }
+
+                ClapPluginInstance movedInst(std::move(inst));
+                (void)movedInst.isValid();
+            }
+
+            std::cout << "CLAP live plugin check (" << liveClapPath
+                      << ", count=" << plugins.size() << ") passed!\n";
+        } else {
+            std::cout << "CLAP host lifecycle & error checks passed (no local .clap plugin found)!\n";
+        }
     }
 
     cleanupTestArtifacts(tempArtifacts);
