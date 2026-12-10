@@ -75,7 +75,7 @@ Intel Nehalem (1st-gen Core i3/i5/i7, ~2008) / AMD Bulldozer (~2011)
 ``` bash
 cmake -B build-sse42 -G Ninja -DCMAKE_BUILD_TYPE=Release -DAURA_ENABLE_SSE42=ON
 cmake --build build-sse42
-./build-sse42/aura_test
+./build-sse42/aura
 ```
 
 #### AVX2 + FMA option
@@ -85,7 +85,7 @@ Intel Haswell (4th-gen Core, ~2013) / AMD Excavator (~2015) or Ryzen (1st-gen Ze
 ``` bash
 cmake -B build-avx2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DAURA_ENABLE_AVX2=ON
 cmake --build build-avx2
-./build-avx2/aura_test
+./build-avx2/aura
 ```
 
 #### Native local tuning
@@ -95,5 +95,7 @@ Whatever CPU is compiling the binary
 ``` bash
 cmake -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release -DAURA_ENABLE_NATIVE=ON
 cmake --build build-native
-./build-native/aura_test
+./build-native/aura
 ```
+
+Use flag `-DAURA_ENABLE_UI=ON` to enable UI. Required `libsdl2-dev` / `libgl-dev`.

@@ -1,0 +1,49 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+struct SDL_Window;
+using SDL_GLContext = void*;
+
+namespace aura::ui {
+
+struct UiConfig {
+    std::string title{"AURA"};
+    int width{1280};
+    int height{720};
+    std::uint32_t targetFps{30};
+    bool vsync{true};
+};
+
+class UiWindow {
+public:
+    explicit UiWindow(const UiConfig& cfg);
+    ~UiWindow() noexcept;
+
+    UiWindow(const UiWindow&) = delete;
+    UiWindow& operator=(const UiWindow&) = delete;
+
+    [[nodiscard]] bool isValid() const noexcept { return window_ != nullptr && glContext_ != nullptr; }
+    [[nodiscard]] bool shouldClose() const noexcept { return shouldClose_; }
+    [[nodiscard]] int width() const noexcept { return width_; }
+    [[nodiscard]] int height() const noexcept { return height_; }
+
+    // Waits briefly for events when idle; returns false if quitting.
+    bool pollEvents(int timeoutMs) noexcept;
+    void beginFrame() noexcept;
+    void endFrame() noexcept;
+    void paceFrame(std::uint64_t frameStartTicksMs) const noexcept;
+
+private:
+    void shutdown() noexcept;
+
+    SDL_Window* window_{nullptr};
+    SDL_GLContext glContext_{nullptr};
+    int width_{1280};
+    int height_{720};
+    std::uint32_t targetFps_{30};
+    bool shouldClose_{false};
+};
+
+} // namespace aura::ui
