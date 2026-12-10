@@ -668,11 +668,84 @@ int main() {
                 if (inst.activate(static_cast<double>(kSampleRate), 1u, static_cast<std::uint32_t>(kPeriod))) {
                     (void)inst.getReportedLatencySamples();
                     const bool started = inst.startProcessing();
+
+                    // 1. Plain stereo processing block
                     std::vector<float> testL(64, 0.0f);
                     std::vector<float> testR(64, 0.0f);
                     testL[0] = 0.25f;
                     testR[0] = 0.25f;
-                    (void)inst.processStereo(testL, testR, 0);
+                    if (!inst.processStereo(testL, testR, 0)) {
+                        std::cerr << "CLAP processStereo basic block failed!\n";
+                        if (started) inst.stopProcessing();
+                        inst.deactivate();
+                        cleanupTestArtifacts(tempArtifacts);
+                        return 1;
+                    }
+
+                    // 2. MIDI NoteOn/NoteOff + Transport event block check
+                    Transport clapTransport;
+                    clapTransport.setBpm(128.0);
+                    clapTransport.setTimeSignature(4, 4);
+                    clapTransport.setPpq(960);
+                    clapTransport.play();
+
+                    MidiClip noteTestClip{0.0, 0.0};
+                    noteTestClip.addNote(MidiNote{
+                        .pitch = 60,
+                        .velocity = 110,
+                        .channel = 0,
+                        .startBeat = 0.0,
+                        .durationBeats = 0.125
+                    });
+
+                    std::array<MidiEvent, 32> scheduledNotes{};
+                    std::vector<float> midiL(kPeriod, 0.0f);
+                    std::vector<float> midiR(kPeriod, 0.0f);
+                    std::int64_t steadySample = 64;
+                    float midiPeak = 0.0f;
+
+                    for (int blockIdx = 0; blockIdx < 4; ++blockIdx) {
+                        std::fill(midiL.begin(), midiL.end(), 0.0f);
+                        std::fill(midiR.begin(), midiR.end(), 0.0f);
+
+                        const std::size_t blockStart = clapTransport.positionFrames();
+                        const std::size_t noteCount = MidiClipScheduler::collectBlockEvents(
+                            noteTestClip,
+                            clapTransport,
+                            blockStart,
+                            kPeriod,
+                            static_cast<double>(kSampleRate),
+                            scheduledNotes
+                        );
+
+                        const bool ok = inst.processStereo(
+                            midiL,
+                            midiR,
+                            steadySample,
+                            std::span<const MidiEvent>(scheduledNotes.data(), noteCount),
+                            &clapTransport,
+                            blockStart
+                        );
+                        if (!ok) {
+                            std::cerr << "CLAP processStereo with MIDI/Transport failed on block "
+                                      << blockIdx << "!\n";
+                            if (started) inst.stopProcessing();
+                            inst.deactivate();
+                            cleanupTestArtifacts(tempArtifacts);
+                            return 1;
+                        }
+
+                        for (std::size_t i = 0; i < kPeriod; ++i) {
+                            midiPeak = std::max(midiPeak, std::fabs(midiL[i]));
+                            midiPeak = std::max(midiPeak, std::fabs(midiR[i]));
+                        }
+
+                        clapTransport.advance(kPeriod);
+                        steadySample += static_cast<std::int64_t>(kPeriod);
+                    }
+
+                    std::cout << "CLAP MIDI/Transport test peak: " << midiPeak << '\n';
+
                     if (started) {
                         inst.stopProcessing();
                     }

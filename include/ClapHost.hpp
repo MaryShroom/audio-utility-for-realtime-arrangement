@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Transport.hpp"
+#include "MidiInput.hpp"
+
 #include <clap/clap.h>
 
 #include <array>
@@ -18,6 +21,8 @@ struct ClapPluginInfo {
 
 class ClapPluginInstance {
 public:
+    static constexpr std::size_t kMaxBlockNoteEvents = 256;
+
     ClapPluginInstance(
         void* dlHandle,
         const clap_plugin_entry_t* entry,
@@ -47,16 +52,29 @@ public:
     // Queries CLAP_EXT_LATENCY if exposed by the plugin
     [[nodiscard]] std::uint32_t getReportedLatencySamples() const noexcept;
 
-    // Zero-allocation audio-thread processing for stereo buffers.
+    // Zero-allocation audio-thread processing for stereo buffers with optional MIDI & Transport.
     // Callers should ensure left.size() == right.size() <= maxFrames passed to activate().
     bool processStereo(
         std::span<float> left,
         std::span<float> right,
-        std::int64_t steadyTimeSamples = 0
+        std::int64_t steadyTimeSamples = 0,
+        std::span<const MidiEvent> midiEvents = {},
+        const Transport* transport = nullptr,
+        std::size_t transportBlockStartFrame = 0
     ) noexcept;
 
 private:
     void release() noexcept;
+
+    static std::uint32_t inEventsSize(const clap_input_events_t* list) noexcept;
+    static const clap_event_header_t* inEventsGet(
+        const clap_input_events_t* list,
+        std::uint32_t index
+    ) noexcept;
+    static bool outEventsTryPush(
+        const clap_output_events_t* list,
+        const clap_event_header_t* event
+    ) noexcept;
 
     static const void* hostGetExtension(const clap_host_t* host, const char* extensionId) noexcept;
     static void hostRequestRestart(const clap_host_t* host) noexcept;
@@ -73,17 +91,21 @@ private:
     std::string hostVersion_;
     clap_host_t host_{};
 
+    double sampleRate_{48000.0};
     bool active_{false};
     bool processing_{false};
     std::string lastError_;
 
-    // Preallocated audio-thread buffer descriptors (zero heap allocations in processStereo)
+    // Preallocated audio-thread buffer & event descriptors (zero heap allocations in processStereo)
     std::array<float*, 2> inputChannelPtrs_{{nullptr, nullptr}};
     std::array<float*, 2> outputChannelPtrs_{{nullptr, nullptr}};
     clap_audio_buffer_t inputBuffer_{};
     clap_audio_buffer_t outputBuffer_{};
-    clap_input_events_t emptyInEvents_{};
-    clap_output_events_t emptyOutEvents_{};
+    clap_event_transport_t transportEvent_{};
+    std::array<clap_event_note_t, kMaxBlockNoteEvents> blockNoteEvents_{};
+    std::uint32_t blockNoteEventCount_{0};
+    clap_input_events_t inEvents_{};
+    clap_output_events_t outEvents_{};
 };
 
 class ClapLibrary {

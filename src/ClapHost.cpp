@@ -4,28 +4,30 @@
 
 #include <algorithm>
 #include <utility>
+#include <cmath>
 
-namespace {
-
-std::uint32_t emptyInEventsSize(const clap_input_events_t* /*list*/) {
-    return 0;
+std::uint32_t ClapPluginInstance::inEventsSize(const clap_input_events_t* list) noexcept {
+    if (!list || !list->ctx) return 0;
+    const auto* self = static_cast<const ClapPluginInstance*>(list->ctx);
+    return self->blockNoteEventCount_;
 }
 
-const clap_event_header_t* emptyInEventsGet(
-    const clap_input_events_t* /*list*/,
-    std::uint32_t /*index*/
-) {
-    return nullptr;
+const clap_event_header_t* ClapPluginInstance::inEventsGet(
+    const clap_input_events_t* list,
+    std::uint32_t index
+) noexcept {
+    if (!list || !list->ctx) return nullptr;
+    const auto* self = static_cast<const ClapPluginInstance*>(list->ctx);
+    if (index >= self->blockNoteEventCount_) return nullptr;
+    return &self->blockNoteEvents_[index].header;
 }
 
-bool emptyOutEventsTryPush(
+bool ClapPluginInstance::outEventsTryPush(
     const clap_output_events_t* /*list*/,
     const clap_event_header_t* /*event*/
-) {
+) noexcept {
     return false;
 }
-
-} // namespace
 
 ClapPluginInstance::ClapPluginInstance(
     void* dlHandle,
@@ -40,12 +42,12 @@ ClapPluginInstance::ClapPluginInstance(
       factory_(factory),
       hostName_(hostName),
       hostVersion_(hostVersion) {
-    emptyInEvents_.ctx = this;
-    emptyInEvents_.size = emptyInEventsSize;
-    emptyInEvents_.get = emptyInEventsGet;
+    inEvents_.ctx = this;
+    inEvents_.size = &ClapPluginInstance::inEventsSize;
+    inEvents_.get = &ClapPluginInstance::inEventsGet;
 
-    emptyOutEvents_.ctx = this;
-    emptyOutEvents_.try_push = emptyOutEventsTryPush;
+    outEvents_.ctx = this;
+    outEvents_.try_push = &ClapPluginInstance::outEventsTryPush;
 
     inputBuffer_.data32 = inputChannelPtrs_.data();
     inputBuffer_.data64 = nullptr;
@@ -108,6 +110,7 @@ ClapPluginInstance::ClapPluginInstance(ClapPluginInstance&& other) noexcept
       hostName_(std::move(other.hostName_)),
       hostVersion_(std::move(other.hostVersion_)),
       host_(other.host_),
+      sampleRate_(other.sampleRate_),
       active_(std::exchange(other.active_, false)),
       processing_(std::exchange(other.processing_, false)),
       lastError_(std::move(other.lastError_)),
@@ -115,14 +118,17 @@ ClapPluginInstance::ClapPluginInstance(ClapPluginInstance&& other) noexcept
       outputChannelPtrs_(other.outputChannelPtrs_),
       inputBuffer_(other.inputBuffer_),
       outputBuffer_(other.outputBuffer_),
-      emptyInEvents_(other.emptyInEvents_),
-      emptyOutEvents_(other.emptyOutEvents_) {
+      transportEvent_(other.transportEvent_),
+      blockNoteEvents_(other.blockNoteEvents_),
+      blockNoteEventCount_(std::exchange(other.blockNoteEventCount_, 0u)),
+      inEvents_(other.inEvents_),
+      outEvents_(other.outEvents_) {
     if (plugin_) {
         host_.host_data = this;
         inputBuffer_.data32 = inputChannelPtrs_.data();
         outputBuffer_.data32 = outputChannelPtrs_.data();
-        emptyInEvents_.ctx = this;
-        emptyOutEvents_.ctx = this;
+        inEvents_.ctx = this;
+        outEvents_.ctx = this;
     }
 }
 
@@ -137,6 +143,7 @@ ClapPluginInstance& ClapPluginInstance::operator=(ClapPluginInstance&& other) no
         hostName_ = std::move(other.hostName_);
         hostVersion_ = std::move(other.hostVersion_);
         host_ = other.host_;
+        sampleRate_ = other.sampleRate_;
         active_ = std::exchange(other.active_, false);
         processing_ = std::exchange(other.processing_, false);
         lastError_ = std::move(other.lastError_);
@@ -144,14 +151,17 @@ ClapPluginInstance& ClapPluginInstance::operator=(ClapPluginInstance&& other) no
         outputChannelPtrs_ = other.outputChannelPtrs_;
         inputBuffer_ = other.inputBuffer_;
         outputBuffer_ = other.outputBuffer_;
-        emptyInEvents_ = other.emptyInEvents_;
-        emptyOutEvents_ = other.emptyOutEvents_;
+        transportEvent_ = other.transportEvent_;
+        blockNoteEvents_ = other.blockNoteEvents_;
+        blockNoteEventCount_ = std::exchange(other.blockNoteEventCount_, 0u);
+        inEvents_ = other.inEvents_;
+        outEvents_ = other.outEvents_;
         if (plugin_) {
             host_.host_data = this;
             inputBuffer_.data32 = inputChannelPtrs_.data();
             outputBuffer_.data32 = outputChannelPtrs_.data();
-            emptyInEvents_.ctx = this;
-            emptyOutEvents_.ctx = this;
+            inEvents_.ctx = this;
+            outEvents_.ctx = this;
         }
     }
     return *this;
@@ -183,12 +193,14 @@ bool ClapPluginInstance::activate(
     if (!plugin_ || !plugin_->activate) return false;
     if (active_) return true;
 
+    const double safeSr = (sampleRate > 0.0 && std::isfinite(sampleRate)) ? sampleRate : 48000.0;
     const std::uint32_t safeMin = (minFrames > 0) ? minFrames : 1u;
     const std::uint32_t safeMax = std::max(safeMin, maxFrames);
-    if (!plugin_->activate(plugin_, sampleRate, safeMin, safeMax)) {
+    if (!plugin_->activate(plugin_, safeSr, safeMin, safeMax)) {
         lastError_ = "CLAP plugin activate() failed";
         return false;
     }
+    sampleRate_ = safeSr;
     active_ = true;
     return true;
 }
@@ -229,13 +241,93 @@ std::uint32_t ClapPluginInstance::getReportedLatencySamples() const noexcept {
 bool ClapPluginInstance::processStereo(
     std::span<float> left,
     std::span<float> right,
-    std::int64_t steadyTimeSamples
+    std::int64_t steadyTimeSamples,
+    std::span<const MidiEvent> midiEvents,
+    const Transport* transport,
+    std::size_t transportBlockStartFrame
 ) noexcept {
     if (!plugin_ || !active_ || !plugin_->process) {
         return false;
     }
     const std::size_t n = std::min(left.size(), right.size());
     if (n == 0) return true;
+
+    blockNoteEventCount_ = 0;
+    const std::uint32_t maxOffset = static_cast<std::uint32_t>(n - 1);
+
+    for (const MidiEvent& ev : midiEvents) {
+        if (blockNoteEventCount_ >= kMaxBlockNoteEvents) break;
+        if (ev.type != MidiEventType::NoteOn && ev.type != MidiEventType::NoteOff) {
+            continue;
+        }
+
+        const bool isNoteOn = (ev.type == MidiEventType::NoteOn && ev.data2 > 0);
+        const std::uint32_t sampleOffset = std::min<std::uint32_t>(
+            static_cast<std::uint32_t>(ev.sampleOffset),
+            maxOffset
+        );
+
+        clap_event_note_t noteEv{};
+        noteEv.header.size = sizeof(clap_event_note_t);
+        noteEv.header.time = sampleOffset;
+        noteEv.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        noteEv.header.type = isNoteOn ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF;
+        noteEv.header.flags = 0;
+        noteEv.note_id = -1;
+        noteEv.port_index = 0;
+        noteEv.channel = static_cast<std::int16_t>(ev.channel & 0x0Fu);
+        noteEv.key = static_cast<std::int16_t>(ev.data1 & 0x7Fu);
+        noteEv.velocity = static_cast<double>(ev.data2 & 0x7Fu) / 127.0;
+
+        blockNoteEvents_[blockNoteEventCount_++] = noteEv;
+    }
+
+    // CLAP requires input events to be sorted by header.time
+    std::stable_sort(
+        blockNoteEvents_.begin(),
+        blockNoteEvents_.begin() + blockNoteEventCount_,
+        [](const clap_event_note_t& a, const clap_event_note_t& b) noexcept {
+            return a.header.time < b.header.time;
+        }
+    );
+
+    const clap_event_transport_t* transportPtr = nullptr;
+    if (transport != nullptr) {
+        const TransportState tState = transport->state();
+        const double bpm = transport->bpm();
+        const double beats = transport->framesToBeats(transportBlockStartFrame, sampleRate_);
+        const MusicalPosition pos = transport->positionAtFrames(transportBlockStartFrame, sampleRate_);
+        const double bpb = transport->beatsPerBar();
+        const double barStartBeats = (bpb > 0.0)
+            ? static_cast<double>(pos.bar - 1) * bpb
+            : 0.0;
+        const int num = transport->timeSignatureNumerator();
+        const int den = transport->timeSignatureDenominator();
+
+        const std::uint32_t playingFlag =
+            (tState == TransportState::Playing)
+                ? static_cast<std::uint32_t>(CLAP_TRANSPORT_IS_PLAYING)
+                : 0u;
+
+        transportEvent_ = clap_event_transport_t{};
+        transportEvent_.header.size = sizeof(clap_event_transport_t);
+        transportEvent_.header.time = 0;
+        transportEvent_.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        transportEvent_.header.type = CLAP_EVENT_TRANSPORT;
+        transportEvent_.header.flags = 0;
+        transportEvent_.flags =
+            static_cast<std::uint32_t>(CLAP_TRANSPORT_HAS_TEMPO) |
+            static_cast<std::uint32_t>(CLAP_TRANSPORT_HAS_BEATS_TIMELINE) |
+            static_cast<std::uint32_t>(CLAP_TRANSPORT_HAS_TIME_SIGNATURE) |
+            playingFlag;
+        transportEvent_.tempo = bpm;
+        transportEvent_.song_pos_beats = beats;
+        transportEvent_.bar_start = barStartBeats;
+        transportEvent_.bar_number = static_cast<std::int32_t>(pos.bar - 1);
+        transportEvent_.tsig_num = static_cast<std::uint16_t>(std::clamp(num, 1, 255));
+        transportEvent_.tsig_denom = static_cast<std::uint16_t>(std::clamp(den, 1, 255));
+        transportPtr = &transportEvent_;
+    }
 
     inputChannelPtrs_[0] = left.data();
     inputChannelPtrs_[1] = right.data();
@@ -247,13 +339,13 @@ bool ClapPluginInstance::processStereo(
     clap_process_t proc{};
     proc.steady_time = steadyTimeSamples;
     proc.frames_count = static_cast<std::uint32_t>(n);
-    proc.transport = nullptr;
+    proc.transport = transportPtr;
     proc.audio_inputs = &inputBuffer_;
     proc.audio_outputs = &outputBuffer_;
     proc.audio_inputs_count = 1;
     proc.audio_outputs_count = 1;
-    proc.in_events = &emptyInEvents_;
-    proc.out_events = &emptyOutEvents_;
+    proc.in_events = &inEvents_;
+    proc.out_events = &outEvents_;
 
     const clap_process_status status = plugin_->process(plugin_, &proc);
     return status != CLAP_PROCESS_ERROR;
