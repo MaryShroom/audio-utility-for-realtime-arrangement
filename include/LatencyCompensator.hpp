@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ClapHost.hpp"
+
 #include <atomic>
 #include <cstddef>
 #include <span>
@@ -41,6 +43,14 @@ public:
 
     // Call on control/setup thread when latencies or active channels change
     void recalculateCompensation() noexcept;
+
+    // Queries plugin.getReportedLatencySamples(), updates channel latency, recalculates
+    // alignment delays, and optionally expands delay lines if needed (control thread).
+    std::size_t syncClapPluginLatency(
+        std::size_t channelIndex,
+        const ClapPluginInstance& plugin,
+        bool autoPrepareDelayLines = true
+    );
 
     [[nodiscard]] std::size_t maxLatencySamples() const noexcept {
         return maxLatencySamples_.load(std::memory_order_acquire);

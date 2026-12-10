@@ -645,6 +645,23 @@ int main() {
             return 1;
         }
 
+        // Invalid plugin instance fallback for syncClapPluginLatency
+        {
+            ClapPluginInstance invalidInst(nullptr, nullptr, nullptr, "invalid.id");
+            LatencyCompensator syncComp(2);
+            syncComp.setReportedLatency(1, 32);
+            const std::size_t syncedLat = syncComp.syncClapPluginLatency(0, invalidInst);
+            if (syncedLat != 0 ||
+                syncComp.reportedLatency(0) != 0 ||
+                syncComp.maxLatencySamples() != 32 ||
+                syncComp.compensationDelay(0) != 32 ||
+                syncComp.compensationDelay(1) != 0) {
+                std::cerr << "syncClapPluginLatency with invalid plugin failed!\n";
+                cleanupTestArtifacts(tempArtifacts);
+                return 1;
+            }
+        }
+
         const std::string liveClapPath = findOptionalClapPluginPath();
         if (!liveClapPath.empty()) {
             ClapLibrary liveLib(liveClapPath);
@@ -666,7 +683,46 @@ int main() {
                 }
 
                 if (inst.activate(static_cast<double>(kSampleRate), 1u, static_cast<std::uint32_t>(kPeriod))) {
-                    (void)inst.getReportedLatencySamples();
+                    const std::uint32_t reportedClapLatency = inst.getReportedLatencySamples();
+
+                    // Verify syncClapPluginLatency against a reference channel with higher latency
+                    LatencyCompensator clapSyncComp(2);
+                    const std::size_t refLatency = static_cast<std::size_t>(reportedClapLatency) + 24u;
+                    clapSyncComp.setReportedLatency(1, refLatency);
+                    const std::size_t syncedClapLatency = clapSyncComp.syncClapPluginLatency(0, inst);
+
+                    if (syncedClapLatency != static_cast<std::size_t>(reportedClapLatency) ||
+                        clapSyncComp.reportedLatency(0) != static_cast<std::size_t>(reportedClapLatency) ||
+                        clapSyncComp.maxLatencySamples() != refLatency ||
+                        clapSyncComp.compensationDelay(0) != 24u ||
+                        clapSyncComp.compensationDelay(1) != 0u) {
+                        std::cerr << "syncClapPluginLatency calculation/auto-prepare mismatch!\n";
+                        inst.deactivate();
+                        cleanupTestArtifacts(tempArtifacts);
+                        return 1;
+                    }
+
+                    std::vector<float> ch0L(64, 0.0f), ch0R(64, 0.0f);
+                    std::vector<float> ch1L(64, 0.0f), ch1R(64, 0.0f);
+                    ch0L[0] = 1.0f;
+                    ch0R[0] = 1.0f;
+                    ch1L[0] = 1.0f;
+                    ch1R[0] = 1.0f;
+                    clapSyncComp.compensateChannel(0, ch0L, ch0R);
+                    clapSyncComp.compensateChannel(1, ch1L, ch1R);
+
+                    if (!approxEqual(ch0L[0], 0.0f) ||
+                        !approxEqual(ch0L[24], 1.0f) ||
+                        !approxEqual(ch1L[0], 1.0f)) {
+                        std::cerr << "syncClapPluginLatency audio alignment mismatch!\n";
+                        inst.deactivate();
+                        cleanupTestArtifacts(tempArtifacts);
+                        return 1;
+                    }
+
+                    std::cout << "CLAP syncClapPluginLatency check (reported="
+                              << reportedClapLatency << ", alignedDelay=24) passed!\n";
+
                     const bool started = inst.startProcessing();
 
                     // 1. Plain stereo processing block

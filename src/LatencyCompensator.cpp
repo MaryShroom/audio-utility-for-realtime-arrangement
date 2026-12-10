@@ -115,6 +115,36 @@ void LatencyCompensator::recalculateCompensation() noexcept {
     }
 }
 
+std::size_t LatencyCompensator::syncClapPluginLatency(
+    std::size_t channelIndex,
+    const ClapPluginInstance& plugin,
+    bool autoPrepareDelayLines
+) {
+    const std::size_t latency = plugin.isValid()
+        ? static_cast<std::size_t>(plugin.getReportedLatencySamples())
+        : 0u;
+
+    if (channelIndex >= channels_.size()) {
+        return latency;
+    }
+
+    setReportedLatency(channelIndex, latency);
+    recalculateCompensation();
+
+    const std::size_t requiredMax = maxLatencySamples();
+    if (autoPrepareDelayLines && requiredMax > 0) {
+        std::size_t currentMax = 0;
+        for (const auto& slot : channels_) {
+            currentMax = std::max(currentMax, slot->delayLine.maxDelaySamples());
+        }
+        if (currentMax < requiredMax) {
+            prepareDelayLines(requiredMax);
+        }
+    }
+
+    return latency;
+}
+
 std::size_t LatencyCompensator::compensationDelay(std::size_t channelIndex) const noexcept {
     if (channelIndex >= channels_.size()) return 0;
     return channels_[channelIndex]->compensationDelay.load(std::memory_order_acquire);
