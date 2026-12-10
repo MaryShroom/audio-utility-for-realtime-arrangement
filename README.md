@@ -15,12 +15,13 @@ ninja --version
 aplay -l   # lists ALSA playback devices
 ```
 
-## Build Project
+## Build and Run Project
 ### Debug Build
 
 ``` bash
-cmake -B build_debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build build_debug
+cmake -B build-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-debug
+./build-debug/aura
 ```
 
 ### Debug with AddressSanitizer + UndefinedBehaviorSanitizer Build
@@ -30,6 +31,7 @@ cmake -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
   -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
 cmake --build build-asan
+./build-asan/aura
 ```
 
 ### Debug with ThreadSanitizer Build
@@ -40,35 +42,58 @@ cmake -B build-tsan -G Ninja \
   -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
   -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
 cmake --build build-tsan
-```
-
-### Release Build
-
-``` bash
-cmake -B build_release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build_release
-```
-
-## Run Compiled Project
-
-``` bash
-# Debug Build
-./build_debug/aura
-
-# Debug with AddressSanitizer + UndefinedBehaviorSanitizer Build
-./build-asan/aura
-
-# Debug with ThreadSanitizer Build
 ./build-tsan/aura
+```
 
-# If there are warnings about PulseAudio complaining before even running, add suppress external PulseAudio races in TSan
+If there are warnings about PulseAudio complaining before even running, add suppress external PulseAudio races in TSan
+
+``` bash
 cat << 'EOF' > ./build-tsan/tsan.supp
 race:libpulsecommon
 race:libpulse
 EOF
 # And run with TSAN_OPTIONS
 TSAN_OPTIONS="suppressions=tsan.supp" setarch x86_64 -R ./build-tsan/aura
+```
 
-# Release Build
-./build_release/aura
+### Release Build
+
+#### Default (portable baseline)
+
+Mid-2000s 64-bit CPUs (e.g., AMD K8 / Opteron/Athlon 64, Intel Core 2 / early Xeon)
+
+``` bash
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release
+./build-release/aura
+```
+
+#### SSE4.2 option
+
+Intel Nehalem (1st-gen Core i3/i5/i7, ~2008) / AMD Bulldozer (~2011)
+
+``` bash
+cmake -B build-sse42 -G Ninja -DCMAKE_BUILD_TYPE=Release -DAURA_ENABLE_SSE42=ON
+cmake --build build-sse42
+./build-sse42/aura_test
+```
+
+#### AVX2 + FMA option
+
+Intel Haswell (4th-gen Core, ~2013) / AMD Excavator (~2015) or Ryzen (1st-gen Zen, 2017)
+
+``` bash
+cmake -B build-avx2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DAURA_ENABLE_AVX2=ON
+cmake --build build-avx2
+./build-avx2/aura_test
+```
+
+#### Native local tuning
+
+Whatever CPU is compiling the binary
+
+``` bash
+cmake -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release -DAURA_ENABLE_NATIVE=ON
+cmake --build build-native
+./build-native/aura_test
 ```

@@ -5,6 +5,19 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(AURA_ENABLE_NATIVE "Enable -march=native for local benchmarking" OFF)
+option(AURA_ENABLE_AVX2 "Enable -mavx2 -mfma for AVX2/FMA CPUs" OFF)
+option(AURA_ENABLE_SSE42 "Enable -msse4.2 baseline vectorization" OFF)
+
+add_library(aura_simd_options INTERFACE)
+if(AURA_ENABLE_NATIVE)
+    target_compile_options(aura_simd_options INTERFACE -march=native)
+elseif(AURA_ENABLE_AVX2)
+    target_compile_options(aura_simd_options INTERFACE -mavx2 -mfma)
+elseif(AURA_ENABLE_SSE42)
+    target_compile_options(aura_simd_options INTERFACE -msse4.2)
+endif()
+
 find_package(ALSA REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -55,7 +68,7 @@ target_include_directories(aura
     SYSTEM PRIVATE
         ${AURA_SYSTEM_INCLUDE_DIRS}
 )
-target_link_libraries(aura PRIVATE ${AURA_LIBS})
+target_link_libraries(aura PRIVATE ${AURA_LIBS} aura_simd_options)
 target_compile_options(aura PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(aura_test
@@ -69,5 +82,5 @@ target_include_directories(aura_test
     SYSTEM PRIVATE
         ${AURA_SYSTEM_INCLUDE_DIRS}
 )
-target_link_libraries(aura_test PRIVATE ${AURA_LIBS})
+target_link_libraries(aura_test PRIVATE ${AURA_LIBS} aura_simd_options)
 target_compile_options(aura_test PRIVATE -Wall -Wextra -Wpedantic)
