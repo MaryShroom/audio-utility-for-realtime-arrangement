@@ -78,6 +78,10 @@ struct PanGains {
         .right = std::sin(angle)
     };
 }
+
+[[nodiscard]] bool canRunClapPlugin(const ClapPluginInstance* plugin) noexcept {
+    return plugin != nullptr && plugin->isValid() && plugin->isActive();
+}
 } // namespace
 
 void Mixer::prepare(std::size_t maxFrames) {
@@ -88,6 +92,25 @@ void Mixer::prepare(std::size_t maxFrames) {
         bus.accumLeft.assign(maxFrames, 0.0f);
         bus.accumRight.assign(maxFrames, 0.0f);
     }
+}
+
+void Mixer::setBlockContext(
+    std::span<const MidiEvent> midiEvents,
+    const Transport* transport,
+    std::size_t transportBlockStartFrame,
+    std::int64_t steadyTimeSamples
+) noexcept {
+    blockMidiEvents_ = midiEvents;
+    blockTransport_ = transport;
+    blockTransportStartFrame_ = transportBlockStartFrame;
+    blockSteadyTimeSamples_ = steadyTimeSamples;
+}
+
+void Mixer::clearBlockContext() noexcept {
+    blockMidiEvents_ = {};
+    blockTransport_ = nullptr;
+    blockTransportStartFrame_ = 0;
+    blockSteadyTimeSamples_ = 0;
 }
 
 MixerTrack& Mixer::addTrack(std::string name) {
@@ -137,11 +160,15 @@ void Mixer::renderMaster(
     }
 
     for (const auto& mTrack : tracks_) {
-        if (!mTrack || !mTrack->track) continue;
+        if (!mTrack) continue;
 
         const bool muted = mTrack->isMuted();
         const bool soloed = mTrack->isSolo();
         if (muted || (anySolo && !soloed)) continue;
+
+        ClapPluginInstance* trackPlugin = mTrack->getClapPlugin();
+        const bool hasActivePlugin = canRunClapPlugin(trackPlugin);
+        if (!mTrack->track && !hasActivePlugin) continue;
 
         const float gain = mTrack->getGain();
         bool hasActivePreFaderSend = false;
@@ -161,12 +188,23 @@ void Mixer::renderMaster(
         std::fill_n(scratchLeft_.begin(), framesToRender, 0.0f);
         std::fill_n(scratchRight_.begin(), framesToRender, 0.0f);
 
-        mTrack->track->renderStereo(
-            startFrame,
-            framesToRender,
-            std::span<float>(scratchLeft_.data(), framesToRender),
-            std::span<float>(scratchRight_.data(), framesToRender)
-        );
+        std::span<float> trackL(scratchLeft_.data(), framesToRender);
+        std::span<float> trackR(scratchRight_.data(), framesToRender);
+
+        if (mTrack->track) {
+            mTrack->track->renderStereo(startFrame, framesToRender, trackL, trackR);
+        }
+
+        if (hasActivePlugin) {
+            (void)trackPlugin->processStereo(
+                trackL,
+                trackR,
+                blockSteadyTimeSamples_,
+                blockMidiEvents_,
+                blockTransport_,
+                blockTransportStartFrame_
+            );
+        }
 
         for (const auto& send : mTrack->sends) {
             if (!send.enabled.load(std::memory_order_acquire)) continue;
@@ -241,6 +279,18 @@ void Mixer::renderMaster(
                 std::span<const float>(bus.accumRight.data(), 0)
             );
             continue;
+        }
+
+        ClapPluginInstance* busPlugin = bus.getClapPlugin();
+        if (canRunClapPlugin(busPlugin)) {
+            (void)busPlugin->processStereo(
+                std::span<float>(bus.accumLeft.data(), busFrames),
+                std::span<float>(bus.accumRight.data(), busFrames),
+                blockSteadyTimeSamples_,
+                {},
+                blockTransport_,
+                blockTransportStartFrame_
+            );
         }
 
         const float busGain = bus.getGain();

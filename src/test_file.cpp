@@ -802,6 +802,66 @@ int main() {
 
                     std::cout << "CLAP MIDI/Transport test peak: " << midiPeak << '\n';
 
+                    // 3. MixerTrack & ReturnBus CLAP hosting check
+                    clapTransport.stop();
+                    clapTransport.play();
+                    Mixer clapMixer;
+                    clapMixer.prepare(kPeriod);
+                    MixerTrack& clapTrack = clapMixer.addTrack("CLAP Instrument Track");
+                    clapTrack.setGain(1.0f);
+                    clapTrack.setPan(0.0f);
+                    clapTrack.setClapPlugin(&inst);
+
+                    ReturnBus& clapBus = clapMixer.returnBusAt(0);
+                    clapBus.setGain(1.0f);
+                    clapBus.setPan(0.0f);
+                    clapBus.setMute(false);
+                    clapBus.setClapPlugin(&inst);
+
+                    std::vector<float> mixOutL(kPeriod, 0.0f);
+                    std::vector<float> mixOutR(kPeriod, 0.0f);
+                    float mixerClapPeak = 0.0f;
+
+                    for (int blockIdx = 0; blockIdx < 4; ++blockIdx) {
+                        const std::size_t blockStart = clapTransport.positionFrames();
+                        const std::size_t noteCount = MidiClipScheduler::collectBlockEvents(
+                            noteTestClip,
+                            clapTransport,
+                            blockStart,
+                            kPeriod,
+                            static_cast<double>(kSampleRate),
+                            scheduledNotes
+                        );
+
+                        clapMixer.setBlockContext(
+                            std::span<const MidiEvent>(scheduledNotes.data(), noteCount),
+                            &clapTransport,
+                            blockStart,
+                            static_cast<std::int64_t>(blockStart)
+                        );
+                        clapMixer.renderMaster(blockStart, kPeriod, mixOutL, mixOutR);
+
+                        for (std::size_t i = 0; i < kPeriod; ++i) {
+                            mixerClapPeak = std::max(mixerClapPeak, std::fabs(mixOutL[i]));
+                            mixerClapPeak = std::max(mixerClapPeak, std::fabs(mixOutR[i]));
+                        }
+
+                        clapTransport.advance(kPeriod);
+                    }
+
+                    clapMixer.clearBlockContext();
+                    clapTrack.setClapPlugin(nullptr);
+                    clapBus.setClapPlugin(nullptr);
+
+                    if (!(mixerClapPeak > 0.0f)) {
+                        std::cerr << "Mixer CLAP hosting produced zero peak audio!\n";
+                        if (started) inst.stopProcessing();
+                        inst.deactivate();
+                        cleanupTestArtifacts(tempArtifacts);
+                        return 1;
+                    }
+                    std::cout << "CLAP Mixer track/bus hosting peak: " << mixerClapPeak << '\n';
+
                     if (started) {
                         inst.stopProcessing();
                     }

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "AudioTrack.hpp"
+#include "ClapHost.hpp"
+#include "MidiInput.hpp"
+#include "Transport.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -9,6 +12,7 @@
 #include <string>
 #include <vector>
 #include <array>
+#include <cstdint>
 
 static constexpr std::size_t kMaxSendsPerTrack = 4;
 static constexpr std::size_t kMaxReturnBuses = 4;
@@ -48,11 +52,20 @@ struct ReturnBus {
     std::atomic<float> gain{1.0f};
     std::atomic<float> pan{0.0f};
     std::atomic<bool> mute{false};
+    std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
 
     std::vector<float> accumLeft;
     std::vector<float> accumRight;
 
     PeakMeter meter;
+
+    void setClapPlugin(ClapPluginInstance* plugin) noexcept {
+        clapPlugin.store(plugin, std::memory_order_release);
+    }
+
+    [[nodiscard]] ClapPluginInstance* getClapPlugin() const noexcept {
+        return clapPlugin.load(std::memory_order_acquire);
+    }
 
     void setGain(float newGain) noexcept {
         gain.store(newGain < 0.0f ? 0.0f : newGain, std::memory_order_release);
@@ -92,11 +105,20 @@ struct MixerTrack {
     std::atomic<float> pan{0.0f}; // -1.0f (left) .. 0.0f (center) .. +1.0f (right)
     std::atomic<bool> mute{false};
     std::atomic<bool> solo{false};
+    std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
 
     explicit MixerTrack(std::string name = "Track")
         : track(std::make_unique<AudioTrack>(std::move(name))) {}
 
     PeakMeter meter;
+
+    void setClapPlugin(ClapPluginInstance* plugin) noexcept {
+        clapPlugin.store(plugin, std::memory_order_release);
+    }
+
+    [[nodiscard]] ClapPluginInstance* getClapPlugin() const noexcept {
+        return clapPlugin.load(std::memory_order_acquire);
+    }
 
     [[nodiscard]] float peakLeft() const noexcept { return meter.peakLeft(); }
     [[nodiscard]] float peakRight() const noexcept { return meter.peakRight(); }
@@ -153,6 +175,16 @@ public:
     // Call on control/setup thread before real-time rendering to reserve scratch capacity.
     void prepare(std::size_t maxFrames);
 
+    // Optional per-block MIDI, Transport, and steady-clock context for hosted CLAP plugins.
+    void setBlockContext(
+        std::span<const MidiEvent> midiEvents,
+        const Transport* transport = nullptr,
+        std::size_t transportBlockStartFrame = 0,
+        std::int64_t steadyTimeSamples = 0
+    ) noexcept;
+
+    void clearBlockContext() noexcept;
+
     // Call on control/setup thread when not concurrently iterating from the audio thread.
     MixerTrack& addTrack(std::string name = "Track");
     void clearTracks();
@@ -187,7 +219,8 @@ public:
     }
 
     // Real-time audio thread entry point: zeroes masterLeft/masterRight,
-    // renders active tracks, applies gain + constant-power pan, and sums into master.
+    // renders active tracks (including any attached CLAP plugins), applies gain + constant-power pan,
+    // processes return buses (including any attached CLAP plugins), and sums into master.
     // Performs zero heap allocations and zero locks.
     void renderMaster(
         std::size_t startFrame,
@@ -202,6 +235,11 @@ private:
     std::vector<float> scratchRight_;
 
     std::array<ReturnBus, kMaxReturnBuses> returnBuses_{};
+
+    std::span<const MidiEvent> blockMidiEvents_{};
+    const Transport* blockTransport_{nullptr};
+    std::size_t blockTransportStartFrame_{0};
+    std::int64_t blockSteadyTimeSamples_{0};
 
     PeakMeter masterMeter_;
 };
