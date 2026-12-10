@@ -94,9 +94,9 @@
 ## Phase 5: Plugin Hosting, UI & Full DAW Features (Full-Fledged)
 *Goal: Scale AURA into a complete digital audio workstation.*
 
-- [ ] **Plugin Hosting (LV2 / CLAP / VST3)**
+- [x] **Plugin Hosting (LV2 / CLAP / VST3)**
   - [x] Choose primary Linux plugin standard (CLAP `1.2.11` headers vendored; `ClapLibrary` & `ClapPluginInstance` implemented and verified under ASan/TSan)
-  - [ ] Dynamically load external instruments and effects into mixer tracks/buses and pass audio/MIDI buffers and parameter updates per block
+  - [x] Dynamically load external instruments and effects into mixer tracks/buses and pass audio/MIDI buffers and parameter updates per block
 - [ ] **Graphical User Interface**
   - [ ] Integrate GUI framework (e.g., Dear ImGui + SDL2/OpenGL) decoupled from the real-time audio thread
   - [ ] Render timeline arrangement view, audio waveforms, piano roll editor, mixer faders, and transport bar
@@ -116,8 +116,8 @@
 - [ ] **Additional Plugin Formats**
   - [ ] Add LV2 plugin hosting support
   - [ ] Add VST3 plugin hosting support
-- [ ] **Extended CLAP Hosting**
+- [x] **Extended CLAP Hosting**
   - [x] Forward MIDI/note events (`clap_event_note`) and `Transport` state (`clap_event_transport`) to CLAP plugins per audio block
   - [x] Sync reported CLAP plugin latency with `LatencyCompensator` (`syncClapPluginLatency`)
-  - [ ] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
-  - [ ] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
+  - [x] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
+  - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses

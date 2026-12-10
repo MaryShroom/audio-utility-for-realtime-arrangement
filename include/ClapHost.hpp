@@ -2,6 +2,7 @@
 
 #include "Transport.hpp"
 #include "MidiInput.hpp"
+#include "AutomationLane.hpp"
 
 #include <clap/clap.h>
 
@@ -11,6 +12,7 @@
 #include <span>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 struct ClapPluginInfo {
     std::string id;
@@ -19,9 +21,65 @@ struct ClapPluginInfo {
     std::string vendor;
 };
 
+struct ClapParamEvent {
+    clap_id paramId{CLAP_INVALID_ID};
+    double value{0.0};
+    std::uint32_t sampleOffset{0};
+    void* cookie{nullptr};
+};
+
+[[nodiscard]] inline std::size_t appendAutomationToClapParams(
+    const AutomationLane& lane,
+    std::size_t startFrame,
+    std::size_t numFrames,
+    clap_id paramId,
+    std::span<ClapParamEvent> outEvents,
+    void* cookie = nullptr
+) noexcept {
+    if (numFrames == 0 || outEvents.empty()) {
+        return 0;
+    }
+
+    const std::size_t maxCount = std::min(numFrames, outEvents.size());
+    std::size_t written = 0;
+
+    // Emit initial value at block start (sampleOffset = 0)
+    outEvents[written++] = ClapParamEvent{
+        .paramId = paramId,
+        .value = static_cast<double>(lane.valueAtFrame(startFrame)),
+        .sampleOffset = 0u,
+        .cookie = cookie
+    };
+
+    if (lane.points().empty() || written >= maxCount) {
+        return written;
+    }
+
+    const std::size_t endFrame = startFrame + numFrames;
+    for (const AutomationPoint& pt : lane.points()) {
+        if (written >= maxCount) break;
+        if (pt.frame <= startFrame) {
+            continue;
+        }
+        if (pt.frame >= endFrame) {
+            break;
+        }
+        outEvents[written++] = ClapParamEvent{
+            .paramId = paramId,
+            .value = static_cast<double>(pt.value),
+            .sampleOffset = static_cast<std::uint32_t>(pt.frame - startFrame),
+            .cookie = cookie
+        };
+    }
+
+    return written;
+}
+
 class ClapPluginInstance {
 public:
     static constexpr std::size_t kMaxBlockNoteEvents = 256;
+    static constexpr std::size_t kMaxBlockParamEvents = 256;
+    static constexpr std::size_t kMaxBlockTotalEvents = kMaxBlockNoteEvents + kMaxBlockParamEvents;
 
     ClapPluginInstance(
         void* dlHandle,
@@ -52,7 +110,22 @@ public:
     // Queries CLAP_EXT_LATENCY if exposed by the plugin
     [[nodiscard]] std::uint32_t getReportedLatencySamples() const noexcept;
 
-    // Zero-allocation audio-thread processing for stereo buffers with optional MIDI & Transport.
+    // Queries CLAP_EXT_PARAMS for the first parameter ID and default value if available.
+    [[nodiscard]] bool tryGetFirstParam(clap_id& outId, double& outDefaultValue) const noexcept;
+
+    // Zero-allocation audio-thread helper to queue a parameter event before processStereo().
+    // Queued events are consumed and cleared at the end of processStereo().
+    bool queueParamValue(
+        clap_id paramId,
+        double value,
+        std::uint32_t sampleOffset = 0,
+        void* cookie = nullptr
+    ) noexcept;
+
+    void clearQueuedParamValues() noexcept { queuedParamCount_ = 0; }
+
+    // Zero-allocation audio-thread processing for stereo buffers with optional MIDI,
+    // parameter events, and Transport.
     // Callers should ensure left.size() == right.size() <= maxFrames passed to activate().
     bool processStereo(
         std::span<float> left,
@@ -60,10 +133,21 @@ public:
         std::int64_t steadyTimeSamples = 0,
         std::span<const MidiEvent> midiEvents = {},
         const Transport* transport = nullptr,
-        std::size_t transportBlockStartFrame = 0
+        std::size_t transportBlockStartFrame = 0,
+        std::span<const ClapParamEvent> paramEvents = {}
     ) noexcept;
 
 private:
+    enum class EventKind : std::uint8_t {
+        Note,
+        Param
+    };
+
+    struct BlockEventRef {
+        EventKind kind{EventKind::Note};
+        std::uint16_t index{0};
+        std::uint32_t time{0};
+    };
     void release() noexcept;
 
     static std::uint32_t inEventsSize(const clap_input_events_t* list) noexcept;
@@ -103,7 +187,12 @@ private:
     clap_audio_buffer_t outputBuffer_{};
     clap_event_transport_t transportEvent_{};
     std::array<clap_event_note_t, kMaxBlockNoteEvents> blockNoteEvents_{};
+    std::array<clap_event_param_value_t, kMaxBlockParamEvents> blockParamEvents_{};
+    std::array<BlockEventRef, kMaxBlockTotalEvents> orderedBlockEvents_{};
     std::uint32_t blockNoteEventCount_{0};
+    std::uint32_t blockParamEventCount_{0};
+    std::uint32_t queuedParamCount_{0};
+    std::uint32_t orderedBlockEventCount_{0};
     clap_input_events_t inEvents_{};
     clap_output_events_t outEvents_{};
 };

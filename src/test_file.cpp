@@ -662,6 +662,33 @@ int main() {
             }
         }
 
+        // AutomationLane -> ClapParamEvent mapping check
+        {
+            AutomationLane paramLane("cutoff", 0.25f);
+            paramLane.addOrSetPoint(100, 0.5f);
+            paramLane.addOrSetPoint(300, 0.9f);
+
+            std::array<ClapParamEvent, 16> mappedParams{};
+            const std::size_t paramCount = appendAutomationToClapParams(
+                paramLane,
+                50,
+                512,
+                1001u,
+                mappedParams
+            );
+            if (paramCount != 3 ||
+                mappedParams[0].sampleOffset != 0u ||
+                !approxEqual(static_cast<float>(mappedParams[0].value), 0.5f) ||
+                mappedParams[1].sampleOffset != 50u ||
+                !approxEqual(static_cast<float>(mappedParams[1].value), 0.5f) ||
+                mappedParams[2].sampleOffset != 250u ||
+                !approxEqual(static_cast<float>(mappedParams[2].value), 0.9f)) {
+                std::cerr << "appendAutomationToClapParams mapping check failed!\n";
+                cleanupTestArtifacts(tempArtifacts);
+                return 1;
+            }
+        }
+
         const std::string liveClapPath = findOptionalClapPluginPath();
         if (!liveClapPath.empty()) {
             ClapLibrary liveLib(liveClapPath);
@@ -738,7 +765,7 @@ int main() {
                         return 1;
                     }
 
-                    // 2. MIDI NoteOn/NoteOff + Transport event block check
+                    // 2. MIDI NoteOn/NoteOff + Transport + Parameter/Automation event block check
                     Transport clapTransport;
                     clapTransport.setBpm(128.0);
                     clapTransport.setTimeSignature(4, 4);
@@ -754,7 +781,17 @@ int main() {
                         .durationBeats = 0.125
                     });
 
+                    clap_id liveParamId = CLAP_INVALID_ID;
+                    double liveParamDefault = 0.0;
+                    const bool hasLiveParam = inst.tryGetFirstParam(liveParamId, liveParamDefault);
+
+                    AutomationLane modLane("live_param", static_cast<float>(liveParamDefault));
+                    if (hasLiveParam) {
+                        modLane.addOrSetPoint(256, static_cast<float>(liveParamDefault));
+                    }
+
                     std::array<MidiEvent, 32> scheduledNotes{};
+                    std::array<ClapParamEvent, 32> blockParams{};
                     std::vector<float> midiL(kPeriod, 0.0f);
                     std::vector<float> midiR(kPeriod, 0.0f);
                     std::int64_t steadySample = 64;
@@ -774,16 +811,29 @@ int main() {
                             scheduledNotes
                         );
 
+                        std::size_t paramCount = 0;
+                        if (hasLiveParam) {
+                            paramCount = appendAutomationToClapParams(
+                                modLane,
+                                blockStart,
+                                kPeriod,
+                                liveParamId,
+                                blockParams
+                            );
+                            (void)inst.queueParamValue(liveParamId, liveParamDefault, 16u);
+                        }
+
                         const bool ok = inst.processStereo(
                             midiL,
                             midiR,
                             steadySample,
                             std::span<const MidiEvent>(scheduledNotes.data(), noteCount),
                             &clapTransport,
-                            blockStart
+                            blockStart,
+                            std::span<const ClapParamEvent>(blockParams.data(), paramCount)
                         );
                         if (!ok) {
-                            std::cerr << "CLAP processStereo with MIDI/Transport failed on block "
+                            std::cerr << "CLAP processStereo with MIDI/Transport/Params failed on block "
                                       << blockIdx << "!\n";
                             if (started) inst.stopProcessing();
                             inst.deactivate();
@@ -800,7 +850,8 @@ int main() {
                         steadySample += static_cast<std::int64_t>(kPeriod);
                     }
 
-                    std::cout << "CLAP MIDI/Transport test peak: " << midiPeak << '\n';
+                    std::cout << "CLAP MIDI/Transport/Param test peak: " << midiPeak
+                              << " (hasLiveParam=" << (hasLiveParam ? "yes" : "no") << ")\n";
 
                     // 3. MixerTrack & ReturnBus CLAP hosting check
                     clapTransport.stop();

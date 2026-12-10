@@ -9,7 +9,7 @@
 std::uint32_t ClapPluginInstance::inEventsSize(const clap_input_events_t* list) noexcept {
     if (!list || !list->ctx) return 0;
     const auto* self = static_cast<const ClapPluginInstance*>(list->ctx);
-    return self->blockNoteEventCount_;
+    return self->orderedBlockEventCount_;
 }
 
 const clap_event_header_t* ClapPluginInstance::inEventsGet(
@@ -18,8 +18,15 @@ const clap_event_header_t* ClapPluginInstance::inEventsGet(
 ) noexcept {
     if (!list || !list->ctx) return nullptr;
     const auto* self = static_cast<const ClapPluginInstance*>(list->ctx);
-    if (index >= self->blockNoteEventCount_) return nullptr;
-    return &self->blockNoteEvents_[index].header;
+    if (index >= self->orderedBlockEventCount_) return nullptr;
+
+    const BlockEventRef& ref = self->orderedBlockEvents_[index];
+    if (ref.kind == EventKind::Note) {
+        if (ref.index >= self->blockNoteEventCount_) return nullptr;
+        return &self->blockNoteEvents_[ref.index].header;
+    }
+    if (ref.index >= self->blockParamEventCount_) return nullptr;
+    return &self->blockParamEvents_[ref.index].header;
 }
 
 bool ClapPluginInstance::outEventsTryPush(
@@ -120,7 +127,12 @@ ClapPluginInstance::ClapPluginInstance(ClapPluginInstance&& other) noexcept
       outputBuffer_(other.outputBuffer_),
       transportEvent_(other.transportEvent_),
       blockNoteEvents_(other.blockNoteEvents_),
+      blockParamEvents_(other.blockParamEvents_),
+      orderedBlockEvents_(other.orderedBlockEvents_),
       blockNoteEventCount_(std::exchange(other.blockNoteEventCount_, 0u)),
+      blockParamEventCount_(std::exchange(other.blockParamEventCount_, 0u)),
+      queuedParamCount_(std::exchange(other.queuedParamCount_, 0u)),
+      orderedBlockEventCount_(std::exchange(other.orderedBlockEventCount_, 0u)),
       inEvents_(other.inEvents_),
       outEvents_(other.outEvents_) {
     if (plugin_) {
@@ -153,7 +165,12 @@ ClapPluginInstance& ClapPluginInstance::operator=(ClapPluginInstance&& other) no
         outputBuffer_ = other.outputBuffer_;
         transportEvent_ = other.transportEvent_;
         blockNoteEvents_ = other.blockNoteEvents_;
+        blockParamEvents_ = other.blockParamEvents_;
+        orderedBlockEvents_ = other.orderedBlockEvents_;
         blockNoteEventCount_ = std::exchange(other.blockNoteEventCount_, 0u);
+        blockParamEventCount_ = std::exchange(other.blockParamEventCount_, 0u);
+        queuedParamCount_ = std::exchange(other.queuedParamCount_, 0u);
+        orderedBlockEventCount_ = std::exchange(other.orderedBlockEventCount_, 0u);
         inEvents_ = other.inEvents_;
         outEvents_ = other.outEvents_;
         if (plugin_) {
@@ -238,21 +255,84 @@ std::uint32_t ClapPluginInstance::getReportedLatencySamples() const noexcept {
     return latencyExt_->get(plugin_);
 }
 
+bool ClapPluginInstance::tryGetFirstParam(clap_id& outId, double& outDefaultValue) const noexcept {
+    if (!plugin_ || !plugin_->get_extension) {
+        return false;
+    }
+
+    const auto* paramsExt = static_cast<const clap_plugin_params_t*>(
+        plugin_->get_extension(plugin_, CLAP_EXT_PARAMS)
+    );
+    if (!paramsExt || !paramsExt->count || !paramsExt->get_info) {
+        return false;
+    }
+
+    if (paramsExt->count(plugin_) == 0u) {
+        return false;
+    }
+
+    clap_param_info_t info{};
+    if (!paramsExt->get_info(plugin_, 0u, &info)) {
+        return false;
+    }
+
+    outId = info.id;
+    outDefaultValue = std::isfinite(info.default_value) ? info.default_value : 0.0;
+    return true;
+}
+
+bool ClapPluginInstance::queueParamValue(
+    clap_id paramId,
+    double value,
+    std::uint32_t sampleOffset,
+    void* cookie
+) noexcept {
+    if (queuedParamCount_ >= kMaxBlockParamEvents) {
+        return false;
+    }
+    if (!std::isfinite(value)) {
+        return false;
+    }
+
+    clap_event_param_value_t ev{};
+    ev.header.size = sizeof(clap_event_param_value_t);
+    ev.header.time = sampleOffset;
+    ev.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    ev.header.type = CLAP_EVENT_PARAM_VALUE;
+    ev.header.flags = 0;
+    ev.param_id = paramId;
+    ev.cookie = cookie;
+    ev.note_id = -1;
+    ev.port_index = -1;
+    ev.channel = -1;
+    ev.key = -1;
+    ev.value = value;
+
+    blockParamEvents_[queuedParamCount_++] = ev;
+    return true;
+}
+
 bool ClapPluginInstance::processStereo(
     std::span<float> left,
     std::span<float> right,
     std::int64_t steadyTimeSamples,
     std::span<const MidiEvent> midiEvents,
     const Transport* transport,
-    std::size_t transportBlockStartFrame
+    std::size_t transportBlockStartFrame,
+    std::span<const ClapParamEvent> paramEvents
 ) noexcept {
     if (!plugin_ || !active_ || !plugin_->process) {
+        queuedParamCount_ = 0;
         return false;
     }
     const std::size_t n = std::min(left.size(), right.size());
-    if (n == 0) return true;
+    if (n == 0) {
+        queuedParamCount_ = 0;
+        return true;
+    }
 
     blockNoteEventCount_ = 0;
+    orderedBlockEventCount_ = 0;
     const std::uint32_t maxOffset = static_cast<std::uint32_t>(n - 1);
 
     for (const MidiEvent& ev : midiEvents) {
@@ -279,15 +359,75 @@ bool ClapPluginInstance::processStereo(
         noteEv.key = static_cast<std::int16_t>(ev.data1 & 0x7Fu);
         noteEv.velocity = static_cast<double>(ev.data2 & 0x7Fu) / 127.0;
 
+        const std::uint16_t idx = static_cast<std::uint16_t>(blockNoteEventCount_);
         blockNoteEvents_[blockNoteEventCount_++] = noteEv;
+
+        if (orderedBlockEventCount_ < kMaxBlockTotalEvents) {
+            orderedBlockEvents_[orderedBlockEventCount_++] = BlockEventRef{
+                .kind = EventKind::Note,
+                .index = idx,
+                .time = sampleOffset
+            };
+        }
     }
+
+    // Clamp any queued parameter events to the current block size
+    std::uint32_t paramCount = std::min<std::uint32_t>(queuedParamCount_, kMaxBlockParamEvents);
+    for (std::uint32_t i = 0; i < paramCount; ++i) {
+        const std::uint32_t clampedTime = std::min<std::uint32_t>(
+            blockParamEvents_[i].header.time,
+            maxOffset
+        );
+        blockParamEvents_[i].header.time = clampedTime;
+        if (orderedBlockEventCount_ < kMaxBlockTotalEvents) {
+            orderedBlockEvents_[orderedBlockEventCount_++] = BlockEventRef{
+                .kind = EventKind::Param,
+                .index = static_cast<std::uint16_t>(i),
+                .time = clampedTime
+            };
+        }
+    }
+
+    // Append explicit per-block parameter events
+    for (const ClapParamEvent& pev : paramEvents) {
+        if (paramCount >= kMaxBlockParamEvents) break;
+        if (!std::isfinite(pev.value)) continue;
+
+        const std::uint32_t clampedTime = std::min<std::uint32_t>(pev.sampleOffset, maxOffset);
+        clap_event_param_value_t cEv{};
+        cEv.header.size = sizeof(clap_event_param_value_t);
+        cEv.header.time = clampedTime;
+        cEv.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        cEv.header.type = CLAP_EVENT_PARAM_VALUE;
+        cEv.header.flags = 0;
+        cEv.param_id = pev.paramId;
+        cEv.cookie = pev.cookie;
+        cEv.note_id = -1;
+        cEv.port_index = -1;
+        cEv.channel = -1;
+        cEv.key = -1;
+        cEv.value = pev.value;
+
+        const std::uint16_t idx = static_cast<std::uint16_t>(paramCount);
+        blockParamEvents_[paramCount++] = cEv;
+        if (orderedBlockEventCount_ < kMaxBlockTotalEvents) {
+            orderedBlockEvents_[orderedBlockEventCount_++] = BlockEventRef{
+                .kind = EventKind::Param,
+                .index = idx,
+                .time = clampedTime
+            };
+        }
+    }
+
+    blockParamEventCount_ = paramCount;
+    queuedParamCount_ = 0;
 
     // CLAP requires input events to be sorted by header.time
     std::stable_sort(
-        blockNoteEvents_.begin(),
-        blockNoteEvents_.begin() + blockNoteEventCount_,
-        [](const clap_event_note_t& a, const clap_event_note_t& b) noexcept {
-            return a.header.time < b.header.time;
+        orderedBlockEvents_.begin(),
+        orderedBlockEvents_.begin() + orderedBlockEventCount_,
+        [](const BlockEventRef& a, const BlockEventRef& b) noexcept {
+            return a.time < b.time;
         }
     );
 
@@ -298,9 +438,11 @@ bool ClapPluginInstance::processStereo(
         const double beats = transport->framesToBeats(transportBlockStartFrame, sampleRate_);
         const MusicalPosition pos = transport->positionAtFrames(transportBlockStartFrame, sampleRate_);
         const double bpb = transport->beatsPerBar();
-        const double barStartBeats = (bpb > 0.0)
+        const double barStartBeats = (bpb > 0.0 && pos.bar > 0)
             ? static_cast<double>(pos.bar - 1) * bpb
             : 0.0;
+        const std::int32_t barNumber =
+            (pos.bar > 0) ? static_cast<std::int32_t>(pos.bar - 1) : 0;
         const int num = transport->timeSignatureNumerator();
         const int den = transport->timeSignatureDenominator();
 
@@ -323,7 +465,7 @@ bool ClapPluginInstance::processStereo(
         transportEvent_.tempo = bpm;
         transportEvent_.song_pos_beats = beats;
         transportEvent_.bar_start = barStartBeats;
-        transportEvent_.bar_number = static_cast<std::int32_t>(pos.bar - 1);
+        transportEvent_.bar_number = barNumber;
         transportEvent_.tsig_num = static_cast<std::uint16_t>(std::clamp(num, 1, 255));
         transportEvent_.tsig_denom = static_cast<std::uint16_t>(std::clamp(den, 1, 255));
         transportPtr = &transportEvent_;
