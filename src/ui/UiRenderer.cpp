@@ -18,6 +18,45 @@ float sanitizePeak(float v) noexcept {
     return std::min(v, 1.5f);
 }
 
+void setVerticalMeterColor(float peak, float& r, float& g, float& b) noexcept {
+    if (peak >= 0.90f) {
+        r = 0.78f; g = 0.22f; b = 0.20f; // Near clip / 0 dBFS
+    } else if (peak >= 0.70f) {
+        r = 0.84f; g = 0.62f; b = 0.14f; // Hot zone
+    } else {
+        r = 0.24f; g = 0.58f; b = 0.38f; // Nominal zone
+    }
+}
+
+void drawVerticalMeterBar(
+    QuadBatch& batch,
+    RectPx barRect,
+    float peak,
+    int viewportW,
+    int viewportH
+) noexcept {
+    if (barRect.w <= 1.0f || barRect.h <= 1.0f) return;
+
+    addRectPx(batch, barRect, viewportW, viewportH, 0.18f, 0.19f, 0.22f);
+
+    const float clamped = std::clamp(sanitizePeak(peak), 0.0f, 1.0f);
+    const float fillH = barRect.h * clamped;
+    if (fillH > 0.5f) {
+        float r = 0.24f;
+        float g = 0.58f;
+        float b = 0.38f;
+        setVerticalMeterColor(clamped, r, g, b);
+
+        const RectPx fillRect{
+            barRect.x,
+            barRect.y + (barRect.h - fillH),
+            barRect.w,
+            fillH
+        };
+        addRectPx(batch, fillRect, viewportW, viewportH, r, g, b);
+    }
+}
+
 } // namespace
 
 template <typename FnPtr>
@@ -76,6 +115,7 @@ void UiRenderer::render(const UiWindow& window, const UiSnapshot& snapshot) noex
     // 2. Central timeline workspace inside scissor clip region
     if (layout.timeline.w > 0.0f && layout.timeline.h > 0.0f) {
         if (hasScissor) {
+
             const ScissorGuard guard(
                 quadBatch_,
                 layout.timeline,
@@ -125,6 +165,45 @@ void UiRenderer::render(const UiWindow& window, const UiSnapshot& snapshot) noex
 
     // 3. Docked bottom mixer strip inside scissor clip region (collapses when height is tight)
     if (layout.mixerVisible && layout.mixer.w > 0.0f && layout.mixer.h > 0.0f) {
+        const std::size_t visibleTracks = std::min(snapshot.trackCount, kMaxSnapshotTracks);
+        const auto drawMixerStrips = [&]() noexcept {
+            if (visibleTracks == 0 || layout.mixer.w <= 8.0f || layout.mixer.h <= 12.0f) return;
+
+            const float padX = 6.0f;
+            const float padY = 6.0f;
+            const float stripGap = 4.0f;
+            const float usableW = std::max(0.0f, layout.mixer.w - 2.0f * padX);
+            const float usableH = std::max(0.0f, layout.mixer.h - 2.0f * padY);
+            const float totalGaps = stripGap * static_cast<float>(visibleTracks - 1);
+            const float stripW = usableW > totalGaps
+            ? (usableW - totalGaps) / static_cast<float>(visibleTracks)
+            : 0.0f;
+
+            if (stripW >= 6.0f && usableH > 4.0f) {
+                const float chGap = 2.0f;
+                const float chW = std::max(1.0f, (stripW - chGap) * 0.5f);
+                const float meterY = layout.mixer.y + padY;
+
+                for (std::size_t i = 0; i < visibleTracks; ++i) {
+                    const float stripX = layout.mixer.x + padX + static_cast<float>(i) * (stripW + stripGap);
+                    drawVerticalMeterBar(
+                        quadBatch_,
+                        RectPx{stripX, meterY, chW, usableH},
+                        snapshot.tracks[i].peakLeft,
+                        w,
+                        h
+                    );
+                    drawVerticalMeterBar(
+                        quadBatch_,
+                        RectPx{stripX + chW + chGap, meterY, chW, usableH},
+                        snapshot.tracks[i].peakRight,
+                        w,
+                        h
+                    );
+                }
+            }
+        };
+
         if (hasScissor) {
             const ScissorGuard guard(
                 quadBatch_,
@@ -137,9 +216,12 @@ void UiRenderer::render(const UiWindow& window, const UiSnapshot& snapshot) noex
             );
             quadBatch_.begin();
             addRectPx(quadBatch_, layout.mixer, w, h, 0.12f, 0.13f, 0.16f);
+            drawMixerStrips();
+            quadBatch_.flush();
         } else {
             quadBatch_.begin();
             addRectPx(quadBatch_, layout.mixer, w, h, 0.12f, 0.13f, 0.16f);
+            drawMixerStrips();
             quadBatch_.flush();
         }
     }
