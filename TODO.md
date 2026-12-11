@@ -98,8 +98,11 @@
   - [x] Choose primary Linux plugin standard (CLAP `1.2.11` headers vendored; `ClapLibrary` & `ClapPluginInstance` implemented and verified under ASan/TSan)
   - [x] Dynamically load external instruments and effects into mixer tracks/buses and pass audio/MIDI buffers and parameter updates per block
 - [ ] **Graphical User Interface**
-  - [ ] Integrate GUI framework (e.g., Dear ImGui + SDL2/OpenGL) decoupled from the real-time audio thread
-  - [ ] Render timeline arrangement view, audio waveforms, piano roll editor, mixer faders, and transport bar
+  - [x] Set up SDL2 + OpenGL 3.3 Core window (`UiWindow`), `UiRenderer`, lock-free `SnapshotBridge` double-buffering, and `TransportIndicator` (verified under ASan/TSan)
+  - [x] Extract shared `QuadBatch` primitive batcher (`VAO` / `VBO` / `#version 330 core` shader) to keep per-frame UI drawing allocation-free and batched
+  - [ ] Design and implement main DAW window layout (top transport bar, flexible center workspace, and docked bottom/side mixer & meter strip) using pixel-to-NDC rect conversion
+  - [ ] Handle window resizing down to a minimum window size (`SDL_SetWindowMinimumSize`, clamped widget rects, and compact/collapse rules so panels never overlap or clip negatively)
+  - [ ] Render timeline arrangement view, audio waveforms, piano roll editor, mixer faders, and per-track peak meters
 - [x] **Aux / Send Buses & Routing**
   - [x] Support pre/post-fader sends from tracks to shared return buses (reverb/delay) and submix groups
 - [x] **Offline Rendering (Export / Bounce)**
@@ -121,3 +124,6 @@
   - [x] Sync reported CLAP plugin latency with `LatencyCompensator` (`syncClapPluginLatency`)
   - [x] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
   - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
+- [ ] **UI Polish & Additional Widgets**
+  - [ ] Route live audio/track levels through `Mixer` tracks so per-track and master peak meters animate dynamically in the UI
+  - [ ] Add beat/bar/BPM indicators and optional Dear ImGui overlays/controls where helpful

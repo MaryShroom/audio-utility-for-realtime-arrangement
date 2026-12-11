@@ -3,6 +3,7 @@
 // Include all UIs
 #include "ui/UiSnapshot.hpp"
 #include "ui/TransportIndicator.hpp"
+#include "ui/QuadBatch.hpp"
 
 #include <cstdint>
 
@@ -34,6 +35,7 @@ public:
 
 private: // Draw UI
     RenderStats stats_{};
+    QuadBatch quadBatch_{};
     TransportIndicator transportIndicator_{};
 };
 

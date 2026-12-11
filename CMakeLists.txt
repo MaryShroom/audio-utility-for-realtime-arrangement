@@ -79,6 +79,7 @@ if(AURA_ENABLE_UI)
         src/ui/UiWindow.cpp
         src/ui/UiRenderer.cpp
         src/ui/TransportIndicator.cpp
+        src/ui/QuadBatch.cpp
     )
     target_link_libraries(aura PRIVATE SDL2::SDL2 OpenGL::GL)
     target_compile_definitions(aura PRIVATE AURA_HAS_UI=1)

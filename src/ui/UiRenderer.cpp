@@ -1,5 +1,6 @@
 #include "ui/UiRenderer.hpp"
 #include "ui/UiWindow.hpp"
+#include "ui/QuadBatch.hpp"
 
 #include <SDL2/SDL_opengl.h>
 
@@ -34,7 +35,10 @@ void UiRenderer::render(const UiWindow& window, const UiSnapshot& snapshot) noex
     glClear(GL_COLOR_BUFFER_BIT);
 
     // Draw UI
-    transportIndicator_.render(snapshot, w, h);
+    quadBatch_.begin();
+    transportIndicator_.render(quadBatch_, snapshot, w, h);
+
+    quadBatch_.flush();
 
     // Track visible track/meter bounds from snapshot without allocating.
     const std::size_t count = std::min(snapshot.trackCount, kMaxSnapshotTracks);
