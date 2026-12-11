@@ -46,6 +46,8 @@ int main() {
     const double phaseInc = (kTwoPi * 220.0) / sr;
     double phase = 0.0;
 
+    engine.setMasterGain(1.25f);
+
     engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
         const std::size_t n = std::min<std::size_t>(
             frames,
@@ -59,7 +61,7 @@ int main() {
             std::span<float>(scratchR.data(), n)
         );
 
-        const float targetGain = std::clamp(gainDepth.load(std::memory_order_acquire), 0.0f, 0.8f);
+        const float targetGain = std::clamp(gainDepth.load(std::memory_order_acquire), 0.0f, 1.0f);
         constexpr float kGainCoeff = 0.02f;
 
         for (std::size_t i = 0; i < n; ++i) {
@@ -91,7 +93,7 @@ int main() {
         .title = "AURA",
         .width = 800,
         .height = 600,
-        .targetFps = 30,
+        .targetFps = 60,
         .vsync = true,
     });
     aura::ui::UiRenderer renderer;
@@ -108,7 +110,7 @@ int main() {
         // Cycle gain smoothly over time so level changes are easy to observe
         const double tSec = static_cast<double>(frameStartMs) * 0.001;
         const float wave01 = static_cast<float>(0.5 + 0.5 * std::sin(tSec * 2.0));
-        const float nextGain = 0.05f + 0.65f * wave01;
+        const float nextGain = 0.05f + 0.95f * wave01;
         gainDepth.store(nextGain, std::memory_order_release);
 
         bridge.publish(engine.buildUiSnapshot());

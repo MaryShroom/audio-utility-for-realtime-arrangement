@@ -22,6 +22,8 @@ struct UiSnapshot {
     double songPosBeats{0.0};
     std::int32_t barNumber{0};
     bool playing{false};
+    float masterPeakLeft{0.0f};
+    float masterPeakRight{0.0f};
     std::size_t trackCount{0};
     std::array<TrackSnapshot, kMaxSnapshotTracks> tracks{};
 };

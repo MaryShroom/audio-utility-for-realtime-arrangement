@@ -109,6 +109,9 @@ bool AudioEngine::isMuted() const noexcept {
 aura::ui::UiSnapshot AudioEngine::buildUiSnapshot() const noexcept {
     aura::ui::UiSnapshot snap{};
 
+    snap.masterPeakLeft = masterPeakLeft_.load(std::memory_order_acquire);
+    snap.masterPeakRight = masterPeakRight_.load(std::memory_order_acquire);
+
     if (const Transport* t = transport(); t != nullptr) {
         snap.bpm = t->bpm();
         snap.playing = t->isPlaying();
@@ -174,6 +177,21 @@ void AudioEngine::audioThreadLoop() {
         }
 
         applyMasterStage(bufferSpan, smoothedMasterGain);
+
+        float blockPeakL = 0.0f;
+        float blockPeakR = 0.0f;
+        for (snd_pcm_uframes_t f = 0; f < periodFrames_; ++f) {
+            const std::size_t base = static_cast<std::size_t>(f) * numChannels;
+            const float l = std::abs(interleavedBuffer[base]);
+            const float r = (numChannels > 1) ? std::abs(interleavedBuffer[base + 1]) : l;
+            if (std::isfinite(l) && l > blockPeakL) blockPeakL = l;
+            if (std::isfinite(r) && r > blockPeakR) blockPeakR = r;
+        }
+
+        const float prevL = masterPeakLeft_.load(std::memory_order_relaxed) * 0.85f;
+        const float prevR = masterPeakRight_.load(std::memory_order_relaxed) * 0.85f;
+        masterPeakLeft_.store(std::max(blockPeakL, prevL), std::memory_order_release);
+        masterPeakRight_.store(std::max(blockPeakR, prevR), std::memory_order_release);
 
         snd_pcm_sframes_t written = 0;
         while (written < static_cast<snd_pcm_sframes_t>(periodFrames_) && running_.load(std::memory_order_acquire)) {

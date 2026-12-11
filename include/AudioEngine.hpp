@@ -77,6 +77,9 @@ private:
     std::atomic<float> masterGain_{0.8f};
     std::thread audioThread_;
 
+    std::atomic<float> masterPeakLeft_{0.0f};
+    std::atomic<float> masterPeakRight_{0.0f};
+
     std::atomic<const Transport*> transport_{nullptr};
     std::atomic<const Mixer*> mixer_{nullptr};
 };
