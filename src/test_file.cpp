@@ -9,6 +9,8 @@
 #include "LatencyCompensator.hpp"
 #include "ClipCommands.hpp"
 #include "ClapHost.hpp"
+#include "AudioEngine.hpp"
+#include "ui/UiSnapshot.hpp"
 
 #include <algorithm>
 #include <array>
@@ -928,6 +930,74 @@ int main() {
         } else {
             std::cout << "CLAP host lifecycle & error checks passed (no local .clap plugin found)!\n";
         }
+    }
+
+    // --- AudioEngine::buildUiSnapshot() Check ---
+    {
+        AudioConfig snapCfg{};
+        AudioEngine snapEngine(snapCfg, kPeriod);
+
+        Transport snapTransport;
+        snapTransport.setBpm(140.0);
+        snapTransport.setTimeSignature(4, 4);
+        snapTransport.play();
+        snapTransport.advance(kSampleRate); // 1.0 second -> at 140 BPM = 2.3333... beats, bar 1
+
+        Mixer snapMixer;
+        snapMixer.prepare(kPeriod);
+        MixerTrack& snapTrack = snapMixer.addTrack("SnapshotTrack");
+        snapTrack.setGain(0.5f); // ~ -6.0206 dB
+        snapTrack.setPan(0.0f);
+        snapTrack.setMute(false);
+        snapTrack.setSolo(true);
+
+        AudioClip snapClip{
+            .data = &sineClip,
+            .timelineStartFrame = 0,
+            .sourceOffsetFrame = 0,
+            .lengthFrames = std::min(kClipFrames, sineClip.frameCount())
+        };
+        snapTrack.track->addClip(snapClip);
+
+        std::vector<float> snapOutL(kPeriod, 0.0f);
+        std::vector<float> snapOutR(kPeriod, 0.0f);
+        snapMixer.renderMaster(0, kPeriod, snapOutL, snapOutR);
+
+        snapEngine.setTransport(&snapTransport);
+        snapEngine.setMixer(&snapMixer);
+
+        const aura::ui::UiSnapshot snap = snapEngine.buildUiSnapshot();
+        const double expectedBeats = snapTransport.framesToBeats(
+            snapTransport.positionFrames(),
+            static_cast<double>(snapEngine.sampleRate())
+        );
+        const float expectedGainDb = 20.0f * std::log10(0.5f);
+
+        if (!snap.playing ||
+            !approxEqual(static_cast<float>(snap.bpm), 140.0f, 1e-4f) ||
+            !approxEqual(static_cast<float>(snap.songPosBeats), static_cast<float>(expectedBeats), 1e-4f) ||
+            snap.barNumber != 1 ||
+            snap.trackCount != 1 ||
+            !(snap.tracks[0].peakLeft > 0.0f) ||
+            !(snap.tracks[0].peakRight > 0.0f) ||
+            !approxEqual(snap.tracks[0].gainDb, expectedGainDb, 1e-3f) ||
+            snap.tracks[0].muted != false ||
+            snap.tracks[0].solo != true) {
+            std::cerr << "buildUiSnapshot() check failed! bpm=" << snap.bpm
+                      << " beats=" << snap.songPosBeats
+                      << " bar=" << snap.barNumber
+                      << " tracks=" << snap.trackCount
+                      << " peakL=" << snap.tracks[0].peakLeft
+                      << " gainDb=" << snap.tracks[0].gainDb << '\n';
+            snapEngine.setMixer(nullptr);
+            snapEngine.setTransport(nullptr);
+            cleanupTestArtifacts(tempArtifacts);
+            return 1;
+        }
+
+        snapEngine.setMixer(nullptr);
+        snapEngine.setTransport(nullptr);
+        std::cout << "AudioEngine::buildUiSnapshot() check passed!\n";
     }
 
     cleanupTestArtifacts(tempArtifacts);
