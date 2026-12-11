@@ -1,0 +1,37 @@
+#pragma once
+
+#include "ui/UiSnapshot.hpp"
+
+#include <cstdint>
+
+namespace aura::ui {
+
+class UiWindow;
+
+struct RenderStats {
+    std::uint64_t framesRendered{0};
+    double lastBpm{120.0};
+    double lastSongPosBeats{0.0};
+    std::int32_t lastBarNumber{0};
+    bool lastPlaying{false};
+    std::size_t lastTrackCount{0};
+};
+
+class UiRenderer {
+public:
+    UiRenderer() = default;
+    ~UiRenderer() noexcept = default;
+
+    UiRenderer(const UiRenderer&) = delete;
+    UiRenderer& operator=(const UiRenderer&) = delete;
+
+    // Renders one frame using the window's active OpenGL context and snapshot data.
+    void render(const UiWindow& window, const UiSnapshot& snapshot) noexcept;
+
+    [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }
+
+private:
+    RenderStats stats_{};
+};
+
+} // namespace aura::ui

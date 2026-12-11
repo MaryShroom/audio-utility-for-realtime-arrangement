@@ -75,7 +75,10 @@ target_compile_options(aura PRIVATE -Wall -Wextra -Wpedantic)
 if(AURA_ENABLE_UI)
     find_package(SDL2 REQUIRED)
     find_package(OpenGL REQUIRED)
-    target_sources(aura PRIVATE src/ui/UiWindow.cpp)
+    target_sources(aura PRIVATE
+        src/ui/UiWindow.cpp
+        src/ui/UiRenderer.cpp
+    )
     target_link_libraries(aura PRIVATE SDL2::SDL2 OpenGL::GL)
     target_compile_definitions(aura PRIVATE AURA_HAS_UI=1)
 endif()

@@ -29,7 +29,8 @@ cmake --build build-debug
 ``` bash
 cmake -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
-  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
+  -DAURA_ENABLE_UI=ON
 cmake --build build-asan
 ./build-asan/aura
 ```
@@ -40,17 +41,20 @@ cmake --build build-asan
 cmake -B build-tsan -G Ninja \
   -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
-  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread" \
+  -DAURA_ENABLE_UI=ON
 cmake --build build-tsan
 ./build-tsan/aura
 ```
 
-If there are warnings about PulseAudio complaining before even running, add suppress external PulseAudio races in TSan
+If there are warnings about PulseAudio complaining before even running, add suppress external PulseAudio and Mesa/Gallium races in TSan
 
 ``` bash
 cat << 'EOF' > ./build-tsan/tsan.supp
 race:libpulsecommon
 race:libpulse
+race:libgallium
+race:libGLX_mesa
 EOF
 # And run with TSAN_OPTIONS
 TSAN_OPTIONS="suppressions=tsan.supp" setarch x86_64 -R ./build-tsan/aura
@@ -63,7 +67,7 @@ TSAN_OPTIONS="suppressions=tsan.supp" setarch x86_64 -R ./build-tsan/aura
 Mid-2000s 64-bit CPUs (e.g., AMD K8 / Opteron/Athlon 64, Intel Core 2 / early Xeon)
 
 ``` bash
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -B build-release -G Ninja -DAURA_ENABLE_UI=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release
 ./build-release/aura
 ```
