@@ -103,12 +103,15 @@ inline void addRectPx(
 
     constexpr float kPad = 8.0f;
     constexpr float kGap = 6.0f;
+    constexpr float kTransportH = 48.0f;
     constexpr float kMinTimelineH = 120.0f;
-    constexpr float kPreferredMixerH = 150.0f;
-    constexpr float kMinMixerH = 96.0f;
+    constexpr float kPreferredMixerH = 220.0f;
+    constexpr float kMinMixerH = 130.0f;
+    constexpr float kMixerShare = 0.34f;
 
     const float innerW = std::max(0.0f, w - 2.0f * kPad);
-    const float transportH = std::clamp(h * 0.08f, 36.0f, 56.0f);
+    const float maxContentH = std::max(0.0f, h - 2.0f * kPad);
+    const float transportH = std::min(kTransportH, maxContentH);
 
     out.transport = RectPx{kPad, kPad, innerW, transportH};
 
@@ -117,15 +120,16 @@ inline void addRectPx(
 
     float mixerH = 0.0f;
     if (allowMixer && remainingH >= (kMinTimelineH + kGap + kMinMixerH)) {
-        mixerH = std::clamp(h * 0.22f, kMinMixerH, std::min(kPreferredMixerH, remainingH - kMinTimelineH - kGap));
+        const float maxAllowedMixerH = std::min(kPreferredMixerH, remainingH - kMinTimelineH - kGap);
+        mixerH = std::clamp(remainingH * kMixerShare, kMinMixerH, maxAllowedMixerH);
         out.mixerVisible = true;
     } else {
         out.mixerVisible = false;
     }
 
     const float timelineH = out.mixerVisible
-        ? std::max(0.0f, remainingH - mixerH - kGap)
-        : remainingH;
+    ? std::max(0.0f, remainingH - mixerH - kGap)
+    : remainingH;
 
     out.timeline = RectPx{kPad, belowTransportY, innerW, timelineH};
 

@@ -20,8 +20,11 @@ struct TrackSnapshot {
 struct UiSnapshot {
     double bpm{120.0};
     double songPosBeats{0.0};
+    double positionSeconds{0.0};
     std::int32_t barNumber{0};
+    std::int32_t beatInBar{0};
     bool playing{false};
+    bool paused{false};
     float masterPeakLeft{0.0f};
     float masterPeakRight{0.0f};
     std::size_t trackCount{0};
