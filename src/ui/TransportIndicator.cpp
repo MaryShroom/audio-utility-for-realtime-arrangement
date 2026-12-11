@@ -1,5 +1,6 @@
 #include "ui/TransportIndicator.hpp"
 #include "ui/QuadBatch.hpp"
+#include "ui/Layout2D.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,12 +24,13 @@ void TransportIndicator::render(
 ) const noexcept {
     if (width <= 0 || height <= 0) return;
 
-    const float barBottomY = 0.78f;
-    const float barTopY = 0.92f;
-    const float leftX = -0.92f;
-    const float rightX = 0.92f;
+    const float marginX = std::clamp(static_cast<float>(width) * 0.04f, 8.0f, 32.0f);
+    const float barY = std::clamp(static_cast<float>(height) * 0.04f, 8.0f, 24.0f);
+    const float barH = std::clamp(static_cast<float>(height) * 0.07f, 24.0f, 44.0f);
+    const float barW = std::max(0.0f, static_cast<float>(width) - 2.0f * marginX);
+    if (barW <= 0.0f) return;
 
-    const float statusRightX = leftX + (rightX - leftX) * 0.25f;
+    const float statusW = std::clamp(barW * 0.25f, 48.0f, 220.0f);
     const float statusR = snapshot.playing ? 0.20f : 0.45f;
     const float statusG = snapshot.playing ? 0.75f : 0.48f;
     const float statusB = snapshot.playing ? 0.45f : 0.54f;
@@ -41,14 +43,20 @@ void TransportIndicator::render(
         maxPeak = std::max(maxPeak, std::max(l, r));
     }
 
-    const float meterStartX = statusRightX + 0.04f;
-    const float meterMaxWidth = std::max(0.0f, rightX - meterStartX);
+    const float gap = 8.0f;
+    const float meterStartX = marginX + statusW + gap;
+    const float meterAvailW = std::max(0.0f, (marginX + barW) - meterStartX);
     const float normalizedPeak = std::clamp(maxPeak, 0.0f, 1.0f);
-    const float meterEndX = meterStartX + meterMaxWidth * normalizedPeak;
+    const float meterW = meterAvailW * normalizedPeak;
 
-    batch.addQuad(leftX, barBottomY, rightX, barTopY, 0.18f, 0.20f, 0.24f);
-    batch.addQuad(leftX, barBottomY, statusRightX, barTopY, statusR, statusG, statusB);
-    batch.addQuad(meterStartX, barBottomY, meterEndX, barTopY, 0.25f, 0.60f, 0.95f);
+    // Background strip
+    addRectPx(batch, RectPx{marginX, barY, barW, barH}, width, height, 0.18f, 0.20f, 0.24f);
+    // Play state segment
+    addRectPx(batch, RectPx{marginX, barY, statusW, barH}, width, height, statusR, statusG, statusB);
+    // Peak meter segment
+    if (meterW > 0.5f) {
+        addRectPx(batch, RectPx{meterStartX, barY, meterW, barH}, width, height, 0.25f, 0.60f, 0.95f);
+    }
 }
 
 } // namespace aura::ui

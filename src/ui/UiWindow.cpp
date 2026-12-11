@@ -36,6 +36,10 @@ UiWindow::UiWindow(const UiConfig& cfg)
         return;
     }
 
+    constexpr int kMinWindowWidth = 640;
+    constexpr int kMinWindowHeight = 400;
+    SDL_SetWindowMinimumSize(window_, kMinWindowWidth, kMinWindowHeight);
+
     glContext_ = SDL_GL_CreateContext(window_);
     if (!glContext_) {
         shutdown();
