@@ -2,6 +2,8 @@
 
 #include "ui/QuadBatch.hpp"
 
+#include <SDL2/SDL_opengl.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -19,6 +21,13 @@ struct RectNdc {
     float bottom{-1.0f};
     float right{-1.0f};
     float top{-1.0f};
+};
+
+struct MainLayout {
+    RectPx transport{};
+    RectPx timeline{};
+    RectPx mixer{};
+    bool mixerVisible{true};
 };
 
 [[nodiscard]] inline RectPx sanitizeRectPx(RectPx r, int viewportW, int viewportH) noexcept {
@@ -78,5 +87,110 @@ inline void addRectPx(
     const RectNdc ndc = toNdc(clamped, viewportW, viewportH);
     batch.addQuad(ndc.left, ndc.bottom, ndc.right, ndc.top, r, g, b);
 }
+
+// Computes non-overlapping top transport, flexible timeline, and bottom mixer regions.
+// Collapses the mixer strip automatically when viewport height is too tight.
+[[nodiscard]] inline MainLayout computeMainLayout(
+    int viewportW,
+    int viewportH,
+    bool allowMixer = true
+) noexcept {
+    MainLayout out{};
+    if (viewportW <= 0 || viewportH <= 0) return out;
+
+    const float w = static_cast<float>(viewportW);
+    const float h = static_cast<float>(viewportH);
+
+    constexpr float kPad = 8.0f;
+    constexpr float kGap = 6.0f;
+    constexpr float kMinTimelineH = 120.0f;
+    constexpr float kPreferredMixerH = 150.0f;
+    constexpr float kMinMixerH = 96.0f;
+
+    const float innerW = std::max(0.0f, w - 2.0f * kPad);
+    const float transportH = std::clamp(h * 0.08f, 36.0f, 56.0f);
+
+    out.transport = RectPx{kPad, kPad, innerW, transportH};
+
+    const float belowTransportY = kPad + transportH + kGap;
+    const float remainingH = std::max(0.0f, (h - kPad) - belowTransportY);
+
+    float mixerH = 0.0f;
+    if (allowMixer && remainingH >= (kMinTimelineH + kGap + kMinMixerH)) {
+        mixerH = std::clamp(h * 0.22f, kMinMixerH, std::min(kPreferredMixerH, remainingH - kMinTimelineH - kGap));
+        out.mixerVisible = true;
+    } else {
+        out.mixerVisible = false;
+    }
+
+    const float timelineH = out.mixerVisible
+        ? std::max(0.0f, remainingH - mixerH - kGap)
+        : remainingH;
+
+    out.timeline = RectPx{kPad, belowTransportY, innerW, timelineH};
+
+    if (out.mixerVisible) {
+        const float mixerY = belowTransportY + timelineH + kGap;
+        out.mixer = RectPx{kPad, mixerY, innerW, mixerH};
+    }
+
+    return out;
+}
+
+// RAII scissor guard: flushes pending quads before applying and before restoring.
+class ScissorGuard {
+public:
+    using GlEnableFn = void(APIENTRY*)(GLenum);
+    using GlDisableFn = void(APIENTRY*)(GLenum);
+    using GlScissorFn = void(APIENTRY*)(GLint, GLint, GLsizei, GLsizei);
+
+    ScissorGuard(
+        QuadBatch& batch,
+        RectPx regionPx,
+        int viewportW,
+        int viewportH,
+        GlEnableFn glEnableFn,
+        GlDisableFn glDisableFn,
+        GlScissorFn glScissorFn
+    ) noexcept
+        : batch_(batch),
+          glEnableFn_(glEnableFn),
+          glDisableFn_(glDisableFn),
+          glScissorFn_(glScissorFn),
+          active_(false) {
+        batch_.flush();
+
+        const RectPx clamped = sanitizeRectPx(regionPx, viewportW, viewportH);
+        const GLint sx = static_cast<GLint>(std::floor(clamped.x));
+        const GLint sw = static_cast<GLint>(std::floor(clamped.w));
+        const GLint sh = static_cast<GLint>(std::floor(clamped.h));
+        const GLint sy = static_cast<GLint>(
+            std::floor(static_cast<float>(viewportH) - (clamped.y + clamped.h))
+        );
+
+        if (glEnableFn_ && glScissorFn_ && sw > 0 && sh > 0) {
+            glEnableFn_(GL_SCISSOR_TEST);
+            glScissorFn_(sx, sy, sw, sh);
+            active_ = true;
+        }
+    }
+
+    ~ScissorGuard() noexcept {
+        batch_.flush();
+        if (active_ && glDisableFn_) {
+            glDisableFn_(GL_SCISSOR_TEST);
+        }
+    }
+
+    ScissorGuard(const ScissorGuard&) = delete;
+    ScissorGuard& operator=(const ScissorGuard&) = delete;
+
+private:
+    QuadBatch& batch_;
+    GlEnableFn glEnableFn_{nullptr};
+    GlDisableFn glDisableFn_{nullptr};
+    GlScissorFn glScissorFn_{nullptr};
+    bool active_{false};
+};
 
 } // namespace aura::ui

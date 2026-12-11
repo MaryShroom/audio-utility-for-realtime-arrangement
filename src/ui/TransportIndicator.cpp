@@ -19,18 +19,20 @@ float sanitizePeak(float v) noexcept {
 void TransportIndicator::render(
     QuadBatch& batch,
     const UiSnapshot& snapshot,
-    int width,
-    int height
+    RectPx bounds,
+    int viewportW,
+    int viewportH
 ) const noexcept {
-    if (width <= 0 || height <= 0) return;
+    if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) return;
 
-    const float marginX = std::clamp(static_cast<float>(width) * 0.04f, 8.0f, 32.0f);
-    const float barY = std::clamp(static_cast<float>(height) * 0.04f, 8.0f, 24.0f);
-    const float barH = std::clamp(static_cast<float>(height) * 0.07f, 24.0f, 44.0f);
-    const float barW = std::max(0.0f, static_cast<float>(width) - 2.0f * marginX);
-    if (barW <= 0.0f) return;
+    const float pad = std::min(6.0f, bounds.h * 0.15f);
+    const float innerX = bounds.x + pad;
+    const float innerY = bounds.y + pad;
+    const float innerW = std::max(0.0f, bounds.w - 2.0f * pad);
+    const float innerH = std::max(0.0f, bounds.h - 2.0f * pad);
+    if (innerW <= 0.0f || innerH <= 0.0f) return;
 
-    const float statusW = std::clamp(barW * 0.25f, 48.0f, 220.0f);
+    const float statusW = std::clamp(innerW * 0.22f, 48.0f, 220.0f);
     const float statusR = snapshot.playing ? 0.20f : 0.45f;
     const float statusG = snapshot.playing ? 0.75f : 0.48f;
     const float statusB = snapshot.playing ? 0.45f : 0.54f;
@@ -44,18 +46,16 @@ void TransportIndicator::render(
     }
 
     const float gap = 8.0f;
-    const float meterStartX = marginX + statusW + gap;
-    const float meterAvailW = std::max(0.0f, (marginX + barW) - meterStartX);
+    const float meterStartX = innerX + statusW + gap;
+    const float meterAvailW = std::max(0.0f, (innerX + innerW) - meterStartX);
     const float normalizedPeak = std::clamp(maxPeak, 0.0f, 1.0f);
     const float meterW = meterAvailW * normalizedPeak;
 
-    // Background strip
-    addRectPx(batch, RectPx{marginX, barY, barW, barH}, width, height, 0.18f, 0.20f, 0.24f);
-    // Play state segment
-    addRectPx(batch, RectPx{marginX, barY, statusW, barH}, width, height, statusR, statusG, statusB);
-    // Peak meter segment
+    // Transport panel background & segments
+    addRectPx(batch, bounds, viewportW, viewportH, 0.14f, 0.16f, 0.19f);
+    addRectPx(batch, RectPx{innerX, innerY, statusW, innerH}, viewportW, viewportH, statusR, statusG, statusB);
     if (meterW > 0.5f) {
-        addRectPx(batch, RectPx{meterStartX, barY, meterW, barH}, width, height, 0.25f, 0.60f, 0.95f);
+        addRectPx(batch, RectPx{meterStartX, innerY, meterW, innerH}, viewportW, viewportH, 0.25f, 0.60f, 0.95f);
     }
 }
 
