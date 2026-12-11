@@ -10,6 +10,7 @@
 namespace {
 constexpr float kMaxMasterGain = 2.0f;
 constexpr float kLimiterThreshold = 0.9f;
+constexpr float kMinGainDb = -120.0f;
 
 inline float limitSample(float x) noexcept {
     // Pass low/moderate signals linearly; softly compress peaks above threshold
@@ -23,6 +24,13 @@ inline float limitSample(float x) noexcept {
     const float headroom = 1.0f - kLimiterThreshold;
     const float compressed = kLimiterThreshold + headroom * std::tanh(excess / headroom);
     return std::clamp(sign * compressed, -1.0f, 1.0f);
+}
+
+[[nodiscard]] inline float linearGainToDb(float gain) noexcept {
+    if (!std::isfinite(gain) || gain <= 0.0f) {
+        return kMinGainDb;
+    }
+    return 20.0f * std::log10(gain);
 }
 } // namespace
 
@@ -65,6 +73,22 @@ void AudioEngine::stopLocked() {
     if (audioThread_.joinable()) audioThread_.join();
 }
 
+void AudioEngine::setTransport(const Transport* transport) noexcept {
+    transport_.store(transport, std::memory_order_release);
+}
+
+const Transport* AudioEngine::transport() const noexcept {
+    return transport_.load(std::memory_order_acquire);
+}
+
+void AudioEngine::setMixer(const Mixer* mixer) noexcept {
+    mixer_.store(mixer, std::memory_order_release);
+}
+
+const Mixer* AudioEngine::mixer() const noexcept {
+    return mixer_.load(std::memory_order_acquire);
+}
+
 void AudioEngine::setMasterGain(float gain) noexcept {
     const float clamped = std::clamp(gain, 0.0f, kMaxMasterGain);
     masterGain_.store(clamped, std::memory_order_release);
@@ -80,6 +104,36 @@ void AudioEngine::setMuted(bool muted) noexcept {
 
 bool AudioEngine::isMuted() const noexcept {
     return muted_.load(std::memory_order_acquire);
+}
+
+aura::ui::UiSnapshot AudioEngine::buildUiSnapshot() const noexcept {
+    aura::ui::UiSnapshot snap{};
+
+    if (const Transport* t = transport(); t != nullptr) {
+        snap.bpm = t->bpm();
+        snap.playing = t->isPlaying();
+        const MusicalPosition pos = t->positionAtFrames(
+            t->positionFrames(),
+            static_cast<double>(sampleRate())
+        );
+        snap.songPosBeats = pos.totalBeats;
+        snap.barNumber = static_cast<std::int32_t>(pos.bar);
+    }
+
+    if (const Mixer* m = mixer(); m != nullptr) {
+        const std::size_t count = std::min(m->trackCount(), aura::ui::kMaxSnapshotTracks);
+        snap.trackCount = count;
+        for (std::size_t i = 0; i < count; ++i) {
+            const MixerTrack& track = m->trackAt(i);
+            snap.tracks[i].peakLeft = track.peakLeft();
+            snap.tracks[i].peakRight = track.peakRight();
+            snap.tracks[i].gainDb = linearGainToDb(track.getGain());
+            snap.tracks[i].muted = track.isMuted();
+            snap.tracks[i].solo = track.isSolo();
+        }
+    }
+
+    return snap;
 }
 
 void AudioEngine::applyMasterStage(std::span<float> interleavedSamples, float& smoothedGain) const noexcept {

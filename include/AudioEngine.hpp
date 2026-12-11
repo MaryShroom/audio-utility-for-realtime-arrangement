@@ -1,6 +1,8 @@
 #pragma once
 
 #include "AlsaOutput.hpp"
+#include "Mixer.hpp"
+#include "Transport.hpp"
 #include "ui/UiSnapshot.hpp"
 
 #include <alsa/asoundlib.h>
@@ -12,6 +14,7 @@
 #include <mutex>
 #include <algorithm>
 #include <array>
+#include <cstdint>
 
 // Callback receives an interleaved sample span and the frame count to fill.
 // Keep this real-time safe: no heap allocations or locks inside the callback.
@@ -35,6 +38,12 @@ public:
     void start();
     void stop();
 
+    void setTransport(const Transport* transport) noexcept;
+    [[nodiscard]] const Transport* transport() const noexcept;
+
+    void setMixer(const Mixer* mixer) noexcept;
+    [[nodiscard]] const Mixer* mixer() const noexcept;
+
     void setMasterGain(float gain) noexcept;
     float masterGain() const noexcept;
 
@@ -50,30 +59,12 @@ public:
     snd_pcm_uframes_t periodFrames() const noexcept { return periodFrames_; }
 
     // Called from non-RT / UI thread to gather a snapshot without blocking RT.
-    aura::ui::UiSnapshot buildUiSnapshot() noexcept {
-        aura::ui::UiSnapshot snap{};
-        snap.bpm = bpm_.load(std::memory_order_acquire);
-        snap.songPosBeats = songPosBeats_.load(std::memory_order_acquire);
-        snap.playing = playing_.load(std::memory_order_acquire);
-
-        const std::size_t count =
-            std::min(trackCount_.load(std::memory_order_acquire), aura::ui::kMaxSnapshotTracks);
-        snap.trackCount = count;
-        for (std::size_t i = 0; i < count; ++i) {
-            snap.tracks[i].peakLeft = trackPeaksL_[i].exchange(0.0f, std::memory_order_acq_rel);
-            snap.tracks[i].peakRight = trackPeaksR_[i].exchange(0.0f, std::memory_order_acq_rel);
-            snap.tracks[i].gainDb = trackGainDb_[i].load(std::memory_order_acquire);
-            snap.tracks[i].muted = trackMuted_[i].load(std::memory_order_acquire);
-            snap.tracks[i].solo = trackSolo_[i].load(std::memory_order_acquire);
-        }
-        return snap;
-    }
+    [[nodiscard]] aura::ui::UiSnapshot buildUiSnapshot() const noexcept;
 
 private:
     void stopLocked();
     void audioThreadLoop();
     void applyMasterStage(std::span<float> interleavedSamples, float& smoothedGain) const noexcept;
-
 
     AlsaOutput output_;
     snd_pcm_uframes_t periodFrames_ = 512;
@@ -86,13 +77,6 @@ private:
     std::atomic<float> masterGain_{0.8f};
     std::thread audioThread_;
 
-    std::atomic<double> bpm_{120.0};
-    std::atomic<double> songPosBeats_{0.0};
-    std::atomic<bool> playing_{false};
-    std::atomic<std::size_t> trackCount_{0};
-    std::array<std::atomic<float>, aura::ui::kMaxSnapshotTracks> trackPeaksL_{};
-    std::array<std::atomic<float>, aura::ui::kMaxSnapshotTracks> trackPeaksR_{};
-    std::array<std::atomic<float>, aura::ui::kMaxSnapshotTracks> trackGainDb_{};
-    std::array<std::atomic<bool>, aura::ui::kMaxSnapshotTracks> trackMuted_{};
-    std::array<std::atomic<bool>, aura::ui::kMaxSnapshotTracks> trackSolo_{};
+    std::atomic<const Transport*> transport_{nullptr};
+    std::atomic<const Mixer*> mixer_{nullptr};
 };
