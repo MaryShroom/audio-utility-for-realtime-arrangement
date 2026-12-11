@@ -50,7 +50,10 @@ public:
     }
 
     void noteOff() noexcept {
-        if (stage_ != Stage::Idle) stage_ = Stage::Release;
+        if (stage_ == Stage::Idle) return;
+        releaseStep_ = std::max(0.0001f, level_) /
+        std::max(1.0f, releaseSec_ * static_cast<float>(sampleRate_));
+        stage_ = Stage::Release;
     }
 
     void reset() noexcept {

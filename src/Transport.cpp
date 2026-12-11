@@ -29,9 +29,9 @@ std::size_t Transport::advance(std::size_t frames) noexcept {
         return positionFrames_.load(std::memory_order_acquire);
     }
 
-    const std::size_t current = positionFrames_.load(std::memory_order_acquire);
-    const std::size_t next = current + frames;
-    positionFrames_.store(next, std::memory_order_release);
+    std::size_t current = positionFrames_.load(std::memory_order_acquire);
+    while (!positionFrames_.compare_exchange_weak(
+        current, current + frames, std::memory_order_acq_rel, std::memory_order_acquire)) {}
     return current;
 }
 
