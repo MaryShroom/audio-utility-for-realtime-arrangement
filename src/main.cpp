@@ -11,6 +11,8 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <vector>
@@ -36,6 +38,14 @@ int main() {
     std::vector<float> scratchL(kPeriodFrames, 0.0f);
     std::vector<float> scratchR(kPeriodFrames, 0.0f);
 
+    std::atomic<float> gainDepth{0.25f};
+    float smoothedGain = 0.25f;
+
+    constexpr double kTwoPi = 6.28318530717958647692;
+    const double sr = static_cast<double>(engine.sampleRate() > 0 ? engine.sampleRate() : 48000);
+    const double phaseInc = (kTwoPi * 220.0) / sr;
+    double phase = 0.0;
+
     engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
         const std::size_t n = std::min<std::size_t>(
             frames,
@@ -49,12 +59,26 @@ int main() {
             std::span<float>(scratchR.data(), n)
         );
 
-        std::fill(interleavedSamples.begin(), interleavedSamples.end(), 0.0f);
+        const float targetGain = std::clamp(gainDepth.load(std::memory_order_acquire), 0.0f, 0.8f);
+        constexpr float kGainCoeff = 0.02f;
+
         for (std::size_t i = 0; i < n; ++i) {
+            smoothedGain += (targetGain - smoothedGain) * kGainCoeff;
+
+            float sample = 0.0f;
+            if (transport.isPlaying()) {
+                sample = static_cast<float>(std::sin(phase)) * smoothedGain;
+                phase += phaseInc;
+                if (phase >= kTwoPi) {
+                    phase -= kTwoPi;
+                }
+            }
+            const float outL = scratchL[i] + sample;
+            const float outR = scratchR[i] + sample;
             const std::size_t base = i * channels;
-            interleavedSamples[base] = scratchL[i];
+            interleavedSamples[base] = outL;
             if (channels > 1) {
-                interleavedSamples[base + 1] = scratchR[i];
+                interleavedSamples[base + 1] = outR;
             }
         }
     });
@@ -81,6 +105,12 @@ int main() {
     while (window.isValid() && window.pollEvents(33)) {
         const std::uint64_t frameStartMs = SDL_GetTicks64();
 
+        // Cycle gain smoothly over time so level changes are easy to observe
+        const double tSec = static_cast<double>(frameStartMs) * 0.001;
+        const float wave01 = static_cast<float>(0.5 + 0.5 * std::sin(tSec * 2.0));
+        const float nextGain = 0.05f + 0.65f * wave01;
+        gainDepth.store(nextGain, std::memory_order_release);
+
         bridge.publish(engine.buildUiSnapshot());
         const aura::ui::UiSnapshot snapshot = bridge.read();
 
@@ -90,7 +120,7 @@ int main() {
     }
 #else
     while (engine.isRunning()) {
-        SDL_Delay(50);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 #endif
 

@@ -33,6 +33,9 @@ void UiRenderer::render(const UiWindow& window, const UiSnapshot& snapshot) noex
     glViewport(0, 0, w, h);
     glClear(GL_COLOR_BUFFER_BIT);
 
+    // Draw UI
+    transportIndicator_.render(snapshot, w, h);
+
     // Track visible track/meter bounds from snapshot without allocating.
     const std::size_t count = std::min(snapshot.trackCount, kMaxSnapshotTracks);
     float maxPeak = 0.0f;

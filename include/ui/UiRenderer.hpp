@@ -1,6 +1,8 @@
 #pragma once
 
+// Include all UIs
 #include "ui/UiSnapshot.hpp"
+#include "ui/TransportIndicator.hpp"
 
 #include <cstdint>
 
@@ -30,8 +32,9 @@ public:
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }
 
-private:
+private: // Draw UI
     RenderStats stats_{};
+    TransportIndicator transportIndicator_{};
 };
 
 } // namespace aura::ui

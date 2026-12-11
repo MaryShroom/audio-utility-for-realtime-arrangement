@@ -78,6 +78,7 @@ if(AURA_ENABLE_UI)
     target_sources(aura PRIVATE
         src/ui/UiWindow.cpp
         src/ui/UiRenderer.cpp
+        src/ui/TransportIndicator.cpp
     )
     target_link_libraries(aura PRIVATE SDL2::SDL2 OpenGL::GL)
     target_compile_definitions(aura PRIVATE AURA_HAS_UI=1)
