@@ -53,8 +53,8 @@ void UiRenderer::render(
     ) noexcept {
     if (!window.isValid()) return;
 
-    const int w = std::max(1, window.width());
-    const int h = std::max(1, window.height());
+    const int w = std::max(1, window.drawableWidth());
+    const int h = std::max(1, window.drawableHeight());
 
     // Clear color subtly reflects transport state while keeping GPU/CPU work minimal.
     if (snapshot.playing) {

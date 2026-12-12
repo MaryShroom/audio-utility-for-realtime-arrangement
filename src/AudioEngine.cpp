@@ -115,12 +115,15 @@ aura::ui::UiSnapshot AudioEngine::buildUiSnapshot() const noexcept {
     if (const Transport* t = transport(); t != nullptr) {
         snap.bpm = t->bpm();
         snap.playing = t->isPlaying();
+        snap.paused = (t->state() == TransportState::Paused);
+        snap.positionSeconds = t->positionSeconds(sampleRate());
         const MusicalPosition pos = t->positionAtFrames(
             t->positionFrames(),
             static_cast<double>(sampleRate())
         );
         snap.songPosBeats = pos.totalBeats;
         snap.barNumber = static_cast<std::int32_t>(pos.bar);
+        snap.beatInBar = static_cast<std::int32_t>(pos.beatInBar);
     }
 
     if (const Mixer* m = mixer(); m != nullptr) {

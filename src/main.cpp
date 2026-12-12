@@ -70,6 +70,9 @@ std::atomic<float> gainDepth{0.25f};
     engine.setMasterGain(1.25f);
 
     engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
+        std::fill(interleavedSamples.begin(), interleavedSamples.end(), 0.0f);
+        if (!transport.isPlaying()) return;
+
         const std::size_t n = std::min<std::size_t>(
             frames,
             std::min(scratchL.size(), scratchR.size())
@@ -122,8 +125,8 @@ std::atomic<float> gainDepth{0.25f};
 
         aura::ui::MouseInputState mouse = window.mouseState();
         const aura::ui::MainLayout layout = aura::ui::computeMainLayout(
-            std::max(1, window.width()),
-            std::max(1, window.height()),
+            std::max(1, window.drawableWidth()),
+            std::max(1, window.drawableHeight()),
             true
         );
         if (aura::ui::TimelineWidget::hasScrubStrip(layout.timeline)) {

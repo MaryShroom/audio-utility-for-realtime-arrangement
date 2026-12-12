@@ -30,6 +30,8 @@ public:
     [[nodiscard]] bool shouldClose() const noexcept { return shouldClose_; }
     [[nodiscard]] int width() const noexcept { return width_; }
     [[nodiscard]] int height() const noexcept { return height_; }
+    [[nodiscard]] int drawableWidth() const noexcept { return drawableWidth_; }
+    [[nodiscard]] int drawableHeight() const noexcept { return drawableHeight_; }
 
     // Waits briefly for events when idle; returns false if quitting.
     bool pollEvents(int timeoutMs) noexcept;
@@ -41,11 +43,15 @@ public:
 
 private:
     void shutdown() noexcept;
+    void refreshDrawableSize() noexcept;
+    void updateMousePos(int logicalX, int logicalY) noexcept;
 
     SDL_Window* window_{nullptr};
     SDL_GLContext glContext_{nullptr};
     int width_{1280};
     int height_{720};
+    int drawableWidth_{1280};
+    int drawableHeight_{720};
     std::uint32_t targetFps_{30};
     bool shouldClose_{false};
 

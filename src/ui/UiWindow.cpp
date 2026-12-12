@@ -48,6 +48,8 @@ UiWindow::UiWindow(const UiConfig& cfg)
 
     SDL_GL_MakeCurrent(window_, glContext_);
     SDL_GL_SetSwapInterval(cfg.vsync ? 1 : 0);
+
+    refreshDrawableSize();
 }
 
 UiWindow::~UiWindow() noexcept {
@@ -82,19 +84,17 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     shouldClose_ = true;
                     break;
                 case SDL_WINDOWEVENT:
-                    if (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
-                        width_ = ev.window.data1;
-                        height_ = ev.window.data2;
+                    if (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                        ev.window.event == SDL_WINDOWEVENT_RESIZED) {
+                        refreshDrawableSize();
                     }
                     break;
                 case SDL_MOUSEMOTION:
-                    mouse_.x = static_cast<float>(ev.motion.x);
-                    mouse_.y = static_cast<float>(ev.motion.y);
+                    updateMousePos(ev.motion.x, ev.motion.y);
                     break;
                 case SDL_MOUSEBUTTONDOWN:
                     if (ev.button.button == SDL_BUTTON_LEFT) {
-                        mouse_.x = static_cast<float>(ev.button.x);
-                        mouse_.y = static_cast<float>(ev.button.y);
+                        updateMousePos(ev.button.x, ev.button.y);
                         if (!mouse_.leftDown) {
                             mouse_.leftPressed = true;
                         }
@@ -103,8 +103,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     break;
                 case SDL_MOUSEBUTTONUP:
                     if (ev.button.button == SDL_BUTTON_LEFT) {
-                        mouse_.x = static_cast<float>(ev.button.x);
-                        mouse_.y = static_cast<float>(ev.button.y);
+                        updateMousePos(ev.button.x, ev.button.y);
                         if (mouse_.leftDown) {
                             mouse_.leftReleased = true;
                         }
@@ -124,7 +123,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
 void UiWindow::beginFrame() noexcept {
     if (!window_ || !glContext_) return;
     SDL_GL_MakeCurrent(window_, glContext_);
-    glViewport(0, 0, width_, height_);
+    glViewport(0, 0, drawableWidth_, drawableHeight_);
     glClearColor(0.10f, 0.11f, 0.13f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 }
@@ -141,6 +140,31 @@ void UiWindow::paceFrame(std::uint64_t frameStartTicksMs) const noexcept {
     if (elapsedMs < frameBudgetMs) {
         SDL_Delay(static_cast<std::uint32_t>(frameBudgetMs - elapsedMs));
     }
+}
+
+void UiWindow::refreshDrawableSize() noexcept {
+    if (!window_) return;
+    int winW = width_;
+    int winH = height_;
+    SDL_GetWindowSize(window_, &winW, &winH);
+
+    int pxW = winW;
+    int pxH = winH;
+    if (glContext_) {
+        SDL_GL_GetDrawableSize(window_, &pxW, &pxH);
+    }
+
+    width_ = std::max(1, winW);
+    height_ = std::max(1, winH);
+    drawableWidth_ = std::max(1, pxW);
+    drawableHeight_ = std::max(1, pxH);
+}
+
+void UiWindow::updateMousePos(int logicalX, int logicalY) noexcept {
+    const float scaleX = static_cast<float>(drawableWidth_) / static_cast<float>(std::max(1, width_));
+    const float scaleY = static_cast<float>(drawableHeight_) / static_cast<float>(std::max(1, height_));
+    mouse_.x = static_cast<float>(logicalX) * scaleX;
+    mouse_.y = static_cast<float>(logicalY) * scaleY;
 }
 
 } // namespace aura::ui
