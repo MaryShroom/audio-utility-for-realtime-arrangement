@@ -7,6 +7,7 @@
 #include "ui/MixerWidget.hpp"
 #include "ui/TimelineWidget.hpp"
 #include "ui/FontAtlas.hpp"
+#include "ui/TimelineState.hpp"
 
 #include <cstdint>
 #include <vector>
