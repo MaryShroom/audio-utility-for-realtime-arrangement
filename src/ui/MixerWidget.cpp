@@ -2,6 +2,8 @@
 #include "ui/QuadBatch.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/AuraTheme.hpp"
+#include "Mixer.hpp"
+#include "AudioEngine.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -361,6 +363,99 @@ void MixerWidget::render(
             }
         }
     );
+}
+
+void MixerWidget::update(
+    MixerState& state,
+    const MouseInputState& mouse,
+    RectPx bounds,
+    Mixer& mixer,
+    AudioEngine& engine
+) noexcept {
+    const bool justPressed = mouse.leftPressed || (!state.prevLeftDown && mouse.leftDown);
+    state.prevLeftDown = mouse.leftDown;
+
+    if (!mouse.leftDown || mouse.leftReleased) {
+        state.drag = MixerState::Drag::None;
+    }
+
+    if (bounds.w <= 0.0f || bounds.h <= 0.0f) return;
+
+    const float masterW = std::min(theme::kMasterW, std::max(0.0f, bounds.w));
+    const float gapW = (bounds.w > masterW + theme::kPad) ? theme::kPad : 0.0f;
+    const float tracksW = std::max(0.0f, bounds.w - masterW - gapW);
+    const float top = bounds.y + 28.0f;
+    const float bottom = bounds.y + bounds.h - 10.0f;
+    const bool hasFader = (bottom > top + 22.0f);
+    const RectPx faderTemplate{0.0f, top + 6.0f, 24.0f, bottom - top - 12.0f};
+
+    if (justPressed && state.drag == MixerState::Drag::None) {
+        const std::size_t visibleTracks = std::min(mixer.trackCount(), kMaxSnapshotTracks);
+        for (std::size_t i = 0; i < visibleTracks; ++i) {
+            const float stripX = bounds.x + static_cast<float>(i) * theme::kStripW;
+            if (stripX >= bounds.x + tracksW) break;
+            const float actualW = std::min(theme::kStripW, bounds.x + tracksW - stripX);
+
+            auto& tr = mixer.trackAt(i);
+            const RectPx muteRect{stripX + 41.0f, bottom - 40.0f, 18.0f, 18.0f};
+            const RectPx soloRect{stripX + 41.0f, bottom - 19.0f, 18.0f, 18.0f};
+            const RectPx panRect{stripX + 50.0f - 13.0f, bounds.y + 42.0f - 13.0f, 26.0f, 26.0f};
+            const RectPx faderRect{stripX + actualW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
+
+            if (pointInRect(muteRect, mouse.x, mouse.y)) {
+                tr.setMute(!tr.isMuted());
+                return;
+            }
+            if (pointInRect(soloRect, mouse.x, mouse.y)) {
+                tr.setSolo(!tr.isSolo());
+                return;
+            }
+            if (pointInRect(panRect, mouse.x, mouse.y)) {
+                state.drag = MixerState::Drag::TrackPan;
+                state.activeTrack = i;
+                state.dragStartY = mouse.y;
+                state.dragStartVal = tr.getPan();
+                return;
+            }
+            if (hasFader && pointInRect(faderRect, mouse.x, mouse.y)) {
+                state.drag = MixerState::Drag::TrackFader;
+                state.activeTrack = i;
+                const float norm = 1.0f - sanitize01((mouse.y - faderRect.y) / faderRect.h);
+                tr.setGain(norm);
+                return;
+            }
+        }
+
+        if (masterW > 1.0f && hasFader) {
+            const float masterX = bounds.x + tracksW + gapW;
+            const RectPx masterFaderRect{masterX + masterW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
+            if (pointInRect(masterFaderRect, mouse.x, mouse.y)) {
+                state.drag = MixerState::Drag::MasterFader;
+                const float norm = 1.0f - sanitize01((mouse.y - masterFaderRect.y) / masterFaderRect.h);
+                engine.setMasterGain(norm * kMaxMasterGain);
+                return;
+            }
+        }
+    }
+
+    if (!mouse.leftDown || state.drag == MixerState::Drag::None) return;
+
+    if (state.drag == MixerState::Drag::TrackFader && hasFader && state.activeTrack < mixer.trackCount()) {
+        const float stripX = bounds.x + static_cast<float>(state.activeTrack) * theme::kStripW;
+        const float actualW = std::min(theme::kStripW, std::max(0.0f, bounds.x + tracksW - stripX));
+        const RectPx faderRect{stripX + actualW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
+        const float norm = 1.0f - sanitize01((mouse.y - faderRect.y) / faderRect.h);
+        mixer.trackAt(state.activeTrack).setGain(norm);
+    } else if (state.drag == MixerState::Drag::TrackPan && state.activeTrack < mixer.trackCount()) {
+        const float delta = (state.dragStartY - mouse.y) / 80.0f;
+        const float nextPan = std::clamp(state.dragStartVal + delta, -1.0f, 1.0f);
+        mixer.trackAt(state.activeTrack).setPan(nextPan);
+    } else if (state.drag == MixerState::Drag::MasterFader && masterW > 1.0f && hasFader) {
+        const float masterX = bounds.x + tracksW + gapW;
+        const RectPx masterFaderRect{masterX + masterW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
+        const float norm = 1.0f - sanitize01((mouse.y - masterFaderRect.y) / masterFaderRect.h);
+        engine.setMasterGain(norm * kMaxMasterGain);
+    }
 }
 
 } // namespace aura::ui

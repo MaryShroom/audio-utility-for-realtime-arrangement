@@ -6,10 +6,29 @@
 #include "ui/TextDraw.hpp"
 
 #include <vector>
+#include <cstddef>
+
+class Mixer;
+class AudioEngine;
 
 namespace aura::ui {
 
 class QuadBatch;
+
+struct MixerState {
+    enum class Drag {
+        None,
+        TrackFader,
+        TrackPan,
+        MasterFader
+    };
+
+    Drag drag{Drag::None};
+    std::size_t activeTrack{0};
+    float dragStartY{0.0f};
+    float dragStartVal{0.0f};
+    bool prevLeftDown{false};
+};
 
 class MixerWidget {
 public:
@@ -25,6 +44,14 @@ public:
         ScissorGuard::GlDisableFn glDisableFn,
         ScissorGuard::GlScissorFn glScissorFn
     ) const noexcept;
+
+    static void update(
+        MixerState& state,
+        const MouseInputState& mouse,
+        RectPx bounds,
+        Mixer& mixer,
+        AudioEngine& engine
+    ) noexcept;
 };
 
 } // namespace aura::ui

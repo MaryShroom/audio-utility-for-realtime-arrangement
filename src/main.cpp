@@ -72,7 +72,7 @@ int main() {
 
     Mixer mixer;
     mixer.prepare(kPeriodFrames);
-    MixerTrack& track1 = mixer.addTrack("Track 1");
+    MixerTrack& track1 = mixer.addTrack("Here lies the name");
 
     engine.setTransport(&transport);
     engine.setMixer(&mixer);
@@ -80,8 +80,6 @@ int main() {
     const unsigned int channels = std::max(1u, engine.channels());
     std::vector<float> scratchL(kPeriodFrames, 0.0f);
     std::vector<float> scratchR(kPeriodFrames, 0.0f);
-
-    std::atomic<float> gainDepth{0.25f};
 
     const AudioClipData clipData = AudioClipData::loadFromWavFile("test_a.wav");
     if (clipData.empty()) {
@@ -141,6 +139,7 @@ int main() {
         return 1;
     }
 
+    aura::ui::MixerState mixerState;
     aura::ui::TimelineState timelineState;
     std::uint64_t prevFrameMs = SDL_GetTicks64();
     while (window.isValid() && window.pollEvents(33)) {
@@ -179,14 +178,10 @@ int main() {
         // Ruler scrubbing, scrollbars and mouse wheel
         aura::ui::TimelineWidget::update(
             timelineState, mouse, layout.timeline, transport, engine.sampleRate(), mixer.trackCount());
-        mouse.scrubbingTimeline = (timelineState.drag == aura::ui::TimelineState::Drag::Ruler);
 
-        // Cycle gain smoothly over time so level changes are easy to observe
-        const double tSec = static_cast<double>(frameStartMs) * 0.001;
-        const float wave01 = static_cast<float>(0.5 + 0.5 * std::sin(tSec * 2.0));
-        const float nextGain = 0.05f + 0.95f * wave01;
-        gainDepth.store(nextGain, std::memory_order_release);
-        track1.setGain(nextGain);
+        aura::ui::MixerWidget::update(mixerState, mouse, layout.mixer, mixer, engine);
+
+        mouse.scrubbingTimeline = (timelineState.drag == aura::ui::TimelineState::Drag::Ruler);
 
         const float decayFactor = std::pow(0.02f, dtSec);
         for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
