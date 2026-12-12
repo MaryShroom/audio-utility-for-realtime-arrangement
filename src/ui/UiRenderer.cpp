@@ -141,6 +141,22 @@ void UiRenderer::render(
                     const float stripShade = mouse.scrubbingTimeline ? 0.34f
                         : (pointInRect(scrubStrip, mouse.x, mouse.y) ? 0.27f : 0.21f);
                     addRectPxSafe(batch, scrubStrip, w, h, stripShade, stripShade, stripShade + 0.03f);
+
+                    constexpr double kBeatsPerPixel = 0.05; // matches main.cpp scrub scaling (20 px per beat)
+                    const double pxPerBeat = 1.0 / kBeatsPerPixel;
+                    const float playheadRelX = static_cast<float>(std::max(0.0, snapshot.songPosBeats) * pxPerBeat);
+                    const float maxRelX = std::max(0.0f, scrubStrip.w - 2.0f);
+                    const float playheadX = scrubStrip.x + std::clamp(playheadRelX, 0.0f, maxRelX);
+
+                    addRectPxSafe(
+                        batch,
+                        RectPx{playheadX, layout.timeline.y + 4.0f, 2.0f, std::max(0.0f, layout.timeline.h - 8.0f)},
+                        w,
+                        h,
+                        mouse.scrubbingTimeline ? 0.95f : 0.85f,
+                        mouse.scrubbingTimeline ? 0.55f : 0.78f,
+                        mouse.scrubbingTimeline ? 0.20f : 0.30f
+                    );
                 }
             }
         );
