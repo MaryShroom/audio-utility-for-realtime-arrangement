@@ -1,6 +1,7 @@
 #include "ui/UiRenderer.hpp"
 #include "ui/UiWindow.hpp"
 #include "ui/Layout2D.hpp"
+#include "ui/FontAtlas.hpp"
 
 #include <SDL2/SDL_opengl.h>
 #include <SDL2/SDL.h>
@@ -44,6 +45,46 @@ bool loadScissorProcs(ScissorProcs& procs) noexcept {
     return ok && procs.valid();
 }
 
+void emitTextPx(
+    QuadBatch& batch,
+    const FontAtlas& atlas,
+    const char* text,
+    float penX,
+    float baselineY,
+    int viewportW,
+    int viewportH,
+    float r,
+    float g,
+    float b,
+    std::vector<GlyphQuadPx>& scratch
+) noexcept {
+    if (!atlas.isValid() || !text || text[0] == '\0') return;
+
+    scratch.clear();
+    atlas.buildQuads(text, penX, baselineY, scratch);
+
+    for (const GlyphQuadPx& q : scratch) {
+        const RectPx clamped = sanitizeRectPx(q.rect, viewportW, viewportH);
+        if (clamped.w <= 0.0f || clamped.h <= 0.0f) continue;
+
+        const RectNdc ndc = toNdc(clamped, viewportW, viewportH);
+        batch.addTexturedQuad(
+            ndc.left,
+            ndc.bottom,
+            ndc.right,
+            ndc.top,
+            q.u0,
+            q.v0,
+            q.u1,
+            q.v1,
+            r,
+            g,
+            b,
+            static_cast<GLuint>(atlas.textureId())
+        );
+    }
+}
+
 } // namespace
 
 void UiRenderer::render(
@@ -68,9 +109,47 @@ void UiRenderer::render(
 
     const MainLayout layout = computeMainLayout(w, h, /*allowMixer=*/true);
 
+    if (!fontBakeAttempted_) {
+        fontBakeAttempted_ = true;
+        const char* candidates[] = {
+            "assets/fonts/Inter-Regular.ttf",
+            "assets/fonts/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf"
+        };
+        for (const char* path : candidates) {
+            if (fontAtlas_.bakeFromFile(path, 15.0f, 512, 512)) {
+                break;
+            }
+        }
+    }
+
+    char statusBuf[96]{};
+    std::snprintf(
+        statusBuf,
+        sizeof(statusBuf),
+        "%s | BAR %d | %.1f BPM",
+        snapshot.playing ? "PLAY" : "STOP",
+        snapshot.barNumber,
+        snapshot.bpm
+    );
+
     // Transport bar
     quadBatch_.begin();
     transportIndicator_.render(quadBatch_, snapshot, layout.transport, w, h);
+    emitTextPx(
+        quadBatch_,
+        fontAtlas_,
+        statusBuf,
+        layout.transport.x + 12.0f,
+        layout.transport.y + layout.transport.h * 0.5f + fontAtlas_.ascent() * 0.4f,
+        w,
+        h,
+        0.92f,
+        0.94f,
+        0.96f,
+        glyphScratch_
+    );
 
     quadBatch_.flush();
 

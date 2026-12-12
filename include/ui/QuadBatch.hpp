@@ -9,7 +9,7 @@ namespace aura::ui {
 
 class QuadBatch {
 public:
-    // 256 quads * 6 vertices = 1536 vertices (~46 KB with 5 floats/vertex)
+    // 256 quads * 6 vertices = 1536 vertices (~96 KB with 8 floats/vertex)
     static constexpr std::size_t kMaxQuads = 256;
     static constexpr std::size_t kVerticesPerQuad = 6;
     static constexpr std::size_t kMaxVertices = kMaxQuads * kVerticesPerQuad;
@@ -20,6 +20,9 @@ public:
         float r;
         float g;
         float b;
+        float u;
+        float v;
+        float texMix; // 0.0f = solid quad, 1.0f = GL_RED glyph alpha mask
     };
 
     QuadBatch() = default;
@@ -31,7 +34,7 @@ public:
     // Resets CPU vertex count for a new frame.
     void begin() noexcept;
 
-    // Appends an axis-aligned quad in normalized device coordinates (-1..1).
+    // Appends an axis-aligned solid quad in normalized device coordinates (-1..1).
     void addQuad(
         float left,
         float bottom,
@@ -40,6 +43,22 @@ public:
         float r,
         float g,
         float b
+    ) noexcept;
+
+    // Appends an axis-aligned textured glyph quad in NDC (-1..1) with atlas UVs.
+    void addTexturedQuad(
+        float left,
+        float bottom,
+        float right,
+        float top,
+        float u0,
+        float v0,
+        float u1,
+        float v1,
+        float r,
+        float g,
+        float b,
+        GLuint textureId
     ) noexcept;
 
     // Uploads active vertices and issues a single draw call.
@@ -56,12 +75,14 @@ private:
     std::array<Vertex, kMaxVertices> vertices_{};
     std::size_t vertexCount_{0};
     std::size_t quadCount_{0};
+    GLuint activeTexture_{0};
 
     GLuint vao_{0};
     GLuint vbo_{0};
     GLuint shaderProgram_{0};
     bool initialized_{false};
     bool initFailed_{false};
+    GLint glyphTexUniformLoc_{-1};
 };
 
 } // namespace aura::ui

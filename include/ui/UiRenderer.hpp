@@ -6,8 +6,10 @@
 #include "ui/QuadBatch.hpp"
 #include "ui/MixerWidget.hpp"
 #include "ui/TimelineWidget.hpp"
+#include "ui/FontAtlas.hpp"
 
 #include <cstdint>
+#include <vector>
 
 namespace aura::ui {
 
@@ -43,9 +45,14 @@ public:
 private: // Draw UI
     RenderStats stats_{};
     QuadBatch quadBatch_{};
+
     TransportIndicator transportIndicator_{};
     TimelineWidget timelineWidget_{};
     MixerWidget mixerWidget_{};
+
+    FontAtlas fontAtlas_{};
+    bool fontBakeAttempted_{false};
+    std::vector<GlyphQuadPx> glyphScratch_{};
 };
 
 } // namespace aura::ui

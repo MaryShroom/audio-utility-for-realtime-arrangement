@@ -13,22 +13,35 @@ constexpr const char* kVertexShaderSrc = R"glsl(
 #version 330 core
 layout (location = 0) in vec2 aPos;
 layout (location = 1) in vec3 aColor;
+layout (location = 2) in vec2 aUv;
+layout (location = 3) in float aTexMix;
 
 out vec3 vColor;
+out vec2 vUv;
+out float vTexMix;
 
 void main() {
     gl_Position = vec4(aPos, 0.0, 1.0);
     vColor = aColor;
+    vUv = aUv;
+    vTexMix = aTexMix;
 }
 )glsl";
 
 constexpr const char* kFragmentShaderSrc = R"glsl(
 #version 330 core
 in vec3 vColor;
+in vec2 vUv;
+in float vTexMix;
+
+uniform sampler2D uGlyphAtlas;
+
 out vec4 FragColor;
 
 void main() {
-    FragColor = vec4(vColor, 1.0);
+    float glyphAlpha = texture(uGlyphAtlas, vUv).r;
+    float alpha = mix(1.0, glyphAlpha, vTexMix);
+    FragColor = vec4(vColor, alpha);
 }
 )glsl";
 
@@ -64,6 +77,9 @@ struct Gl33Procs {
     PFNGLGETPROGRAMINFOLOGPROC glGetProgramInfoLog{nullptr};
     PFNGLDELETEPROGRAMPROC glDeleteProgram{nullptr};
     PFNGLUSEPROGRAMPROC glUseProgram{nullptr};
+    PFNGLGETUNIFORMLOCATIONPROC glGetUniformLocation{nullptr};
+    PFNGLUNIFORM1IPROC glUniform1i{nullptr};
+    PFNGLACTIVETEXTUREPROC glActiveTexture{nullptr};
 
     bool valid() const noexcept {
         return glGenVertexArrays && glDeleteVertexArrays && glBindVertexArray &&
@@ -74,7 +90,8 @@ struct Gl33Procs {
                glGetShaderiv && glGetShaderInfoLog && glDeleteShader &&
                glCreateProgram && glAttachShader && glLinkProgram &&
                glGetProgramiv && glGetProgramInfoLog && glDeleteProgram &&
-               glUseProgram;
+               glUseProgram && glGetUniformLocation && glUniform1i &&
+               glActiveTexture;
     }
 };
 
@@ -103,6 +120,9 @@ bool loadProcs(Gl33Procs& procs) noexcept {
     ok = ok && loadGlFunc(procs.glGetProgramInfoLog, "glGetProgramInfoLog");
     ok = ok && loadGlFunc(procs.glDeleteProgram, "glDeleteProgram");
     ok = ok && loadGlFunc(procs.glUseProgram, "glUseProgram");
+    ok = ok && loadGlFunc(procs.glGetUniformLocation, "glGetUniformLocation");
+    ok = ok && loadGlFunc(procs.glUniform1i, "glUniform1i");
+    ok = ok && loadGlFunc(procs.glActiveTexture, "glActiveTexture");
     return ok && procs.valid();
 }
 
@@ -134,6 +154,7 @@ QuadBatch::~QuadBatch() noexcept {
 void QuadBatch::begin() noexcept {
     vertexCount_ = 0;
     quadCount_ = 0;
+    activeTexture_ = 0;
 }
 
 void QuadBatch::addQuad(
@@ -146,16 +167,62 @@ void QuadBatch::addQuad(
     float b
 ) noexcept {
     if (quadCount_ >= kMaxQuads || vertexCount_ + kVerticesPerQuad > kMaxVertices) {
+        flush();
+    }
+
+    if (quadCount_ >= kMaxQuads || vertexCount_ + kVerticesPerQuad > kMaxVertices) {
         return;
     }
 
-    vertices_[vertexCount_ + 0] = Vertex{left,  bottom, r, g, b};
-    vertices_[vertexCount_ + 1] = Vertex{right, bottom, r, g, b};
-    vertices_[vertexCount_ + 2] = Vertex{right, top,    r, g, b};
+    vertices_[vertexCount_ + 0] = Vertex{left,  bottom, r, g, b, 0.0f, 0.0f, 0.0f};
+    vertices_[vertexCount_ + 1] = Vertex{right, bottom, r, g, b, 0.0f, 0.0f, 0.0f};
+    vertices_[vertexCount_ + 2] = Vertex{right, top,    r, g, b, 0.0f, 0.0f, 0.0f};
 
-    vertices_[vertexCount_ + 3] = Vertex{left,  bottom, r, g, b};
-    vertices_[vertexCount_ + 4] = Vertex{right, top,    r, g, b};
-    vertices_[vertexCount_ + 5] = Vertex{left,  top,    r, g, b};
+    vertices_[vertexCount_ + 3] = Vertex{left,  bottom, r, g, b, 0.0f, 0.0f, 0.0f};
+    vertices_[vertexCount_ + 4] = Vertex{right, top,    r, g, b, 0.0f, 0.0f, 0.0f};
+    vertices_[vertexCount_ + 5] = Vertex{left,  top,    r, g, b, 0.0f, 0.0f, 0.0f};
+
+    vertexCount_ += kVerticesPerQuad;
+    ++quadCount_;
+}
+
+void QuadBatch::addTexturedQuad(
+    float left,
+    float bottom,
+    float right,
+    float top,
+    float u0,
+    float v0,
+    float u1,
+    float v1,
+    float r,
+    float g,
+    float b,
+    GLuint textureId
+) noexcept {
+    if (textureId == 0) return;
+
+    if (activeTexture_ != 0 && activeTexture_ != textureId && vertexCount_ > 0) {
+        flush();
+    }
+    if (quadCount_ >= kMaxQuads || vertexCount_ + kVerticesPerQuad > kMaxVertices) {
+        flush();
+    }
+    if (quadCount_ >= kMaxQuads || vertexCount_ + kVerticesPerQuad > kMaxVertices) {
+        return;
+    }
+
+    activeTexture_ = textureId;
+
+    // Top-down pixel layout has y=top at higher Y and y=bottom at lower Y;
+    // v0 is top UV in atlas and v1 is bottom UV in atlas.
+    vertices_[vertexCount_ + 0] = Vertex{left,  bottom, r, g, b, u0, v1, 1.0f};
+    vertices_[vertexCount_ + 1] = Vertex{right, bottom, r, g, b, u1, v1, 1.0f};
+    vertices_[vertexCount_ + 2] = Vertex{right, top,    r, g, b, u1, v0, 1.0f};
+
+    vertices_[vertexCount_ + 3] = Vertex{left,  bottom, r, g, b, u0, v1, 1.0f};
+    vertices_[vertexCount_ + 4] = Vertex{right, top,    r, g, b, u1, v0, 1.0f};
+    vertices_[vertexCount_ + 5] = Vertex{left,  top,    r, g, b, u0, v0, 1.0f};
 
     vertexCount_ += kVerticesPerQuad;
     ++quadCount_;
@@ -200,6 +267,8 @@ bool QuadBatch::ensureGlResources() noexcept {
         return false;
     }
 
+    const GLint texLoc = procs.glGetUniformLocation(prog, "uGlyphAtlas");
+
     GLuint vao = 0;
     GLuint vbo = 0;
     procs.glGenVertexArrays(1, &vao);
@@ -234,26 +303,65 @@ bool QuadBatch::ensureGlResources() noexcept {
         reinterpret_cast<const void*>(offsetof(Vertex, r))
     );
 
+    procs.glEnableVertexAttribArray(2);
+    procs.glVertexAttribPointer(
+        2,
+        2,
+        GL_FLOAT,
+        GL_FALSE,
+        static_cast<GLsizei>(sizeof(Vertex)),
+        reinterpret_cast<const void*>(offsetof(Vertex, u))
+    );
+
+    procs.glEnableVertexAttribArray(3);
+    procs.glVertexAttribPointer(
+        3,
+        1,
+        GL_FLOAT,
+        GL_FALSE,
+        static_cast<GLsizei>(sizeof(Vertex)),
+        reinterpret_cast<const void*>(offsetof(Vertex, texMix))
+    );
+
     procs.glBindBuffer(GL_ARRAY_BUFFER, 0);
     procs.glBindVertexArray(0);
 
     vao_ = vao;
     vbo_ = vbo;
     shaderProgram_ = prog;
+    glyphTexUniformLoc_ = texLoc;
     initialized_ = true;
     return true;
 }
 
 void QuadBatch::flush() noexcept {
     if (vertexCount_ == 0) return;
-    if (!ensureGlResources()) return;
+    if (!ensureGlResources()) {
+        begin();
+        return;
+    }
 
     Gl33Procs procs{};
-    if (!loadProcs(procs)) return;
+    if (!loadProcs(procs)) {
+        begin();
+        return;
+    }
 
     const GLsizeiptr uploadBytes = static_cast<GLsizeiptr>(sizeof(Vertex) * vertexCount_);
+    const GLboolean wasBlendEnabled = glIsEnabled(GL_BLEND);
+
+    if (activeTexture_ != 0) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        procs.glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, activeTexture_);
+    }
 
     procs.glUseProgram(shaderProgram_);
+    if (glyphTexUniformLoc_ >= 0) {
+        procs.glUniform1i(glyphTexUniformLoc_, 0);
+    }
+
     procs.glBindVertexArray(vao_);
     procs.glBindBuffer(GL_ARRAY_BUFFER, vbo_);
     procs.glBufferSubData(GL_ARRAY_BUFFER, 0, uploadBytes, vertices_.data());
@@ -263,6 +371,13 @@ void QuadBatch::flush() noexcept {
     procs.glBindBuffer(GL_ARRAY_BUFFER, 0);
     procs.glBindVertexArray(0);
     procs.glUseProgram(0);
+
+    if (activeTexture_ != 0) {
+        glBindTexture(GL_TEXTURE_2D, 0);
+        if (wasBlendEnabled == GL_FALSE) {
+            glDisable(GL_BLEND);
+        }
+    }
 
     begin();
 }
@@ -280,6 +395,8 @@ void QuadBatch::shutdown() noexcept {
     vbo_ = 0;
     vao_ = 0;
     shaderProgram_ = 0;
+    glyphTexUniformLoc_ = -1;
+    activeTexture_ = 0;
     vertexCount_ = 0;
     quadCount_ = 0;
     initialized_ = false;
