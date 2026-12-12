@@ -1,11 +1,13 @@
 #pragma once
 
 #include "ui/QuadBatch.hpp"
+#include "ui/Layout2D.hpp"
 
 #include <SDL2/SDL_opengl.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace aura::ui {
 
@@ -141,6 +143,34 @@ inline void addRectPx(
     return out;
 }
 
+// Adds a pixel-space rectangle while guaranteeing QuadBatch never exceeds kMaxQuads (256).
+// Callers still call batch.begin() before a frame/pass and batch.flush() at the end of a pass.
+inline bool addRectPxSafe(
+    QuadBatch& batch,
+    RectPx rawPx,
+    int viewportW,
+    int viewportH,
+    float r,
+    float g,
+    float b,
+    std::size_t reserveQuads = 1
+) noexcept {
+    const RectPx clamped = sanitizeRectPx(rawPx, viewportW, viewportH);
+    if (clamped.w <= 0.0f || clamped.h <= 0.0f) return false;
+
+    const std::size_t needed = std::max<std::size_t>(1, reserveQuads);
+    if (batch.quadCount() + needed > QuadBatch::kMaxQuads) {
+        batch.flush();
+        batch.begin();
+    }
+
+    if (batch.quadCount() >= QuadBatch::kMaxQuads) return false;
+
+    const RectNdc ndc = toNdc(clamped, viewportW, viewportH);
+    batch.addQuad(ndc.left, ndc.bottom, ndc.right, ndc.top, r, g, b);
+    return true;
+}
+
 // RAII scissor guard: flushes pending quads before applying and before restoring.
 class ScissorGuard {
 public:
@@ -196,5 +226,31 @@ private:
     GlScissorFn glScissorFn_{nullptr};
     bool active_{false};
 };
+
+template <typename DrawFn>
+void drawClippedRegion(
+    QuadBatch& batch,
+    RectPx regionPx,
+    int viewportW,
+    int viewportH,
+    ScissorGuard::GlEnableFn glEnableFn,
+    ScissorGuard::GlDisableFn glDisableFn,
+    ScissorGuard::GlScissorFn glScissorFn,
+    DrawFn&& drawInside
+) {
+    // ScissorGuard flushes prior quads on entry and flushes region quads on exit.
+    const ScissorGuard guard(
+        batch,
+        regionPx,
+        viewportW,
+        viewportH,
+        glEnableFn,
+        glDisableFn,
+        glScissorFn
+    );
+
+    batch.begin();
+    drawInside(batch);
+}
 
 } // namespace aura::ui

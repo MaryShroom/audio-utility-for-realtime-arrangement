@@ -37,7 +37,7 @@ void drawVerticalMeterBar(
 ) noexcept {
     if (barRect.w <= 1.0f || barRect.h <= 1.0f) return;
 
-    addRectPx(batch, barRect, viewportW, viewportH, 0.18f, 0.19f, 0.22f);
+    addRectPxSafe(batch, barRect, viewportW, viewportH, 0.18f, 0.19f, 0.22f, 2);
 
     const float clamped = std::clamp(sanitizePeak(peak), 0.0f, 1.0f);
     const float fillH = barRect.h * clamped;
@@ -53,7 +53,7 @@ void drawVerticalMeterBar(
             barRect.w,
             fillH
         };
-        addRectPx(batch, fillRect, viewportW, viewportH, r, g, b);
+        addRectPxSafe(batch, fillRect, viewportW, viewportH, r, g, b, 1);
     }
 }
 
@@ -114,116 +114,90 @@ void UiRenderer::render(const UiWindow& window, const UiSnapshot& snapshot) noex
 
     // 2. Central timeline workspace inside scissor clip region
     if (layout.timeline.w > 0.0f && layout.timeline.h > 0.0f) {
-        if (hasScissor) {
+        drawClippedRegion(
+            quadBatch_,
+            layout.timeline,
+            w,
+            h,
+            hasScissor ? scissor.glEnable : nullptr,
+            hasScissor ? scissor.glDisable : nullptr,
+            hasScissor ? scissor.glScissor : nullptr,
+            [&](QuadBatch& batch) {
+                addRectPxSafe(batch, layout.timeline, w, h, 0.13f, 0.15f, 0.18f);
 
-            const ScissorGuard guard(
-                quadBatch_,
-                layout.timeline,
-                w,
-                h,
-                scissor.glEnable,
-                scissor.glDisable,
-                scissor.glScissor
-            );
-            quadBatch_.begin();
-            addRectPx(quadBatch_, layout.timeline, w, h, 0.13f, 0.15f, 0.18f);
-
-            // Sample track lane strip inside timeline (clipped if scrolled or resized small)
-            const float laneH = 28.0f;
-            const float laneGap = 4.0f;
-            if (layout.timeline.h > laneH + 8.0f) {
-                addRectPx(
-                    quadBatch_,
-                    RectPx{layout.timeline.x + 8.0f, layout.timeline.y + 8.0f, layout.timeline.w - 16.0f, laneH},
-                    w,
-                    h,
-                    0.19f,
-                    0.22f,
-                    0.27f
-                );
-                addRectPx(
-                    quadBatch_,
-                    RectPx{
-                        layout.timeline.x + 8.0f,
-                        layout.timeline.y + 8.0f + laneH + laneGap,
-                        layout.timeline.w - 16.0f,
-                        laneH
-                    },
-                    w,
-                    h,
-                    0.17f,
-                    0.20f,
-                    0.25f
-                );
-            }
-        } else {
-            quadBatch_.begin();
-            addRectPx(quadBatch_, layout.timeline, w, h, 0.13f, 0.15f, 0.18f);
-            quadBatch_.flush();
-        }
-    }
-
-    // 3. Docked bottom mixer strip inside scissor clip region (collapses when height is tight)
-    if (layout.mixerVisible && layout.mixer.w > 0.0f && layout.mixer.h > 0.0f) {
-        const std::size_t visibleTracks = std::min(snapshot.trackCount, kMaxSnapshotTracks);
-        const auto drawMixerStrips = [&]() noexcept {
-            if (visibleTracks == 0 || layout.mixer.w <= 8.0f || layout.mixer.h <= 12.0f) return;
-
-            const float padX = 6.0f;
-            const float padY = 6.0f;
-            const float stripGap = 4.0f;
-            const float usableW = std::max(0.0f, layout.mixer.w - 2.0f * padX);
-            const float usableH = std::max(0.0f, layout.mixer.h - 2.0f * padY);
-            const float totalGaps = stripGap * static_cast<float>(visibleTracks - 1);
-            const float stripW = usableW > totalGaps
-            ? (usableW - totalGaps) / static_cast<float>(visibleTracks)
-            : 0.0f;
-
-            if (stripW >= 6.0f && usableH > 4.0f) {
-                const float chGap = 2.0f;
-                const float chW = std::max(1.0f, (stripW - chGap) * 0.5f);
-                const float meterY = layout.mixer.y + padY;
-
-                for (std::size_t i = 0; i < visibleTracks; ++i) {
-                    const float stripX = layout.mixer.x + padX + static_cast<float>(i) * (stripW + stripGap);
-                    drawVerticalMeterBar(
-                        quadBatch_,
-                        RectPx{stripX, meterY, chW, usableH},
-                        snapshot.tracks[i].peakLeft,
-                        w,
-                        h
+                const float laneH = 28.0f;
+                const float laneGap = 4.0f;
+                if (layout.timeline.h > laneH + 8.0f) {
+                    addRectPxSafe(
+                        batch,
+                        RectPx{layout.timeline.x + 8.0f, layout.timeline.y + 8.0f, layout.timeline.w - 16.0f, laneH},
+                        w, h, 0.19f, 0.22f, 0.27f
                     );
-                    drawVerticalMeterBar(
-                        quadBatch_,
-                        RectPx{stripX + chW + chGap, meterY, chW, usableH},
-                        snapshot.tracks[i].peakRight,
-                        w,
-                        h
+                    addRectPxSafe(
+                        batch,
+                        RectPx{
+                            layout.timeline.x + 8.0f,
+                            layout.timeline.y + 8.0f + laneH + laneGap,
+                            layout.timeline.w - 16.0f,
+                            laneH
+                        },
+                        w, h, 0.17f, 0.20f, 0.25f
                     );
                 }
             }
-        };
+        );
+    }
 
-        if (hasScissor) {
-            const ScissorGuard guard(
-                quadBatch_,
-                layout.mixer,
-                w,
-                h,
-                scissor.glEnable,
-                scissor.glDisable,
-                scissor.glScissor
-            );
-            quadBatch_.begin();
-            addRectPx(quadBatch_, layout.mixer, w, h, 0.12f, 0.13f, 0.16f);
-            drawMixerStrips();
-            quadBatch_.flush();
-        } else {
-            quadBatch_.begin();
-            addRectPx(quadBatch_, layout.mixer, w, h, 0.12f, 0.13f, 0.16f);
-            drawMixerStrips();
-            quadBatch_.flush();
-        }
+// 3. Docked bottom mixer strip inside scissor clip region (collapses when height is tight)
+    if (layout.mixerVisible && layout.mixer.w > 0.0f && layout.mixer.h > 0.0f) {
+        const std::size_t visibleTracks = std::min(snapshot.trackCount, kMaxSnapshotTracks);
+        drawClippedRegion(
+            quadBatch_,
+            layout.mixer,
+            w,
+            h,
+            hasScissor ? scissor.glEnable : nullptr,
+            hasScissor ? scissor.glDisable : nullptr,
+            hasScissor ? scissor.glScissor : nullptr,
+            [&](QuadBatch& batch) noexcept {
+                addRectPxSafe(batch, layout.mixer, w, h, 0.12f, 0.13f, 0.16f);
+                if (visibleTracks == 0 || layout.mixer.w <= 8.0f || layout.mixer.h <= 12.0f) return;
+
+                const float padX = 6.0f;
+                const float padY = 6.0f;
+                const float stripGap = 4.0f;
+                const float usableW = std::max(0.0f, layout.mixer.w - 2.0f * padX);
+                const float usableH = std::max(0.0f, layout.mixer.h - 2.0f * padY);
+                const float totalGaps = stripGap * static_cast<float>(visibleTracks - 1);
+                const float stripW = usableW > totalGaps
+                    ? (usableW - totalGaps) / static_cast<float>(visibleTracks)
+                    : 0.0f;
+
+                if (stripW >= 6.0f && usableH > 4.0f) {
+                    const float chGap = 2.0f;
+                    const float chW = std::max(1.0f, (stripW - chGap) * 0.5f);
+                    const float meterY = layout.mixer.y + padY;
+
+                    for (std::size_t i = 0; i < visibleTracks; ++i) {
+                        const float stripX = layout.mixer.x + padX + static_cast<float>(i) * (stripW + stripGap);
+                        drawVerticalMeterBar(
+                            batch,
+                            RectPx{stripX, meterY, chW, usableH},
+                            snapshot.tracks[i].peakLeft,
+                            w,
+                            h
+                        );
+                        drawVerticalMeterBar(
+                            batch,
+                            RectPx{stripX + chW + chGap, meterY, chW, usableH},
+                            snapshot.tracks[i].peakRight,
+                            w,
+                            h
+                        );
+                    }
+                }
+            }
+        );
     }
 
     // Track visible track/meter bounds from snapshot without allocating.
