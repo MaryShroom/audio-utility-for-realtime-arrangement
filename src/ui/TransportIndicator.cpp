@@ -2,6 +2,7 @@
 #include "ui/QuadBatch.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/Icons.hpp"
+#include "ui/AuraTheme.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -71,6 +72,17 @@ void TransportIndicator::render(
         } else {
             addRectPx(batch, rect, viewportW, viewportH, 0.84f, 0.84f, 0.83f);
         }
+
+        emitRectOutlinePx(
+            batch,
+            rect,
+            viewportW,
+            viewportH,
+            1.0f,
+            theme::kInk.r,
+            theme::kInk.g,
+            theme::kInk.b
+        );
     };
 
     drawSlot(buttons.play, snapshot.playing, 0.25f, 0.68f, 0.42f);
