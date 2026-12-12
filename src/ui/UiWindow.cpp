@@ -71,6 +71,9 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
         return false;
     }
 
+    mouse_.leftPressed = false;
+    mouse_.leftReleased = false;
+
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
         do {
@@ -82,6 +85,31 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     if (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
                         width_ = ev.window.data1;
                         height_ = ev.window.data2;
+                    }
+                    break;
+                case SDL_MOUSEMOTION:
+                    mouse_.x = static_cast<float>(ev.motion.x);
+                    mouse_.y = static_cast<float>(ev.motion.y);
+                    break;
+                case SDL_MOUSEBUTTONDOWN:
+                    if (ev.button.button == SDL_BUTTON_LEFT) {
+                        mouse_.x = static_cast<float>(ev.button.x);
+                        mouse_.y = static_cast<float>(ev.button.y);
+                        if (!mouse_.leftDown) {
+                            mouse_.leftPressed = true;
+                        }
+                        mouse_.leftDown = true;
+                    }
+                    break;
+                case SDL_MOUSEBUTTONUP:
+                    if (ev.button.button == SDL_BUTTON_LEFT) {
+                        mouse_.x = static_cast<float>(ev.button.x);
+                        mouse_.y = static_cast<float>(ev.button.y);
+                        if (mouse_.leftDown) {
+                            mouse_.leftReleased = true;
+                        }
+                        mouse_.leftDown = false;
+                        mouse_.scrubbingTimeline = false;
                     }
                     break;
                 default:

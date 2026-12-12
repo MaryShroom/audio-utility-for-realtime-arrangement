@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ui/QuadBatch.hpp"
-#include "ui/Layout2D.hpp"
 
 #include <SDL2/SDL_opengl.h>
 
@@ -72,6 +71,11 @@ struct MainLayout {
         .right = right,
         .top = top,
     };
+}
+
+[[nodiscard]] inline bool pointInRect(RectPx r, float px, float py) noexcept {
+    if (r.w <= 0.0f || r.h <= 0.0f) return false;
+    return px >= r.x && px <= (r.x + r.w) && py >= r.y && py <= (r.y + r.h);
 }
 
 inline void addRectPx(
@@ -251,6 +255,30 @@ void drawClippedRegion(
 
     batch.begin();
     drawInside(batch);
+}
+
+struct MouseInputState {
+    float x{0.0f};
+    float y{0.0f};
+    bool leftDown{false};
+    bool leftPressed{false};
+    bool leftReleased{false};
+    bool scrubbingTimeline{false};
+};
+
+// Converts a mouse X inside `scrubRect` into a beat position clamped to [0, maxBeats].
+[[nodiscard]] inline double computeScrubBeat(
+    RectPx scrubRect,
+    float mouseX,
+    float scrollBeats,
+    double beatsPerPixel,
+    double maxBeats
+) noexcept {
+    if (scrubRect.w <= 0.0f || beatsPerPixel <= 0.0) return 0.0;
+    const float clampedX = std::clamp(mouseX, scrubRect.x, scrubRect.x + scrubRect.w);
+    const double localPx = static_cast<double>(clampedX - scrubRect.x);
+    const double beat = static_cast<double>(std::max(0.0f, scrollBeats)) + (localPx * beatsPerPixel);
+    return std::clamp(beat, 0.0, std::max(0.0, maxBeats));
 }
 
 } // namespace aura::ui

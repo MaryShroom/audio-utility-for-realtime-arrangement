@@ -29,7 +29,11 @@ public:
     UiRenderer& operator=(const UiRenderer&) = delete;
 
     // Renders one frame using the window's active OpenGL context and snapshot data.
-    void render(const UiWindow& window, const UiSnapshot& snapshot) noexcept;
+    void render(
+        const UiWindow& window,
+        const UiSnapshot& snapshot,
+        const MouseInputState& mouse = {}
+    ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }
 

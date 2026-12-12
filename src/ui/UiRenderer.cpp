@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace aura::ui {
 
@@ -85,7 +86,11 @@ bool loadScissorProcs(ScissorProcs& procs) noexcept {
     return ok && procs.valid();
 }
 
-void UiRenderer::render(const UiWindow& window, const UiSnapshot& snapshot) noexcept {
+void UiRenderer::render(
+        const UiWindow& window,
+        const UiSnapshot& snapshot,
+        const MouseInputState& mouse
+    ) noexcept {
     if (!window.isValid()) return;
 
     const int w = std::max(1, window.width());
@@ -126,29 +131,22 @@ void UiRenderer::render(const UiWindow& window, const UiSnapshot& snapshot) noex
                 addRectPxSafe(batch, layout.timeline, w, h, 0.13f, 0.15f, 0.18f);
 
                 const float laneH = 28.0f;
-                const float laneGap = 4.0f;
                 if (layout.timeline.h > laneH + 8.0f) {
-                    addRectPxSafe(
-                        batch,
-                        RectPx{layout.timeline.x + 8.0f, layout.timeline.y + 8.0f, layout.timeline.w - 16.0f, laneH},
-                        w, h, 0.19f, 0.22f, 0.27f
-                    );
-                    addRectPxSafe(
-                        batch,
-                        RectPx{
-                            layout.timeline.x + 8.0f,
-                            layout.timeline.y + 8.0f + laneH + laneGap,
-                            layout.timeline.w - 16.0f,
-                            laneH
-                        },
-                        w, h, 0.17f, 0.20f, 0.25f
-                    );
+                    const RectPx scrubStrip{
+                        layout.timeline.x + 8.0f,
+                        layout.timeline.y + 8.0f,
+                        std::max(0.0f, layout.timeline.w - 16.0f),
+                        18.0f
+                    };
+                    const float stripShade = mouse.scrubbingTimeline ? 0.34f
+                        : (pointInRect(scrubStrip, mouse.x, mouse.y) ? 0.27f : 0.21f);
+                    addRectPxSafe(batch, scrubStrip, w, h, stripShade, stripShade, stripShade + 0.03f);
                 }
             }
         );
     }
 
-// 3. Docked bottom mixer strip inside scissor clip region (collapses when height is tight)
+    // 3. Docked bottom mixer strip inside scissor clip region (collapses when height is tight)
     if (layout.mixerVisible && layout.mixer.w > 0.0f && layout.mixer.h > 0.0f) {
         const std::size_t visibleTracks = std::min(snapshot.trackCount, kMaxSnapshotTracks);
         drawClippedRegion(

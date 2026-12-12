@@ -2,6 +2,7 @@
 #include "Mixer.hpp"
 #include "Transport.hpp"
 #include "AudioClip.hpp"
+#include "ui/Layout2D.hpp"
 
 #if defined(AURA_HAS_UI)
 #include "ui/UiRenderer.hpp"
@@ -107,6 +108,7 @@ std::atomic<float> gainDepth{0.25f};
         return 1;
     }
 
+    bool scrubbingTimeline = false;
     std::uint64_t prevFrameMs = SDL_GetTicks64();
     while (window.isValid() && window.pollEvents(33)) {
         const std::uint64_t frameStartMs = SDL_GetTicks64();
@@ -115,6 +117,50 @@ std::atomic<float> gainDepth{0.25f};
             : 0.016;
         prevFrameMs = frameStartMs;
         const float dtSec = static_cast<float>(std::clamp(rawDtSec, 0.0, 0.1));
+
+        aura::ui::MouseInputState mouse = window.mouseState();
+        const aura::ui::MainLayout layout = aura::ui::computeMainLayout(
+            std::max(1, window.width()),
+            std::max(1, window.height()),
+            true
+        );
+        const float laneH = 28.0f;
+        if (layout.timeline.h > laneH + 8.0f && layout.timeline.w > 16.0f) {
+            const aura::ui::RectPx scrubStrip{
+                layout.timeline.x + 8.0f,
+                layout.timeline.y + 8.0f,
+                std::max(0.0f, layout.timeline.w - 16.0f),
+                18.0f
+            };
+
+            if (mouse.leftPressed && aura::ui::pointInRect(scrubStrip, mouse.x, mouse.y)) {
+                scrubbingTimeline = true;
+            }
+            if (!mouse.leftDown) {
+                scrubbingTimeline = false;
+            }
+
+            if (scrubbingTimeline && mouse.leftDown) {
+                constexpr double kBeatsPerPixel = 0.05; // 20 px per beat
+                constexpr double kMaxBeats = 128.0;
+                const double targetBeat = aura::ui::computeScrubBeat(
+                    scrubStrip,
+                    mouse.x,
+                    0.0f,
+                    kBeatsPerPixel,
+                    kMaxBeats
+                );
+                const double bpm = std::max(20.0, transport.bpm());
+                const double samplesPerBeat = (sr * 60.0) / bpm;
+                const std::size_t targetFrame = static_cast<std::size_t>(
+                    std::max(0.0, targetBeat * samplesPerBeat)
+                );
+                transport.seek(targetFrame);
+            }
+        } else {
+            scrubbingTimeline = false;
+        }
+        mouse.scrubbingTimeline = scrubbingTimeline;
 
         // Cycle gain smoothly over time so level changes are easy to observe
         const double tSec = static_cast<double>(frameStartMs) * 0.001;
@@ -131,7 +177,7 @@ std::atomic<float> gainDepth{0.25f};
         bridge.publish(engine.buildUiSnapshot());
         const aura::ui::UiSnapshot snapshot = bridge.read();
 
-        renderer.render(window, snapshot);
+        renderer.render(window, snapshot, mouse);
         window.endFrame();
         window.paceFrame(frameStartMs);
     }

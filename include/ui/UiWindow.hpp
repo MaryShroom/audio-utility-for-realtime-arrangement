@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/Layout2D.hpp"
+
 #include <cstdint>
 #include <string>
 
@@ -35,6 +37,8 @@ public:
     void endFrame() noexcept;
     void paceFrame(std::uint64_t frameStartTicksMs) const noexcept;
 
+    [[nodiscard]] const MouseInputState& mouseState() const noexcept { return mouse_; }
+
 private:
     void shutdown() noexcept;
 
@@ -44,6 +48,8 @@ private:
     int height_{720};
     std::uint32_t targetFps_{30};
     bool shouldClose_{false};
+
+    MouseInputState mouse_{};
 };
 
 } // namespace aura::ui
