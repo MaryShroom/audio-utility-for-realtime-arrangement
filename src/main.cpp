@@ -73,6 +73,7 @@ int main() {
     Mixer mixer;
     mixer.prepare(kPeriodFrames);
     MixerTrack& track1 = mixer.addTrack("Here lies the name");
+    MixerTrack& track2 = mixer.addTrack("Another track");
 
     engine.setTransport(&transport);
     engine.setMixer(&mixer);
@@ -81,15 +82,27 @@ int main() {
     std::vector<float> scratchL(kPeriodFrames, 0.0f);
     std::vector<float> scratchR(kPeriodFrames, 0.0f);
 
-    const AudioClipData clipData = AudioClipData::loadFromWavFile("test_a.wav");
-    if (clipData.empty()) {
+    const AudioClipData clipDataA = AudioClipData::loadFromWavFile("test_a.wav");
+    if (clipDataA.empty()) {
         std::cerr << "Failed to load test_a.wav or file is empty\n";
     } else {
         track1.track->addClip(AudioClip{
-            .data = &clipData,
+            .data = &clipDataA,
             .timelineStartFrame = 0,
             .sourceOffsetFrame = 0,
-            .lengthFrames = clipData.frameCount()
+            .lengthFrames = clipDataA.frameCount()
+        });
+    }
+
+    const AudioClipData clipDataB = AudioClipData::loadFromWavFile("test_b.wav");
+    if (clipDataB.empty()) {
+        std::cerr << "Failed to load test_b.wav or file is empty\n";
+    } else {
+        track2.track->addClip(AudioClip{
+            .data = &clipDataB,
+            .timelineStartFrame = 0,
+            .sourceOffsetFrame = 0,
+            .lengthFrames = clipDataB.frameCount()
         });
     }
 

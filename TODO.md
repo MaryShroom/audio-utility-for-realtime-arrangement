@@ -105,6 +105,7 @@
   - [x] Define main DAW window layout (top transport bar, flexible center timeline/arrangement workspace, and docked mixer/meter strip) with compact/collapse rules and `glScissor` clipping for scrollable/container panels
   - [x] Implement `FontAtlas` (`stb_truetype.h` `GL_RED` atlas + metrics/quad layout helpers) and wire `src/ui/FontAtlas.cpp` into `CMakeLists.txt`
   - [x] Port `MixerWidget` to light-paper track/master strips with dual vertical peak meters, faders, pan indicators, `M`/`S` toggles, and `FontAtlas` labels (track names, `MASTER`, `M`, `S`) synced via `UiSnapshot` (`gain`, `pan`, `masterGain`, `name`) under ASan/TSan
+  - [x] Add interactive mouse hit-testing and dragging in `MixerWidget` (`MixerState` + `MixerWidget::update`) for track faders, pan dials, M/S toggles, and master fader, plus multi-track test setup in `main.cpp` (verified under ASan/TSan, including intentional long-name header clipping check)
   - [ ] Render timeline arrangement view, audio waveforms, piano roll editor, mixer faders, and per-track peak meters
 - [x] **Aux / Send Buses & Routing**
   - [x] Support pre/post-fader sends from tracks to shared return buses (reverb/delay) and submix groups
@@ -131,4 +132,4 @@
   - [ ] Route live audio/track levels through `Mixer` tracks so per-track and master peak meters animate dynamically in the UI
   - [ ] Add UV / textured quad support and four-rectangle box outlines to `QuadBatch` / `Layout2D` for glyph rendering and widget borders
   - [x] Add beat/bar/BPM, playhead time, and track/strip labels using `FontAtlas`
-  - [ ] Add mouse hit-testing, transport play/stop/seek interaction, panel collapse/toggle support, and optional Dear ImGui overlays/controls where helpful
+  - [x] Add mouse hit-testing, transport play/stop/seek interaction, panel collapse/toggle support, and optional Dear ImGui overlays/controls where helpful
