@@ -9,6 +9,7 @@
 - [x] **Project & Build Setup**
   - [x] Configure `CMakeLists.txt` with C++20, Ninja generator, and `ALSA::ALSA`
   - [x] Separate headers (`include/`) and implementation files (`src/`)
+  - [x] Track vendored dependency licenses under `third_party/licenses/` (including `stb_truetype.LICENSE` for `stb_truetype.h`)
 - [x] **Audio Backend Connection**
   - [x] Wrap ALSA PCM output stream in an RAII class (`AlsaOutput`)
   - [x] Handle ALSA buffer underruns (`-EPIPE`) gracefully
@@ -102,6 +103,7 @@
   - [x] Extract shared `QuadBatch` primitive batcher (`VAO` / `VBO` / `#version 330 core` shader) to keep per-frame UI drawing allocation-free and batched
   - [x] Implement pixel-to-NDC layout helper (`RectPx` -> NDC) and enforce minimum window bounds (`SDL_SetWindowMinimumSize`) with safe rect clamping
   - [x] Define main DAW window layout (top transport bar, flexible center timeline/arrangement workspace, and docked mixer/meter strip) with compact/collapse rules and `glScissor` clipping for scrollable/container panels
+  - [x] Implement `FontAtlas` (`stb_truetype.h` `GL_RED` atlas + metrics/quad layout helpers) and wire `src/ui/FontAtlas.cpp` into `CMakeLists.txt`
   - [ ] Render timeline arrangement view, audio waveforms, piano roll editor, mixer faders, and per-track peak meters
 - [x] **Aux / Send Buses & Routing**
   - [x] Support pre/post-fader sends from tracks to shared return buses (reverb/delay) and submix groups
@@ -126,5 +128,6 @@
   - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
 - [ ] **UI Polish & Additional Widgets**
   - [ ] Route live audio/track levels through `Mixer` tracks so per-track and master peak meters animate dynamically in the UI
-  - [ ] Add beat/bar/BPM & playhead readouts in the transport bar
+  - [ ] Add UV / textured quad support and four-rectangle box outlines to `QuadBatch` / `Layout2D` for glyph rendering and widget borders
+  - [ ] Add beat/bar/BPM, playhead time, and track/strip labels using `FontAtlas`
   - [ ] Add mouse hit-testing, transport play/stop/seek interaction, panel collapse/toggle support, and optional Dear ImGui overlays/controls where helpful
