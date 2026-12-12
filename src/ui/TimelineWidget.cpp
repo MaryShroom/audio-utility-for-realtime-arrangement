@@ -1,29 +1,274 @@
+// The timeline, ported one to one from drawTimeline() in AuraUi.
+//
+//   +---------------------------------------------+
+//   |            TIMELINE / ARRANGEMENT VIEW      |  title   (kTitleH)
+//   +--------------+------------------------------+
+//   |              | 1    2    3    4              |  ruler   (kRulerH)
+//   +--------------+------------------------------+
+//   | Track names  | clips, grid, playhead      | |  lanes   (kLaneH per track)
+//   |              |                            | |
+//   +--------------+----------------------------+-+
+//                  |  horizontal scrollbar      |
+//
+// Everything is drawn in pixels. x goes right, y goes DOWN.
 #include "ui/TimelineWidget.hpp"
+
+#include "AudioClip.hpp"
+#include "Mixer.hpp"
+#include "Transport.hpp"
 #include "ui/QuadBatch.hpp"
-#include "ui/Layout2D.hpp"
+#include "ui/TextDraw.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace aura::ui {
+namespace {
 
-bool TimelineWidget::hasScrubStrip(RectPx timelineBounds) noexcept {
-    return timelineBounds.w > (2.0f * kPadX) && timelineBounds.h > (kLaneHeight + kTopYOffset);
-}
+struct Rgb {
+    float r;
+    float g;
+    float b;
+};
 
-RectPx TimelineWidget::scrubStripRect(RectPx timelineBounds) noexcept {
-    return RectPx{
-        timelineBounds.x + kPadX,
-        timelineBounds.y + kTopYOffset,
-        std::max(0.0f, timelineBounds.w - (2.0f * kPadX)),
-        kScrubStripHeight,
+// Same colours as AuraUi (its 0-255 values divided by 255)
+constexpr Rgb kInk{40.0f / 255.0f, 40.0f / 255.0f, 40.0f / 255.0f};
+constexpr Rgb kSoft{150.0f / 255.0f, 150.0f / 255.0f, 148.0f / 255.0f};
+constexpr Rgb kGrid{205.0f / 255.0f, 205.0f / 255.0f, 202.0f / 255.0f};
+constexpr Rgb kPaper{248.0f / 255.0f, 248.0f / 255.0f, 246.0f / 255.0f};
+constexpr Rgb kShade{120.0f / 255.0f, 120.0f / 255.0f, 118.0f / 255.0f};
+constexpr Rgb kScrollTrack{0.98f, 0.98f, 0.98f};
+constexpr Rgb kScrollGrab{0.75f, 0.75f, 0.75f};
+constexpr Rgb kScrollGrabActive{0.49f, 0.49f, 0.49f};
+
+using Drag = TimelineState::Drag;
+
+// ---- Geometry: where every part of the timeline is. update() and render() both use this. ----
+
+struct Geo {
+    RectPx outer{};   // lanes plus scrollbars
+    RectPx lanes{};   // the visible part of the lanes (clips are drawn here)
+    RectPx ruler{};
+    RectPx heads{};   // track names column
+    RectPx vbar{};    // vertical scrollbar track
+    RectPx hbar{};    // horizontal scrollbar track (empty if not needed)
+    bool hasH{false};
+    float totalW{0.0f};
+    float totalH{0.0f};
+    float maxScrollX{0.0f};
+    float maxScrollY{0.0f};
+};
+
+Geo computeGeo(RectPx b, std::size_t trackCount) noexcept {
+    constexpr float sb = TimelineWidget::kScrollbarSize;
+    Geo g{};
+
+    g.outer = RectPx{
+        b.x + TimelineWidget::kHeadW,
+        b.y + TimelineWidget::kTitleH + TimelineWidget::kRulerH,
+        std::max(0.0f, b.w - TimelineWidget::kHeadW - 1.0f),
+        std::max(0.0f, b.h - TimelineWidget::kTitleH - TimelineWidget::kRulerH - 1.0f),
     };
+
+    g.totalW = static_cast<float>(TimelineWidget::kBeats) * TimelineWidget::kBeatPx;
+    g.totalH = static_cast<float>(trackCount) * TimelineWidget::kLaneH;
+
+    // The vertical scrollbar is always there. The horizontal one only if the content is wider.
+    const float viewW = std::max(0.0f, g.outer.w - sb);
+    g.hasH = g.totalW > viewW;
+    const float viewH = std::max(0.0f, g.outer.h - (g.hasH ? sb : 0.0f));
+
+    g.lanes = RectPx{g.outer.x, g.outer.y, viewW, viewH};
+    g.ruler = RectPx{g.outer.x, b.y + TimelineWidget::kTitleH, viewW, TimelineWidget::kRulerH};
+    g.heads = RectPx{b.x, g.outer.y, TimelineWidget::kHeadW, g.outer.h};
+    g.vbar = RectPx{g.outer.x + viewW, g.outer.y, std::min(sb, g.outer.w), viewH};
+    if (g.hasH) g.hbar = RectPx{g.outer.x, g.outer.y + viewH, viewW, sb};
+
+    g.maxScrollX = std::max(0.0f, g.totalW - viewW);
+    g.maxScrollY = std::max(0.0f, g.totalH - viewH);
+    return g;
 }
+
+// The draggable handle of a scrollbar.
+struct Thumb {
+    float start;
+    float len;
+};
+
+Thumb thumbFor(float trackStart, float trackLen, float scroll, float maxScroll, float viewLen, float totalLen) noexcept {
+    if (trackLen <= 0.0f) return Thumb{trackStart, 0.0f};
+    if (maxScroll <= 0.0f || totalLen <= 0.0f) return Thumb{trackStart, trackLen};   // nothing to scroll: fills the track
+    const float len = std::clamp(trackLen * viewLen / totalLen, std::min(12.0f, trackLen), trackLen);
+    const float range = trackLen - len;
+    return Thumb{trackStart + (scroll / maxScroll) * range, len};
+}
+
+// ---- Drawing helpers. Everything is cut off at `clip`, so nothing leaks out of its panel. ----
+
+bool intersect(RectPx a, RectPx b, RectPx& out) noexcept {
+    const float x0 = std::max(a.x, b.x);
+    const float y0 = std::max(a.y, b.y);
+    const float x1 = std::min(a.x + a.w, b.x + b.w);
+    const float y1 = std::min(a.y + a.h, b.y + b.h);
+    if (x1 <= x0 || y1 <= y0) return false;
+    out = RectPx{x0, y0, x1 - x0, y1 - y0};
+    return true;
+}
+
+struct Painter {
+    QuadBatch& batch;
+    int vw;
+    int vh;
+
+    // Solid rectangle, snapped to whole pixels, cut off at `clip`.
+    void fill(RectPx r, const RectPx& clip, Rgb c) const noexcept {
+        const float x0 = std::floor(r.x);
+        const float y0 = std::floor(r.y);
+        const float x1 = std::floor(r.x + r.w + 0.5f);
+        const float y1 = std::floor(r.y + r.h + 0.5f);
+        RectPx cut{};
+        if (!intersect(RectPx{x0, y0, x1 - x0, y1 - y0}, clip, cut)) return;
+        const RectNdc ndc = toNdc(cut, vw, vh);
+        batch.addQuad(ndc.left, ndc.bottom, ndc.right, ndc.top, c.r, c.g, c.b);
+    }
+
+    // Rectangle border, 1 pixel. Each edge is cut separately, so a box that is half
+    // scrolled out of view only shows the edges that are really visible.
+    void outline(RectPx r, const RectPx& clip, Rgb c) const noexcept {
+        fill(RectPx{r.x, r.y, r.w, 1.0f}, clip, c);
+        fill(RectPx{r.x, r.y + r.h - 1.0f, r.w, 1.0f}, clip, c);
+        fill(RectPx{r.x, r.y + 1.0f, 1.0f, r.h - 2.0f}, clip, c);
+        fill(RectPx{r.x + r.w - 1.0f, r.y + 1.0f, 1.0f, r.h - 2.0f}, clip, c);
+    }
+};
+
+struct TextPainter {
+    const Painter& paint;
+    const FontAtlas& font;
+    std::vector<GlyphQuadPx>& scratch;
+
+    // Text whose top-left corner is at (x, top).
+    void text(const char* s, float x, float top, const RectPx& clip, Rgb c) const noexcept {
+        emitTextPx(paint.batch, font, s, x, top + font.ascent(), paint.vw, paint.vh, c.r, c.g, c.b, scratch, &clip);
+    }
+
+    // Text centred inside `area`.
+    void centred(const char* s, RectPx area, const RectPx& clip, Rgb c) const noexcept {
+        const float w = font.measureTextWidth(s);
+        const float lineH = font.ascent() - font.descent();   // descent is negative
+        text(s, std::floor(area.x + (area.w - w) / 2.0f), std::floor(area.y + (area.h - lineH) / 2.0f), clip, c);
+    }
+};
+
+// The wave picture inside a clip: one thin bar every 2 pixels, as tall as the loudest sound there.
+void drawWaveform(
+    const Painter& paint,
+    const AudioClip& clip,
+    float left,
+    float right,
+    float top,
+    float bottom,
+    double framesPerPixel,
+    const RectPx& visible
+) noexcept {
+    const float middle = (top + bottom) / 2.0f;
+    const float half = (bottom - top) / 2.0f - 4.0f;
+    const std::size_t sourceEnd = clip.sourceOffsetFrame + clip.lengthFrames;
+
+    // Only the columns that are on screen. Columns sit at left+2, left+4, ... so they don't flicker when scrolling.
+    const float firstX = left + 2.0f;
+    const float lastX = std::min(right - 2.0f, visible.x + visible.w);
+    int k = static_cast<int>(std::max(0.0f, std::floor((visible.x - firstX) / 2.0f)));
+
+    for (float x = firstX + 2.0f * static_cast<float>(k); x < lastX; x += 2.0f) {
+        const std::size_t first = clip.sourceOffsetFrame + static_cast<std::size_t>((x - left) * framesPerPixel);
+        const std::size_t last = std::min(first + static_cast<std::size_t>(2.0 * framesPerPixel), sourceEnd);
+        if (first >= last) continue;
+
+        const std::size_t step = std::max<std::size_t>(1, (last - first) / 64);   // look at up to 64 samples
+        float peak = 0.0f;
+        for (std::size_t frame = first; frame < last; frame += step) {
+            peak = std::max(peak, std::fabs(clip.data->sampleAt(frame, 0)));
+        }
+        const float h = std::min(peak, 1.0f) * half + 0.5f;
+        paint.fill(RectPx{x, middle - h, 1.0f, 2.0f * h}, visible, kShade);
+    }
+}
+
+} // namespace
+
+// ---- Input ----
+
+void TimelineWidget::update(
+    TimelineState& s,
+    const MouseInputState& m,
+    RectPx bounds,
+    Transport& transport,
+    unsigned int sampleRate,
+    std::size_t trackCount
+) noexcept {
+    const Geo g = computeGeo(bounds, trackCount);
+    s.scrollX = std::clamp(s.scrollX, 0.0f, g.maxScrollX);
+    s.scrollY = std::clamp(s.scrollY, 0.0f, g.maxScrollY);
+
+    // Mouse wheel over the lanes: wheel scrolls up/down, shift + wheel scrolls left/right
+    if (pointInRect(g.outer, m.x, m.y)) {
+        s.scrollY = std::clamp(s.scrollY - m.wheelY * kWheelStepY, 0.0f, g.maxScrollY);
+        s.scrollX = std::clamp(s.scrollX + m.wheelX * kWheelStepX, 0.0f, g.maxScrollX);
+    }
+
+    // What did the click land on?
+    if (m.leftPressed) {
+        if (pointInRect(g.ruler, m.x, m.y)) {
+            s.drag = Drag::Ruler;
+        } else if (pointInRect(g.vbar, m.x, m.y)) {
+            const Thumb t = thumbFor(g.vbar.y, g.vbar.h, s.scrollY, g.maxScrollY, g.lanes.h, g.totalH);
+            const bool onHandle = m.y >= t.start && m.y <= t.start + t.len;
+            s.grabOffset = onHandle ? m.y - t.start : t.len * 0.5f;
+            s.drag = Drag::VScroll;
+        } else if (g.hasH && pointInRect(g.hbar, m.x, m.y)) {
+            const Thumb t = thumbFor(g.hbar.x, g.hbar.w, s.scrollX, g.maxScrollX, g.lanes.w, g.totalW);
+            const bool onHandle = m.x >= t.start && m.x <= t.start + t.len;
+            s.grabOffset = onHandle ? m.x - t.start : t.len * 0.5f;
+            s.drag = Drag::HScroll;
+        }
+    }
+
+    // Do what the drag says. (leftPressed is also checked, so a very quick click still counts.)
+    const bool held = m.leftDown || m.leftPressed;
+    if (held) {
+        if (s.drag == Drag::Ruler) {
+            const float beat = (m.x - g.ruler.x + s.scrollX) / kBeatPx;
+            const double clamped = std::clamp(static_cast<double>(beat), 0.0, static_cast<double>(kBeats) - 0.01);
+            transport.seek(transport.beatsToFrames(clamped, static_cast<double>(sampleRate)));
+        } else if (s.drag == Drag::VScroll && g.maxScrollY > 0.0f) {
+            const Thumb t = thumbFor(g.vbar.y, g.vbar.h, s.scrollY, g.maxScrollY, g.lanes.h, g.totalH);
+            const float range = g.vbar.h - t.len;
+            if (range > 0.0f) {
+                s.scrollY = std::clamp((m.y - g.vbar.y - s.grabOffset) / range * g.maxScrollY, 0.0f, g.maxScrollY);
+            }
+        } else if (s.drag == Drag::HScroll && g.maxScrollX > 0.0f) {
+            const Thumb t = thumbFor(g.hbar.x, g.hbar.w, s.scrollX, g.maxScrollX, g.lanes.w, g.totalW);
+            const float range = g.hbar.w - t.len;
+            if (range > 0.0f) {
+                s.scrollX = std::clamp((m.x - g.hbar.x - s.grabOffset) / range * g.maxScrollX, 0.0f, g.maxScrollX);
+            }
+        }
+    }
+
+    if (!m.leftDown) s.drag = Drag::None;
+}
+
+// ---- Drawing ----
 
 void TimelineWidget::render(
     QuadBatch& batch,
     const UiSnapshot& snapshot,
-    const MouseInputState& mouse,
+    const TimelineState& state,
+    const Mixer* mixer,
+    const FontAtlas& font,
+    std::vector<GlyphQuadPx>& glyphScratch,
     RectPx bounds,
     int viewportW,
     int viewportH,
@@ -34,56 +279,115 @@ void TimelineWidget::render(
     if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) return;
 
     drawClippedRegion(
-        batch,
-        bounds,
-        viewportW,
-        viewportH,
-        glEnableFn,
-        glDisableFn,
-        glScissorFn,
+        batch, bounds, viewportW, viewportH, glEnableFn, glDisableFn, glScissorFn,
         [&](QuadBatch& clippedBatch) noexcept {
-            addRectPxSafe(clippedBatch, bounds, viewportW, viewportH, 0.13f, 0.15f, 0.18f);
+            const Painter paint{clippedBatch, viewportW, viewportH};
+            const TextPainter words{paint, font, glyphScratch};
 
-            if (hasScrubStrip(bounds)) {
-                const RectPx strip = scrubStripRect(bounds);
-                const float stripShade = mouse.scrubbingTimeline ? 0.34f
-                    : (pointInRect(strip, mouse.x, mouse.y) ? 0.27f : 0.21f);
-                addRectPxSafe(
-                    clippedBatch,
-                    strip,
-                    viewportW,
-                    viewportH,
-                    stripShade,
-                    stripShade,
-                    stripShade + 0.03f
-                );
+            const std::size_t tracks = (mixer != nullptr) ? mixer->trackCount() : 0;
+            const Geo g = computeGeo(bounds, tracks);
+            const float scrollX = std::clamp(state.scrollX, 0.0f, g.maxScrollX);
+            const float scrollY = std::clamp(state.scrollY, 0.0f, g.maxScrollY);
 
-                const double pxPerBeat = 1.0 / kBeatsPerPixel;
-                const float playheadRelX = static_cast<float>(
-                    std::max(0.0, snapshot.songPosBeats) * pxPerBeat
-                );
-                const float maxRelX = std::max(0.0f, strip.w - 2.0f);
-                const float playheadX = strip.x + std::clamp(playheadRelX, 0.0f, maxRelX);
+            // Musical time -> pixels
+            const double sampleRate = snapshot.sampleRate > 0 ? static_cast<double>(snapshot.sampleRate) : 48000.0;
+            const double framesPerBeat = sampleRate * 60.0 / std::max(20.0, snapshot.bpm);
+            const double framesPerPixel = framesPerBeat / kBeatPx;
+            const int beatsPerBar = std::max(1, snapshot.beatsPerBar);
+            const float playheadPx = static_cast<float>(snapshot.songPosBeats * kBeatPx);
 
-                addRectPxSafe(
-                    clippedBatch,
-                    RectPx{playheadX, bounds.y + 4.0f, 2.0f, std::max(0.0f, bounds.h - 8.0f)},
-                    viewportW,
-                    viewportH,
-                    mouse.scrubbingTimeline ? 0.95f : 0.85f,
-                    mouse.scrubbingTimeline ? 0.55f : 0.78f,
-                    mouse.scrubbingTimeline ? 0.20f : 0.30f
-                );
+            // 1. Panel, title
+            paint.fill(bounds, bounds, kPaper);
+            paint.outline(bounds, bounds, kInk);
+            words.centred("TIMELINE / ARRANGEMENT VIEW",
+                          RectPx{bounds.x + kHeadW, bounds.y, bounds.w - kHeadW, kTitleH}, bounds, kInk);
+            paint.fill(RectPx{bounds.x, bounds.y + kTitleH, bounds.w, 1.0f}, bounds, kInk);
+
+            // 2. Lanes: grid, clips, playhead
+            {
+                const RectPx& view = g.lanes;
+                const float originX = view.x - scrollX;   // where beat 0 / track 0 is on screen
+                const float originY = view.y - scrollY;
+
+                const int firstBeat = std::max(0, static_cast<int>(std::floor(scrollX / kBeatPx)));
+                const int lastBeat = std::min(kBeats, static_cast<int>(std::ceil((scrollX + view.w) / kBeatPx)));
+                for (int beat = firstBeat; beat <= lastBeat; ++beat) {
+                    const float x = originX + static_cast<float>(beat) * kBeatPx;
+                    paint.fill(RectPx{x, originY, 1.0f, g.totalH}, view, (beat % beatsPerBar == 0) ? kSoft : kGrid);
+                }
+
+                for (std::size_t i = 0; i < tracks; ++i) {
+                    const float top = originY + static_cast<float>(i) * kLaneH;
+                    if (top + kLaneH < view.y || top > view.y + view.h) continue;   // off screen
+
+                    paint.fill(RectPx{originX, top + kLaneH, g.totalW, 1.0f}, view, kSoft);
+
+                    for (const AudioClip& clip : mixer->trackAt(i).track->clips()) {
+                        const float x1 = originX + static_cast<float>(
+                            static_cast<double>(clip.timelineStartFrame) / framesPerBeat) * kBeatPx;
+                        const float x2 = originX + static_cast<float>(
+                            static_cast<double>(clip.timelineEndFrame()) / framesPerBeat) * kBeatPx;
+                        if (x2 < view.x || x1 > view.x + view.w) continue;       // off screen
+
+                        const RectPx box{x1, top + 4.0f, x2 - x1, kLaneH - 8.0f};
+                        paint.fill(box, view, kPaper);
+                        paint.outline(box, view, kInk);
+                        drawWaveform(paint, clip, x1, x2, box.y, box.y + box.h, framesPerPixel, view);
+                    }
+                }
+
+                paint.fill(RectPx{originX + playheadPx - 0.75f, originY, 2.0f, g.totalH}, view, kInk);
             }
 
-            emitRectOutlinePx(
-                clippedBatch,
-                bounds,
-                viewportW,
-                viewportH,
-                1.0f,
-                0.24f, 0.27f, 0.32f
-            );
+            // 3. Scrollbars (the vertical one is always there)
+            {
+                paint.fill(g.vbar, g.vbar, kScrollTrack);
+                const Thumb t = thumbFor(g.vbar.y, g.vbar.h, scrollY, g.maxScrollY, g.lanes.h, g.totalH);
+                paint.fill(RectPx{g.vbar.x + 2.0f, t.start + 1.0f, g.vbar.w - 4.0f, t.len - 2.0f}, g.vbar,
+                           state.drag == Drag::VScroll ? kScrollGrabActive : kScrollGrab);
+
+                if (g.hasH) {
+                    paint.fill(g.hbar, g.hbar, kScrollTrack);
+                    const Thumb h = thumbFor(g.hbar.x, g.hbar.w, scrollX, g.maxScrollX, g.lanes.w, g.totalW);
+                    paint.fill(RectPx{h.start + 1.0f, g.hbar.y + 2.0f, h.len - 2.0f, g.hbar.h - 4.0f}, g.hbar,
+                               state.drag == Drag::HScroll ? kScrollGrabActive : kScrollGrab);
+                }
+            }
+
+            // 4. Ruler: bar lines, bar numbers, playhead marker
+            {
+                const RectPx& ruler = g.ruler;
+                const int firstBar = std::max(0, static_cast<int>(std::floor(scrollX / (kBeatPx * static_cast<float>(beatsPerBar)))));
+                for (int beat = firstBar * beatsPerBar; beat < kBeats; beat += beatsPerBar) {
+                    const float x = ruler.x + static_cast<float>(beat) * kBeatPx - scrollX;
+                    if (x > ruler.x + ruler.w) break;
+
+                    char number[16];
+                    std::snprintf(number, sizeof number, "%d", beat / beatsPerBar + 1);
+                    paint.fill(RectPx{x, ruler.y + 4.0f, 1.0f, kRulerH - 4.0f}, ruler, kInk);
+                    words.text(number, x + 5.0f, ruler.y + 5.0f, ruler, kInk);
+                }
+
+                // Little downward triangle, drawn as 12 rows that get narrower
+                const float markX = ruler.x + playheadPx - scrollX;
+                for (int row = 0; row < 12; ++row) {
+                    const float w = 12.0f - static_cast<float>(row);
+                    paint.fill(RectPx{markX - w / 2.0f, ruler.y + 12.0f + static_cast<float>(row), w, 1.0f}, ruler, kInk);
+                }
+            }
+            paint.fill(RectPx{bounds.x, bounds.y + kTitleH + kRulerH, bounds.w, 1.0f}, bounds, kInk);
+
+            // 5. Track names, following the vertical scroll
+            for (std::size_t i = 0; i < tracks; ++i) {
+                const float top = g.heads.y + static_cast<float>(i) * kLaneH - scrollY;
+                if (top + kLaneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
+
+                words.text(mixer->trackAt(i).track->name().c_str(), g.heads.x + 10.0f, top + 18.0f, g.heads, kInk);
+                paint.fill(RectPx{g.heads.x, top + kLaneH, kHeadW, 1.0f}, g.heads, kSoft);
+            }
+
+            // 6. Line between the names and the lanes
+            paint.fill(RectPx{bounds.x + kHeadW, bounds.y, 1.0f, bounds.h}, bounds, kInk);
         }
     );
 }

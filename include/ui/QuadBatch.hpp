@@ -45,6 +45,19 @@ public:
         float b
     ) noexcept;
 
+    // Appends a solid triangle in normalized device coordinates (-1..1).
+    void addTriangle(
+        float x0,
+        float y0,
+        float x1,
+        float y1,
+        float x2,
+        float y2,
+        float r,
+        float g,
+        float b
+    ) noexcept;
+
     // Appends an axis-aligned textured glyph quad in NDC (-1..1) with atlas UVs.
     void addTexturedQuad(
         float left,

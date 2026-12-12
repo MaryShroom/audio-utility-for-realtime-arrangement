@@ -25,6 +25,8 @@ struct UiSnapshot {
     std::int32_t beatInBar{0};
     bool playing{false};
     bool paused{false};
+    std::uint32_t sampleRate{48000};
+    std::int32_t beatsPerBar{4};
     float masterPeakLeft{0.0f};
     float masterPeakRight{0.0f};
     std::size_t trackCount{0};

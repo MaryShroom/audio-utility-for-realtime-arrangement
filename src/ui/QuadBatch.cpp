@@ -186,6 +186,34 @@ void QuadBatch::addQuad(
     ++quadCount_;
 }
 
+void QuadBatch::addTriangle(
+    float x0,
+    float y0,
+    float x1,
+    float y1,
+    float x2,
+    float y2,
+    float r,
+    float g,
+    float b
+) noexcept {
+    constexpr std::size_t kVerticesPerTriangle = 3;
+
+    if (vertexCount_ + kVerticesPerTriangle > kMaxVertices) {
+        flush();
+    }
+
+    if (vertexCount_ + kVerticesPerTriangle > kMaxVertices) {
+        return;
+    }
+
+    vertices_[vertexCount_ + 0] = Vertex{x0, y0, r, g, b, 0.0f, 0.0f, 0.0f};
+    vertices_[vertexCount_ + 1] = Vertex{x1, y1, r, g, b, 0.0f, 0.0f, 0.0f};
+    vertices_[vertexCount_ + 2] = Vertex{x2, y2, r, g, b, 0.0f, 0.0f, 0.0f};
+
+    vertexCount_ += kVerticesPerTriangle;
+}
+
 void QuadBatch::addTexturedQuad(
     float left,
     float bottom,

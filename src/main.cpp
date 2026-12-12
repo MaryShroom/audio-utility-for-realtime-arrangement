@@ -114,7 +114,7 @@ std::atomic<float> gainDepth{0.25f};
         return 1;
     }
 
-    bool scrubbingTimeline = false;
+    aura::ui::TimelineState timelineState;
     std::uint64_t prevFrameMs = SDL_GetTicks64();
     while (window.isValid() && window.pollEvents(33)) {
         const std::uint64_t frameStartMs = SDL_GetTicks64();
@@ -141,47 +141,18 @@ std::atomic<float> gainDepth{0.25f};
         if (mouse.leftPressed) {
             if (aura::ui::pointInRect(transportButtons.play, mouse.x, mouse.y)) {
                 transport.play();
-                scrubbingTimeline = false;
             } else if (aura::ui::pointInRect(transportButtons.pause, mouse.x, mouse.y)) {
                 transport.pause();
-                scrubbingTimeline = false;
             } else if (aura::ui::pointInRect(transportButtons.stop, mouse.x, mouse.y)) {
                 transport.stop();
                 transport.seek(0);
-                scrubbingTimeline = false;
             }
         }
 
-        if (aura::ui::TimelineWidget::hasScrubStrip(layout.timeline)) {
-            const aura::ui::RectPx scrubStrip = aura::ui::TimelineWidget::scrubStripRect(layout.timeline);
-
-            if (mouse.leftPressed && aura::ui::pointInRect(scrubStrip, mouse.x, mouse.y)) {
-                scrubbingTimeline = true;
-            }
-            if (!mouse.leftDown) {
-                scrubbingTimeline = false;
-            }
-
-            if (scrubbingTimeline && mouse.leftDown) {
-                constexpr double kMaxBeats = 128.0;
-                const double targetBeat = aura::ui::computeScrubBeat(
-                    scrubStrip,
-                    mouse.x,
-                    0.0f,
-                    aura::ui::TimelineWidget::kBeatsPerPixel,
-                    kMaxBeats
-                );
-                const double bpm = std::max(20.0, transport.bpm());
-                const double samplesPerBeat = (sr * 60.0) / bpm;
-                const std::size_t targetFrame = static_cast<std::size_t>(
-                    std::max(0.0, targetBeat * samplesPerBeat)
-                );
-                transport.seek(targetFrame);
-            }
-        } else {
-            scrubbingTimeline = false;
-        }
-        mouse.scrubbingTimeline = scrubbingTimeline;
+        // Ruler scrubbing, scrollbars and mouse wheel
+        aura::ui::TimelineWidget::update(
+            timelineState, mouse, layout.timeline, transport, engine.sampleRate(), mixer.trackCount());
+        mouse.scrubbingTimeline = (timelineState.drag == aura::ui::TimelineState::Drag::Ruler);
 
         // Cycle gain smoothly over time so level changes are easy to observe
         const double tSec = static_cast<double>(frameStartMs) * 0.001;
@@ -198,7 +169,7 @@ std::atomic<float> gainDepth{0.25f};
         bridge.publish(engine.buildUiSnapshot());
         const aura::ui::UiSnapshot snapshot = bridge.read();
 
-        renderer.render(window, snapshot, mouse);
+        renderer.render(window, snapshot, mouse, &timelineState, &mixer);
         window.endFrame();
         window.paceFrame(frameStartMs);
     }

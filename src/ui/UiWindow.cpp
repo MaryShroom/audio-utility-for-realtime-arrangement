@@ -75,6 +75,8 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
 
     mouse_.leftPressed = false;
     mouse_.leftReleased = false;
+    mouse_.wheelX = 0.0f;
+    mouse_.wheelY = 0.0f;
 
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
@@ -91,6 +93,15 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     break;
                 case SDL_MOUSEMOTION:
                     updateMousePos(ev.motion.x, ev.motion.y);
+                    break;
+                case SDL_MOUSEWHEEL:
+                    if ((SDL_GetModState() & KMOD_SHIFT) != 0) {
+                        // Shift + wheel scrolls sideways
+                        mouse_.wheelX -= static_cast<float>(ev.wheel.y);
+                    } else {
+                        mouse_.wheelX += static_cast<float>(ev.wheel.x);
+                        mouse_.wheelY += static_cast<float>(ev.wheel.y);
+                    }
                     break;
                 case SDL_MOUSEBUTTONDOWN:
                     if (ev.button.button == SDL_BUTTON_LEFT) {

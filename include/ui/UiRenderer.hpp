@@ -37,7 +37,9 @@ public:
     void render(
         const UiWindow& window,
         const UiSnapshot& snapshot,
-        const MouseInputState& mouse = {}
+        const MouseInputState& mouse = {},
+        const TimelineState* timeline = nullptr,
+        const Mixer* mixer = nullptr
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }

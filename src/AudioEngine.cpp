@@ -108,6 +108,7 @@ bool AudioEngine::isMuted() const noexcept {
 
 aura::ui::UiSnapshot AudioEngine::buildUiSnapshot() const noexcept {
     aura::ui::UiSnapshot snap{};
+    snap.sampleRate = sampleRate();
 
     snap.masterPeakLeft = masterPeakLeft_.load(std::memory_order_acquire);
     snap.masterPeakRight = masterPeakRight_.load(std::memory_order_acquire);
@@ -116,6 +117,7 @@ aura::ui::UiSnapshot AudioEngine::buildUiSnapshot() const noexcept {
         snap.bpm = t->bpm();
         snap.playing = t->isPlaying();
         snap.paused = (t->state() == TransportState::Paused);
+        snap.beatsPerBar = std::max(1, static_cast<std::int32_t>(t->beatsPerBar()));
         snap.positionSeconds = t->positionSeconds(sampleRate());
         const MusicalPosition pos = t->positionAtFrames(
             t->positionFrames(),

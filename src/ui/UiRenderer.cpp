@@ -2,6 +2,7 @@
 #include "ui/UiWindow.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/FontAtlas.hpp"
+#include "ui/TextDraw.hpp"
 
 #include <SDL2/SDL_opengl.h>
 #include <SDL2/SDL.h>
@@ -45,54 +46,17 @@ bool loadScissorProcs(ScissorProcs& procs) noexcept {
     return ok && procs.valid();
 }
 
-void emitTextPx(
-    QuadBatch& batch,
-    const FontAtlas& atlas,
-    const char* text,
-    float penX,
-    float baselineY,
-    int viewportW,
-    int viewportH,
-    float r,
-    float g,
-    float b,
-    std::vector<GlyphQuadPx>& scratch
-) noexcept {
-    if (!atlas.isValid() || !text || text[0] == '\0') return;
-
-    scratch.clear();
-    atlas.buildQuads(text, penX, baselineY, scratch);
-
-    for (const GlyphQuadPx& q : scratch) {
-        const RectPx clamped = sanitizeRectPx(q.rect, viewportW, viewportH);
-        if (clamped.w <= 0.0f || clamped.h <= 0.0f) continue;
-
-        const RectNdc ndc = toNdc(clamped, viewportW, viewportH);
-        batch.addTexturedQuad(
-            ndc.left,
-            ndc.bottom,
-            ndc.right,
-            ndc.top,
-            q.u0,
-            q.v0,
-            q.u1,
-            q.v1,
-            r,
-            g,
-            b,
-            static_cast<GLuint>(atlas.textureId())
-        );
-    }
-}
-
 } // namespace
 
 void UiRenderer::render(
     const UiWindow& window,
     const UiSnapshot& snapshot,
-    const MouseInputState& mouse
+    const MouseInputState& mouse,
+    const TimelineState* timeline,
+    const Mixer* mixer
     ) noexcept {
     if (!window.isValid()) return;
+    (void)mouse;   // the timeline now gets its input through TimelineState
 
     const int w = std::max(1, window.drawableWidth());
     const int h = std::max(1, window.drawableHeight());
@@ -170,10 +134,14 @@ void UiRenderer::render(
     const auto scissorFn = hasScissor ? scissor.glScissor : nullptr;
 
     // Timeline workspace
+    static const TimelineState kIdleTimeline{};
     timelineWidget_.render(
         quadBatch_,
         snapshot,
-        mouse,
+        timeline != nullptr ? *timeline : kIdleTimeline,
+        mixer,
+        fontAtlas_,
+        glyphScratch_,
         layout.timeline,
         w,
         h,

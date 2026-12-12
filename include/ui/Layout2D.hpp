@@ -325,6 +325,8 @@ struct MouseInputState {
     bool leftDown{false};
     bool leftPressed{false};
     bool leftReleased{false};
+    float wheelX{0.0f};   // > 0 means scroll right
+    float wheelY{0.0f};   // > 0 means scroll up
     bool scrubbingTimeline{false};
 };
 
