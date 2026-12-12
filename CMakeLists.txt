@@ -90,6 +90,7 @@ if(AURA_ENABLE_UI)
         src/ui/TimelineWidget.cpp
         src/ui/TransportIndicator.cpp
         src/ui/FontAtlas.cpp
+        src/ui/Icons.cpp
         src/ui/UiMain.cpp
         src/ui/UiRenderer.cpp
         src/ui/UiWindow.cpp

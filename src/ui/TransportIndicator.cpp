@@ -1,6 +1,7 @@
 #include "ui/TransportIndicator.hpp"
 #include "ui/QuadBatch.hpp"
 #include "ui/Layout2D.hpp"
+#include "ui/Icons.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -105,10 +106,13 @@ void TransportIndicator::render(
     };
 
     drawSlot(buttons.play, snapshot.playing, 0.25f, 0.68f, 0.42f);
+    drawPlayIcon(batch, buttons.play, viewportW, viewportH);
     drawSlot(buttons.pause, snapshot.paused, 0.82f, 0.68f, 0.24f);
+    drawPauseIcon(batch, buttons.pause, viewportW, viewportH);
 
     const bool stopped = !snapshot.playing && !snapshot.paused;
     drawSlot(buttons.stop, stopped, 0.62f, 0.62f, 0.60f);
+    drawStopIcon(batch, buttons.stop, viewportW, viewportH);
 
     // Right-aligned Master Peak Meter (L top, R bottom)
     const float meterAreaW = std::clamp(innerW * 0.22f, 72.0f, 220.0f);
