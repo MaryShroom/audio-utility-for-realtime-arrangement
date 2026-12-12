@@ -18,6 +18,7 @@
 #include "Transport.hpp"
 #include "ui/QuadBatch.hpp"
 #include "ui/TextDraw.hpp"
+#include "ui/AuraTheme.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,21 +27,9 @@
 namespace aura::ui {
 namespace {
 
-struct Rgb {
-    float r;
-    float g;
-    float b;
-};
-
-// Same colours as AuraUi (its 0-255 values divided by 255)
-constexpr Rgb kInk{40.0f / 255.0f, 40.0f / 255.0f, 40.0f / 255.0f};
-constexpr Rgb kSoft{150.0f / 255.0f, 150.0f / 255.0f, 148.0f / 255.0f};
-constexpr Rgb kGrid{205.0f / 255.0f, 205.0f / 255.0f, 202.0f / 255.0f};
-constexpr Rgb kPaper{248.0f / 255.0f, 248.0f / 255.0f, 246.0f / 255.0f};
-constexpr Rgb kShade{120.0f / 255.0f, 120.0f / 255.0f, 118.0f / 255.0f};
-constexpr Rgb kScrollTrack{0.98f, 0.98f, 0.98f};
-constexpr Rgb kScrollGrab{0.75f, 0.75f, 0.75f};
-constexpr Rgb kScrollGrabActive{0.49f, 0.49f, 0.49f};
+constexpr ColorRgb kScrollTrack{0.98f, 0.98f, 0.98f};
+constexpr ColorRgb kScrollGrab{0.75f, 0.75f, 0.75f};
+constexpr ColorRgb kScrollGrabActive{0.49f, 0.49f, 0.49f};
 
 using Drag = TimelineState::Drag;
 
@@ -122,7 +111,7 @@ struct Painter {
     int vh;
 
     // Solid rectangle, snapped to whole pixels, cut off at `clip`.
-    void fill(RectPx r, const RectPx& clip, Rgb c) const noexcept {
+    void fill(RectPx r, const RectPx& clip, ColorRgb c) const noexcept {
         const float x0 = std::floor(r.x);
         const float y0 = std::floor(r.y);
         const float x1 = std::floor(r.x + r.w + 0.5f);
@@ -135,7 +124,7 @@ struct Painter {
 
     // Rectangle border, 1 pixel. Each edge is cut separately, so a box that is half
     // scrolled out of view only shows the edges that are really visible.
-    void outline(RectPx r, const RectPx& clip, Rgb c) const noexcept {
+    void outline(RectPx r, const RectPx& clip, ColorRgb c) const noexcept {
         fill(RectPx{r.x, r.y, r.w, 1.0f}, clip, c);
         fill(RectPx{r.x, r.y + r.h - 1.0f, r.w, 1.0f}, clip, c);
         fill(RectPx{r.x, r.y + 1.0f, 1.0f, r.h - 2.0f}, clip, c);
@@ -149,12 +138,12 @@ struct TextPainter {
     std::vector<GlyphQuadPx>& scratch;
 
     // Text whose top-left corner is at (x, top).
-    void text(const char* s, float x, float top, const RectPx& clip, Rgb c) const noexcept {
+    void text(const char* s, float x, float top, const RectPx& clip, ColorRgb c) const noexcept {
         emitTextPx(paint.batch, font, s, x, top + font.ascent(), paint.vw, paint.vh, c.r, c.g, c.b, scratch, &clip);
     }
 
     // Text centred inside `area`.
-    void centred(const char* s, RectPx area, const RectPx& clip, Rgb c) const noexcept {
+    void centred(const char* s, RectPx area, const RectPx& clip, ColorRgb c) const noexcept {
         const float w = font.measureTextWidth(s);
         const float lineH = font.ascent() - font.descent();   // descent is negative
         text(s, std::floor(area.x + (area.w - w) / 2.0f), std::floor(area.y + (area.h - lineH) / 2.0f), clip, c);
@@ -192,7 +181,7 @@ void drawWaveform(
             peak = std::max(peak, std::fabs(clip.data->sampleAt(frame, 0)));
         }
         const float h = std::min(peak, 1.0f) * half + 0.5f;
-        paint.fill(RectPx{x, middle - h, 1.0f, 2.0f * h}, visible, kShade);
+        paint.fill(RectPx{x, middle - h, 1.0f, 2.0f * h}, visible, theme::kShade);
     }
 }
 
@@ -297,11 +286,20 @@ void TimelineWidget::render(
             const float playheadPx = static_cast<float>(snapshot.songPosBeats * kBeatPx);
 
             // 1. Panel, title
-            paint.fill(bounds, bounds, kPaper);
-            paint.outline(bounds, bounds, kInk);
-            words.centred("TIMELINE / ARRANGEMENT VIEW",
-                          RectPx{bounds.x + kHeadW, bounds.y, bounds.w - kHeadW, kTitleH}, bounds, kInk);
-            paint.fill(RectPx{bounds.x, bounds.y + kTitleH, bounds.w, 1.0f}, bounds, kInk);
+            paint.fill(bounds, bounds, theme::kPaper);
+            paint.outline(bounds, bounds, theme::kInk);
+            words.centred(
+                "TIMELINE / ARRANGEMENT VIEW",
+                RectPx{
+                    bounds.x + kHeadW,
+                    bounds.y,
+                    bounds.w - kHeadW,
+                    kTitleH
+                },
+                bounds,
+                theme::kInk
+            );
+            paint.fill(RectPx{bounds.x, bounds.y + kTitleH, bounds.w, 1.0f}, bounds, theme::kInk);
 
             // 2. Lanes: grid, clips, playhead
             {
@@ -313,14 +311,15 @@ void TimelineWidget::render(
                 const int lastBeat = std::min(kBeats, static_cast<int>(std::ceil((scrollX + view.w) / kBeatPx)));
                 for (int beat = firstBeat; beat <= lastBeat; ++beat) {
                     const float x = originX + static_cast<float>(beat) * kBeatPx;
-                    paint.fill(RectPx{x, originY, 1.0f, g.totalH}, view, (beat % beatsPerBar == 0) ? kSoft : kGrid);
+                    paint.fill(RectPx{x, originY, 1.0f, g.totalH}, view,
+                               (beat % beatsPerBar == 0) ? theme::kSoft : theme::kGrid);
                 }
 
                 for (std::size_t i = 0; i < tracks; ++i) {
                     const float top = originY + static_cast<float>(i) * kLaneH;
                     if (top + kLaneH < view.y || top > view.y + view.h) continue;   // off screen
 
-                    paint.fill(RectPx{originX, top + kLaneH, g.totalW, 1.0f}, view, kSoft);
+                    paint.fill(RectPx{originX, top + kLaneH, g.totalW, 1.0f}, view, theme::kSoft);
 
                     for (const AudioClip& clip : mixer->trackAt(i).track->clips()) {
                         const float x1 = originX + static_cast<float>(
@@ -330,13 +329,13 @@ void TimelineWidget::render(
                         if (x2 < view.x || x1 > view.x + view.w) continue;       // off screen
 
                         const RectPx box{x1, top + 4.0f, x2 - x1, kLaneH - 8.0f};
-                        paint.fill(box, view, kPaper);
-                        paint.outline(box, view, kInk);
+                        paint.fill(box, view, theme::kPaper);
+                        paint.outline(box, view, theme::kInk);
                         drawWaveform(paint, clip, x1, x2, box.y, box.y + box.h, framesPerPixel, view);
                     }
                 }
 
-                paint.fill(RectPx{originX + playheadPx - 0.75f, originY, 2.0f, g.totalH}, view, kInk);
+                paint.fill(RectPx{originX + playheadPx - 0.75f, originY, 2.0f, g.totalH}, view, theme::kInk);
             }
 
             // 3. Scrollbars (the vertical one is always there)
@@ -364,30 +363,30 @@ void TimelineWidget::render(
 
                     char number[16];
                     std::snprintf(number, sizeof number, "%d", beat / beatsPerBar + 1);
-                    paint.fill(RectPx{x, ruler.y + 4.0f, 1.0f, kRulerH - 4.0f}, ruler, kInk);
-                    words.text(number, x + 5.0f, ruler.y + 5.0f, ruler, kInk);
+                    paint.fill(RectPx{x, ruler.y + 4.0f, 1.0f, kRulerH - 4.0f}, ruler, theme::kInk);
+                    words.text(number, x + 5.0f, ruler.y + 5.0f, ruler, theme::kInk);
                 }
 
                 // Little downward triangle, drawn as 12 rows that get narrower
                 const float markX = ruler.x + playheadPx - scrollX;
                 for (int row = 0; row < 12; ++row) {
                     const float w = 12.0f - static_cast<float>(row);
-                    paint.fill(RectPx{markX - w / 2.0f, ruler.y + 12.0f + static_cast<float>(row), w, 1.0f}, ruler, kInk);
+                    paint.fill(RectPx{markX - w / 2.0f, ruler.y + 12.0f + static_cast<float>(row), w, 1.0f}, ruler, theme::kInk);
                 }
             }
-            paint.fill(RectPx{bounds.x, bounds.y + kTitleH + kRulerH, bounds.w, 1.0f}, bounds, kInk);
+            paint.fill(RectPx{bounds.x, bounds.y + kTitleH + kRulerH, bounds.w, 1.0f}, bounds, theme::kInk);
 
             // 5. Track names, following the vertical scroll
             for (std::size_t i = 0; i < tracks; ++i) {
                 const float top = g.heads.y + static_cast<float>(i) * kLaneH - scrollY;
                 if (top + kLaneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
 
-                words.text(mixer->trackAt(i).track->name().c_str(), g.heads.x + 10.0f, top + 18.0f, g.heads, kInk);
-                paint.fill(RectPx{g.heads.x, top + kLaneH, kHeadW, 1.0f}, g.heads, kSoft);
+                words.text(mixer->trackAt(i).track->name().c_str(), g.heads.x + 10.0f, top + 18.0f, g.heads, theme::kInk);
+                paint.fill(RectPx{g.heads.x, top + kLaneH, kHeadW, 1.0f}, g.heads, theme::kSoft);
             }
 
             // 6. Line between the names and the lanes
-            paint.fill(RectPx{bounds.x + kHeadW, bounds.y, 1.0f, bounds.h}, bounds, kInk);
+            paint.fill(RectPx{bounds.x + kHeadW, bounds.y, 1.0f, bounds.h}, bounds, theme::kInk);
         }
     );
 }

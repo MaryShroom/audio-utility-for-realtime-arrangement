@@ -79,7 +79,6 @@ void MixerWidget::render(
         glDisableFn,
         glScissorFn,
         [&](QuadBatch& clippedBatch) noexcept {
-            addRectPxSafe(clippedBatch, bounds, viewportW, viewportH, 0.12f, 0.13f, 0.16f);
             if (visibleTracks == 0 || bounds.w <= 8.0f || bounds.h <= 12.0f) return;
 
             const float padX = 6.0f;
@@ -115,15 +114,6 @@ void MixerWidget::render(
                     );
                 }
             }
-
-            emitRectOutlinePx(
-                clippedBatch,
-                bounds,
-                viewportW,
-                viewportH,
-                1.0f,
-                0.24f, 0.27f, 0.32f
-            );
         }
     );
 }

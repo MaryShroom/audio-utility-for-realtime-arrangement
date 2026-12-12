@@ -3,6 +3,7 @@
 #include "ui/Layout2D.hpp"
 #include "ui/FontAtlas.hpp"
 #include "ui/TextDraw.hpp"
+#include "ui/AuraTheme.hpp"
 
 #include <SDL2/SDL_opengl.h>
 #include <SDL2/SDL.h>
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 
 namespace aura::ui {
 
@@ -18,6 +20,80 @@ namespace {
 float sanitizePeak(float v) noexcept {
     if (!std::isfinite(v) || v <= 0.0f) return 0.0f;
     return std::min(v, 1.5f);
+}
+
+float clamp01(float v) noexcept {
+    if (!std::isfinite(v) || v <= 0.0f) return 0.0f;
+    return std::min(v, 1.0f);
+}
+
+void drawBoxPx(
+    QuadBatch& batch,
+    RectPx r,
+    int vw,
+    int vh,
+    ColorRgb fill = theme::kPaper,
+    ColorRgb border = theme::kInk
+) noexcept {
+    if (r.w <= 0.0f || r.h <= 0.0f) return;
+    addRectPx(batch, r, vw, vh, fill.r, fill.g, fill.b);
+    emitRectOutlinePx(batch, r, vw, vh, 1.0f, border.r, border.g, border.b);
+}
+
+void drawCenteredTextInBox(
+    QuadBatch& batch,
+    const FontAtlas& font,
+    const char* text,
+    RectPx box,
+    int vw,
+    int vh,
+    ColorRgb color,
+    std::vector<GlyphQuadPx>& scratch
+) noexcept {
+    if (box.w <= 0.0f || box.h <= 0.0f || !text || text[0] == '\0') return;
+    const float textW = font.measureTextWidth(text);
+    const float lineH = font.ascent() - font.descent();
+    const float x = std::floor(box.x + (box.w - textW) * 0.5f);
+    const float top = std::floor(box.y + (box.h - lineH) * 0.5f);
+    emitTextPx(
+        batch,
+        font,
+        text,
+        x,
+        top + font.ascent(),
+        vw,
+        vh,
+        color.r,
+        color.g,
+        color.b,
+        scratch,
+        &box
+    );
+}
+
+void drawHorizontalMeter(
+    QuadBatch& batch,
+    RectPx r,
+    float level,
+    int vw,
+    int vh
+) noexcept {
+    if (r.w <= 0.0f || r.h <= 0.0f) return;
+    const float clamped = clamp01(level);
+    const ColorRgb fillCol = clamped > 0.9f ? theme::kLoud : theme::kShade;
+    addRectPx(batch, r, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b);
+    if (clamped > 0.0f) {
+        addRectPx(
+            batch,
+            RectPx{r.x, r.y, r.w * clamped, r.h},
+            vw,
+            vh,
+            fillCol.r,
+            fillCol.g,
+            fillCol.b
+        );
+    }
+    emitRectOutlinePx(batch, r, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
 }
 
 template <typename FnPtr>
@@ -54,19 +130,15 @@ void UiRenderer::render(
     const MouseInputState& mouse,
     const TimelineState* timeline,
     const Mixer* mixer
-    ) noexcept {
+) noexcept {
     if (!window.isValid()) return;
     (void)mouse;   // the timeline now gets its input through TimelineState
 
     const int w = std::max(1, window.drawableWidth());
     const int h = std::max(1, window.drawableHeight());
 
-    // Clear color subtly reflects transport state while keeping GPU/CPU work minimal.
-    if (snapshot.playing) {
-        glClearColor(0.09f, 0.13f, 0.12f, 1.0f);
-    } else {
-        glClearColor(0.10f, 0.11f, 0.13f, 1.0f);
-    }
+    // Match UiMain.cpp's light warm-gray canvas background.
+    glClearColor(0.96f, 0.96f, 0.95f, 1.0f);
 
     glViewport(0, 0, w, h);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -88,17 +160,8 @@ void UiRenderer::render(
         }
     }
 
-    char statusBuf[96]{};
-    std::snprintf(
-        statusBuf,
-        sizeof(statusBuf),
-        "%s | BAR %d | %.1f BPM",
-        snapshot.playing ? "PLAY" : "STOP",
-        snapshot.barNumber,
-        snapshot.bpm
-    );
-
-    // Transport bar
+    // Top bar: TransportIndicator draws play/pause/stop slots & icons; we layer
+    // AuraUi's time, BPM, bar/beat boxes, and right-aligned master meters.
     quadBatch_.begin();
     transportIndicator_.render(quadBatch_, snapshot, layout.transport, w, h);
 
@@ -108,22 +171,65 @@ void UiRenderer::render(
         w,
         h,
         1.0f,
-        0.26f, 0.30f, 0.36f
+        theme::kInk.r,
+        theme::kInk.g,
+        theme::kInk.b
     );
 
-    emitTextPx(
-        quadBatch_,
-        fontAtlas_,
-        statusBuf,
-        layout.transport.x + 12.0f,
-        layout.transport.y + layout.transport.h * 0.5f + fontAtlas_.ascent() * 0.4f,
-        w,
-        h,
-        0.92f,
-        0.94f,
-        0.96f,
-        glyphScratch_
-    );
+    const float rowY = layout.transport.y + 9.0f;
+    constexpr float kSlotH = 30.0f;
+    // Starts after the 3 transport buttons + spacing (matches AuraUi's x progression).
+    float x = layout.transport.x + 10.0f + 36.0f + 36.0f + 44.0f;
+
+    const double sr = snapshot.sampleRate > 0 ? static_cast<double>(snapshot.sampleRate) : 48000.0;
+    const double bpm = std::max(20.0, snapshot.bpm);
+    const double seconds = snapshot.songPosBeats * (60.0 / bpm);
+    const int mins = static_cast<int>(seconds) / 60;
+    const double secsMod = std::fmod(seconds, 60.0);
+
+    char timeBuf[32]{};
+    std::snprintf(timeBuf, sizeof(timeBuf), "%02d:%05.2f", mins, secsMod);
+    const RectPx timeBox{x, rowY, 80.0f, kSlotH};
+    drawBoxPx(quadBatch_, timeBox, w, h);
+    drawCenteredTextInBox(quadBatch_, fontAtlas_, timeBuf, timeBox, w, h, theme::kInk, glyphScratch_);
+    x += 88.0f;
+
+    char bpmBuf[32]{};
+    std::snprintf(bpmBuf, sizeof(bpmBuf), "%.2f BPM", bpm);
+    const RectPx bpmBox{x, rowY, 96.0f, kSlotH};
+    drawBoxPx(quadBatch_, bpmBox, w, h);
+    drawCenteredTextInBox(quadBatch_, fontAtlas_, bpmBuf, bpmBox, w, h, theme::kInk, glyphScratch_);
+    x += 104.0f;
+
+    const int bpb = std::max(1, snapshot.beatsPerBar);
+    const int bar = std::max(1, snapshot.barNumber);
+    const double beatInBar = std::fmod(std::max(0.0, snapshot.songPosBeats), static_cast<double>(bpb)) + 1.0;
+
+    char posBuf[40]{};
+    std::snprintf(posBuf, sizeof(posBuf), "BAR %d  BEAT %d", bar, static_cast<int>(beatInBar));
+    const RectPx posBox{x, rowY, 112.0f, kSlotH};
+    drawBoxPx(quadBatch_, posBox, w, h);
+    drawCenteredTextInBox(quadBatch_, fontAtlas_, posBuf, posBox, w, h, theme::kInk, glyphScratch_);
+    x += 122.0f;
+
+    const float right = layout.transport.x + layout.transport.w - 10.0f;
+    const float left = std::max(x, right - 170.0f);
+    if (right - left > 30.0f) {
+        drawHorizontalMeter(
+            quadBatch_,
+            RectPx{left, rowY + 4.0f, right - left, 9.0f},
+            snapshot.masterPeakLeft,
+            w,
+            h
+        );
+        drawHorizontalMeter(
+            quadBatch_,
+            RectPx{left, rowY + 17.0f, right - left, 9.0f},
+            snapshot.masterPeakRight,
+            w,
+            h
+        );
+    }
 
     quadBatch_.flush();
 
@@ -180,6 +286,7 @@ void UiRenderer::render(
     stats_.lastPlaying = snapshot.playing;
     stats_.lastTrackCount = count;
     (void)maxPeak;
+    (void)sr;
 }
 
 } // namespace aura::ui
