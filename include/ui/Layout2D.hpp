@@ -73,6 +73,68 @@ struct MainLayout {
     };
 }
 
+[[nodiscard]] inline RectPx snapRectPx(RectPx r, int viewportW, int viewportH) noexcept {
+    RectPx c = sanitizeRectPx(r, viewportW, viewportH);
+    if (c.w <= 0.0f || c.h <= 0.0f) {
+        return RectPx{};
+    }
+
+    const float maxW = static_cast<float>(viewportW);
+    const float maxH = static_cast<float>(viewportH);
+
+    const float x0 = std::clamp(std::floor(c.x), 0.0f, maxW);
+    const float y0 = std::clamp(std::floor(c.y), 0.0f, maxH);
+    const float x1 = std::clamp(std::round(c.x + c.w), x0, maxW);
+    const float y1 = std::clamp(std::round(c.y + c.h), y0, maxH);
+
+    return RectPx{
+        .x = x0,
+        .y = y0,
+        .w = std::max(0.0f, x1 - x0),
+        .h = std::max(0.0f, y1 - y0),
+    };
+}
+
+// Emits a crisp 4-quad border outline around a pixel-space rectangle using QuadBatch.
+// Top and bottom bars span full width; left and right bars sit between them
+// so corner pixels are not overdrawn.
+inline void emitRectOutlinePx(
+    QuadBatch& batch,
+    const RectPx& rect,
+    int viewportW,
+    int viewportH,
+    float thickness,
+    float r,
+    float g,
+    float b
+) noexcept {
+    if (thickness <= 0.0f || viewportW <= 0 || viewportH <= 0) return;
+
+    const RectPx box = snapRectPx(rect, viewportW, viewportH);
+    if (box.w < 1.0f || box.h < 1.0f) return;
+
+    const float desiredT = std::max(1.0f, std::round(thickness));
+    const float t = std::min({desiredT, box.w * 0.5f, box.h * 0.5f});
+    if (t <= 0.0f) return;
+
+    auto pushPxRect = [&](float x, float y, float w, float h) noexcept {
+        const RectPx snapped = snapRectPx(RectPx{x, y, w, h}, viewportW, viewportH);
+        if (snapped.w <= 0.0f || snapped.h <= 0.0f) return;
+        const RectNdc ndc = toNdc(snapped, viewportW, viewportH);
+        batch.addQuad(ndc.left, ndc.bottom, ndc.right, ndc.top, r, g, b);
+    };
+
+    // Top edge
+    pushPxRect(box.x, box.y, box.w, t);
+    // Bottom edge
+    pushPxRect(box.x, box.y + box.h - t, box.w, t);
+    // Left edge (between top and bottom)
+    const float innerH = std::max(0.0f, box.h - 2.0f * t);
+    pushPxRect(box.x, box.y + t, t, innerH);
+    // Right edge (between top and bottom)
+    pushPxRect(box.x + box.w - t, box.y + t, t, innerH);
+}
+
 [[nodiscard]] inline bool pointInRect(RectPx r, float px, float py) noexcept {
     if (r.w <= 0.0f || r.h <= 0.0f) return false;
     return px >= r.x && px <= (r.x + r.w) && py >= r.y && py <= (r.y + r.h);
@@ -119,7 +181,7 @@ inline void addRectPx(
     const float maxContentH = std::max(0.0f, h - 2.0f * kPad);
     const float transportH = std::min(kTransportH, maxContentH);
 
-    out.transport = RectPx{kPad, kPad, innerW, transportH};
+    out.transport = snapRectPx(RectPx{kPad, kPad, innerW, transportH}, viewportW, viewportH);
 
     const float belowTransportY = kPad + transportH + kGap;
     const float remainingH = std::max(0.0f, (h - kPad) - belowTransportY);
@@ -137,11 +199,11 @@ inline void addRectPx(
     ? std::max(0.0f, remainingH - mixerH - kGap)
     : remainingH;
 
-    out.timeline = RectPx{kPad, belowTransportY, innerW, timelineH};
+    out.timeline = snapRectPx(RectPx{kPad, belowTransportY, innerW, timelineH}, viewportW, viewportH);
 
     if (out.mixerVisible) {
         const float mixerY = belowTransportY + timelineH + kGap;
-        out.mixer = RectPx{kPad, mixerY, innerW, mixerH};
+        out.mixer = snapRectPx(RectPx{kPad, mixerY, innerW, mixerH}, viewportW, viewportH);
     }
 
     return out;

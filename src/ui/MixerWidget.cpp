@@ -1,5 +1,6 @@
 #include "ui/MixerWidget.hpp"
 #include "ui/QuadBatch.hpp"
+#include "ui/Layout2D.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -114,6 +115,15 @@ void MixerWidget::render(
                     );
                 }
             }
+
+            emitRectOutlinePx(
+                clippedBatch,
+                bounds,
+                viewportW,
+                viewportH,
+                1.0f,
+                0.24f, 0.27f, 0.32f
+            );
         }
     );
 }

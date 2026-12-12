@@ -137,6 +137,16 @@ void UiRenderer::render(
     // Transport bar
     quadBatch_.begin();
     transportIndicator_.render(quadBatch_, snapshot, layout.transport, w, h);
+
+    emitRectOutlinePx(
+        quadBatch_,
+        layout.transport,
+        w,
+        h,
+        1.0f,
+        0.26f, 0.30f, 0.36f
+    );
+
     emitTextPx(
         quadBatch_,
         fontAtlas_,

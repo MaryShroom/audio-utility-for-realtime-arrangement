@@ -1,5 +1,6 @@
 #include "ui/TimelineWidget.hpp"
 #include "ui/QuadBatch.hpp"
+#include "ui/Layout2D.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -74,6 +75,15 @@ void TimelineWidget::render(
                     mouse.scrubbingTimeline ? 0.20f : 0.30f
                 );
             }
+
+            emitRectOutlinePx(
+                clippedBatch,
+                bounds,
+                viewportW,
+                viewportH,
+                1.0f,
+                0.24f, 0.27f, 0.32f
+            );
         }
     );
 }
