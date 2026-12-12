@@ -9,6 +9,7 @@
 #include "ui/UiSnapshot.hpp"
 #include "ui/UiWindow.hpp"
 
+#include "ui/TransportIndicator.hpp"
 #include "ui/TimelineWidget.hpp"
 
 #include <SDL2/SDL.h>
@@ -129,6 +130,28 @@ std::atomic<float> gainDepth{0.25f};
             std::max(1, window.drawableHeight()),
             true
         );
+
+        const aura::ui::TransportButtonRects transportButtons =
+            aura::ui::TransportIndicator::computeButtonRects(
+                layout.transport,
+                std::max(1, window.drawableWidth()),
+                std::max(1, window.drawableHeight())
+            );
+
+        if (mouse.leftPressed) {
+            if (aura::ui::pointInRect(transportButtons.play, mouse.x, mouse.y)) {
+                transport.play();
+                scrubbingTimeline = false;
+            } else if (aura::ui::pointInRect(transportButtons.pause, mouse.x, mouse.y)) {
+                transport.pause();
+                scrubbingTimeline = false;
+            } else if (aura::ui::pointInRect(transportButtons.stop, mouse.x, mouse.y)) {
+                transport.stop();
+                transport.seek(0);
+                scrubbingTimeline = false;
+            }
+        }
+
         if (aura::ui::TimelineWidget::hasScrubStrip(layout.timeline)) {
             const aura::ui::RectPx scrubStrip = aura::ui::TimelineWidget::scrubStripRect(layout.timeline);
 

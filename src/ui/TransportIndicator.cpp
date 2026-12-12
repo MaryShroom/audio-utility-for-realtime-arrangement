@@ -26,6 +26,43 @@ void setMeterColor(float peak, float& r, float& g, float& b) noexcept {
 
 } // namespace
 
+TransportButtonRects TransportIndicator::computeButtonRects(
+    RectPx bounds,
+    int viewportW,
+    int viewportH
+) noexcept {
+    TransportButtonRects out{};
+    if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) {
+        return out;
+    }
+
+    const float pad = std::min(6.0f, bounds.h * 0.15f);
+    const float innerX = bounds.x + pad;
+    const float innerY = bounds.y + pad;
+    const float innerW = std::max(0.0f, bounds.w - 2.0f * pad);
+    const float innerH = std::max(0.0f, bounds.h - 2.0f * pad);
+    if (innerW <= 0.0f || innerH <= 0.0f) {
+        return out;
+    }
+
+    const float btnW = std::clamp(innerH, 20.0f, 32.0f);
+    const float btnGap = 5.0f;
+    float cursorX = innerX + 4.0f;
+    const float rightLimit = innerX + innerW;
+
+    auto takeSlot = [&](float& x) noexcept -> RectPx {
+        if (x + btnW > rightLimit) return RectPx{};
+        const RectPx r{x, innerY, btnW, innerH};
+        x += btnW + btnGap;
+        return r;
+    };
+
+    out.play = takeSlot(cursorX);
+    out.pause = takeSlot(cursorX);
+    out.stop = takeSlot(cursorX);
+    return out;
+}
+
 void TransportIndicator::render(
     QuadBatch& batch,
     const UiSnapshot& snapshot,
@@ -35,6 +72,7 @@ void TransportIndicator::render(
 ) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) return;
 
+    const TransportButtonRects buttons = computeButtonRects(bounds, viewportW, viewportH);
     const float pad = std::min(6.0f, bounds.h * 0.15f);
     const float innerX = bounds.x + pad;
     const float innerY = bounds.y + pad;
@@ -46,30 +84,31 @@ void TransportIndicator::render(
     addRectPx(batch, bounds, viewportW, viewportH, 0.97f, 0.97f, 0.96f);
     addRectPx(batch, RectPx{innerX, innerY, innerW, innerH}, viewportW, viewportH, 0.93f, 0.93f, 0.92f);
 
-    const float btnW = std::clamp(innerH, 20.0f, 32.0f);
-    const float btnGap = 5.0f;
     float cursorX = innerX + 4.0f;
+    if (buttons.stop.w > 0.0f) {
+        cursorX = buttons.stop.x + buttons.stop.w + 8.0f;
+    } else if (buttons.pause.w > 0.0f) {
+        cursorX = buttons.pause.x + buttons.pause.w + 8.0f;
+    } else if (buttons.play.w > 0.0f) {
+        cursorX = buttons.play.x + buttons.play.w + 8.0f;
+    }
     const float rightLimit = innerX + innerW;
 
     // Play / Pause / Stop indicator blocks (matching drawTopBar order)
-    auto drawSlot = [&](float x, float w, bool active, float ar, float ag, float ab) noexcept {
-        if (x + w > rightLimit) return;
+    auto drawSlot = [&](RectPx rect, bool active, float ar, float ag, float ab) noexcept {
+        if (rect.w <= 0.0f || rect.h <= 0.0f) return;
         if (active) {
-            addRectPx(batch, RectPx{x, innerY, w, innerH}, viewportW, viewportH, ar, ag, ab);
+            addRectPx(batch, rect, viewportW, viewportH, ar, ag, ab);
         } else {
-            addRectPx(batch, RectPx{x, innerY, w, innerH}, viewportW, viewportH, 0.84f, 0.84f, 0.83f);
+            addRectPx(batch, rect, viewportW, viewportH, 0.84f, 0.84f, 0.83f);
         }
     };
 
-    drawSlot(cursorX, btnW, snapshot.playing, 0.25f, 0.68f, 0.42f);
-    cursorX += btnW + btnGap;
-
-    drawSlot(cursorX, btnW, snapshot.paused, 0.82f, 0.68f, 0.24f);
-    cursorX += btnW + btnGap;
+    drawSlot(buttons.play, snapshot.playing, 0.25f, 0.68f, 0.42f);
+    drawSlot(buttons.pause, snapshot.paused, 0.82f, 0.68f, 0.24f);
 
     const bool stopped = !snapshot.playing && !snapshot.paused;
-    drawSlot(cursorX, btnW, stopped, 0.62f, 0.62f, 0.60f);
-    cursorX += btnW + 8.0f;
+    drawSlot(buttons.stop, stopped, 0.62f, 0.62f, 0.60f);
 
     // Right-aligned Master Peak Meter (L top, R bottom)
     const float meterAreaW = std::clamp(innerW * 0.22f, 72.0f, 220.0f);
