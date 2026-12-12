@@ -4,12 +4,15 @@
 #include "ui/UiSnapshot.hpp"
 #include "ui/TransportIndicator.hpp"
 #include "ui/QuadBatch.hpp"
+#include "ui/MixerWidget.hpp"
+#include "ui/TimelineWidget.hpp"
 
 #include <cstdint>
 
 namespace aura::ui {
 
 class UiWindow;
+struct MouseInputState;
 
 struct RenderStats {
     std::uint64_t framesRendered{0};
@@ -41,6 +44,8 @@ private: // Draw UI
     RenderStats stats_{};
     QuadBatch quadBatch_{};
     TransportIndicator transportIndicator_{};
+    TimelineWidget timelineWidget_{};
+    MixerWidget mixerWidget_{};
 };
 
 } // namespace aura::ui

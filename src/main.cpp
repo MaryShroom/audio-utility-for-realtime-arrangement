@@ -9,6 +9,8 @@
 #include "ui/UiSnapshot.hpp"
 #include "ui/UiWindow.hpp"
 
+#include "ui/TimelineWidget.hpp"
+
 #include <SDL2/SDL.h>
 #endif
 
@@ -124,14 +126,8 @@ std::atomic<float> gainDepth{0.25f};
             std::max(1, window.height()),
             true
         );
-        const float laneH = 28.0f;
-        if (layout.timeline.h > laneH + 8.0f && layout.timeline.w > 16.0f) {
-            const aura::ui::RectPx scrubStrip{
-                layout.timeline.x + 8.0f,
-                layout.timeline.y + 8.0f,
-                std::max(0.0f, layout.timeline.w - 16.0f),
-                18.0f
-            };
+        if (aura::ui::TimelineWidget::hasScrubStrip(layout.timeline)) {
+            const aura::ui::RectPx scrubStrip = aura::ui::TimelineWidget::scrubStripRect(layout.timeline);
 
             if (mouse.leftPressed && aura::ui::pointInRect(scrubStrip, mouse.x, mouse.y)) {
                 scrubbingTimeline = true;
@@ -141,13 +137,12 @@ std::atomic<float> gainDepth{0.25f};
             }
 
             if (scrubbingTimeline && mouse.leftDown) {
-                constexpr double kBeatsPerPixel = 0.05; // 20 px per beat
                 constexpr double kMaxBeats = 128.0;
                 const double targetBeat = aura::ui::computeScrubBeat(
                     scrubStrip,
                     mouse.x,
                     0.0f,
-                    kBeatsPerPixel,
+                    aura::ui::TimelineWidget::kBeatsPerPixel,
                     kMaxBeats
                 );
                 const double bpm = std::max(20.0, transport.bpm());

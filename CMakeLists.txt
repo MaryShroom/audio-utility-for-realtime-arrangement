@@ -85,7 +85,9 @@ if(AURA_ENABLE_UI)
 
     target_sources(aura PRIVATE
         src/ui/AuraUi.cpp
+        src/ui/MixerWidget.cpp
         src/ui/QuadBatch.cpp
+        src/ui/TimelineWidget.cpp
         src/ui/TransportIndicator.cpp
         src/ui/UiMain.cpp
         src/ui/UiRenderer.cpp
