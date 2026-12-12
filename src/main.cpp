@@ -1,6 +1,7 @@
 #include "AudioEngine.hpp"
 #include "Mixer.hpp"
 #include "Transport.hpp"
+#include "AudioClip.hpp"
 
 #if defined(AURA_HAS_UI)
 #include "ui/UiRenderer.hpp"
@@ -29,7 +30,7 @@ int main() {
 
     Mixer mixer;
     mixer.prepare(kPeriodFrames);
-    mixer.addTrack("Track 1");
+    MixerTrack& track1 = mixer.addTrack("Track 1");
 
     engine.setTransport(&transport);
     engine.setMixer(&mixer);
@@ -38,13 +39,30 @@ int main() {
     std::vector<float> scratchL(kPeriodFrames, 0.0f);
     std::vector<float> scratchR(kPeriodFrames, 0.0f);
 
-    std::atomic<float> gainDepth{0.25f};
-    float smoothedGain = 0.25f;
+std::atomic<float> gainDepth{0.25f};
 
     constexpr double kTwoPi = 6.28318530717958647692;
     const double sr = static_cast<double>(engine.sampleRate() > 0 ? engine.sampleRate() : 48000);
-    const double phaseInc = (kTwoPi * 220.0) / sr;
-    double phase = 0.0;
+
+    const std::size_t clipFrames = static_cast<std::size_t>(sr) * 4;
+    std::vector<float> testSamples(clipFrames * 2, 0.0f);
+    for (std::size_t f = 0; f < clipFrames; ++f) {
+        const float s = static_cast<float>(std::sin((kTwoPi * 220.0 * static_cast<double>(f)) / sr)) * 0.8f;
+        testSamples[f * 2] = s;
+        testSamples[f * 2 + 1] = s;
+    }
+
+    const AudioClipData clipData = AudioClipData::loadFromWavFile("test_a.wav");
+    if (clipData.empty()) {
+        std::cerr << "Failed to load test_a.wav or file is empty\n";
+    } else {
+        track1.track->addClip(AudioClip{
+            .data = &clipData,
+            .timelineStartFrame = 0,
+            .sourceOffsetFrame = 0,
+            .lengthFrames = clipData.frameCount()
+        });
+    }
 
     engine.setMasterGain(1.25f);
 
@@ -61,26 +79,11 @@ int main() {
             std::span<float>(scratchR.data(), n)
         );
 
-        const float targetGain = std::clamp(gainDepth.load(std::memory_order_acquire), 0.0f, 1.0f);
-        constexpr float kGainCoeff = 0.02f;
-
         for (std::size_t i = 0; i < n; ++i) {
-            smoothedGain += (targetGain - smoothedGain) * kGainCoeff;
-
-            float sample = 0.0f;
-            if (transport.isPlaying()) {
-                sample = static_cast<float>(std::sin(phase)) * smoothedGain;
-                phase += phaseInc;
-                if (phase >= kTwoPi) {
-                    phase -= kTwoPi;
-                }
-            }
-            const float outL = scratchL[i] + sample;
-            const float outR = scratchR[i] + sample;
             const std::size_t base = i * channels;
-            interleavedSamples[base] = outL;
+            interleavedSamples[base] = scratchL[i];
             if (channels > 1) {
-                interleavedSamples[base + 1] = outR;
+                interleavedSamples[base + 1] = scratchR[i];
             }
         }
     });
@@ -104,14 +107,26 @@ int main() {
         return 1;
     }
 
+    std::uint64_t prevFrameMs = SDL_GetTicks64();
     while (window.isValid() && window.pollEvents(33)) {
         const std::uint64_t frameStartMs = SDL_GetTicks64();
+        const double rawDtSec = (frameStartMs >= prevFrameMs)
+            ? static_cast<double>(frameStartMs - prevFrameMs) * 0.001
+            : 0.016;
+        prevFrameMs = frameStartMs;
+        const float dtSec = static_cast<float>(std::clamp(rawDtSec, 0.0, 0.1));
 
         // Cycle gain smoothly over time so level changes are easy to observe
         const double tSec = static_cast<double>(frameStartMs) * 0.001;
         const float wave01 = static_cast<float>(0.5 + 0.5 * std::sin(tSec * 2.0));
         const float nextGain = 0.05f + 0.95f * wave01;
         gainDepth.store(nextGain, std::memory_order_release);
+        track1.setGain(nextGain);
+
+        const float decayFactor = std::pow(0.02f, dtSec);
+        for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
+            mixer.trackAt(i).meter.decay(decayFactor);
+        }
 
         bridge.publish(engine.buildUiSnapshot());
         const aura::ui::UiSnapshot snapshot = bridge.read();

@@ -34,6 +34,24 @@ public:
         return samples_[frame * static_cast<std::size_t>(channels_) + static_cast<std::size_t>(channel)];
     }
 
+    static AudioClipData fromInterleavedSamples(
+        std::vector<float> samples,
+        std::uint32_t channels,
+        std::uint32_t sampleRate
+    ) noexcept {
+        AudioClipData out;
+        if (channels == 0 || sampleRate == 0) return out;
+        const std::size_t ch = static_cast<std::size_t>(channels);
+        const std::size_t frames = samples.size() / ch;
+        if (frames == 0) return out;
+        samples.resize(frames * ch);
+        out.samples_ = std::move(samples);
+        out.channels_ = channels;
+        out.sampleRate_ = sampleRate;
+        out.frameCount_ = frames;
+        return out;
+    }
+
 private:
     std::vector<float> samples_;
     std::uint32_t sampleRate_{0};

@@ -85,7 +85,11 @@ if(AURA_ENABLE_UI)
 
     target_sources(aura PRIVATE
         src/ui/AuraUi.cpp
+        src/ui/QuadBatch.cpp
+        src/ui/TransportIndicator.cpp
         src/ui/UiMain.cpp
+        src/ui/UiRenderer.cpp
+        src/ui/UiWindow.cpp
         ${imgui_SOURCE_DIR}/imgui.cpp
         ${imgui_SOURCE_DIR}/imgui_draw.cpp
         ${imgui_SOURCE_DIR}/imgui_tables.cpp
