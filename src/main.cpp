@@ -22,6 +22,44 @@
 #include <iostream>
 #include <vector>
 
+namespace {
+
+#if defined(AURA_HAS_UI)
+void populateSnapshot(
+    aura::ui::UiSnapshot& snap,
+    const AudioEngine& engine,
+    const Mixer& mixer
+) noexcept {
+    snap = engine.buildUiSnapshot();
+    snap.masterGain = engine.masterGain();
+
+    const std::size_t count = std::min(mixer.trackCount(), aura::ui::kMaxSnapshotTracks);
+    snap.trackCount = count;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& srcTrack = mixer.trackAt(i);
+        auto& dstTrack = snap.tracks[i];
+
+        dstTrack.peakLeft = srcTrack.peakLeft();
+        dstTrack.peakRight = srcTrack.peakRight();
+        dstTrack.gain = srcTrack.getGain();
+        dstTrack.gainDb = dstTrack.gain > 1e-6f
+            ? 20.0f * std::log10(dstTrack.gain)
+            : -60.0f;
+        dstTrack.pan = srcTrack.getPan();
+        dstTrack.muted = srcTrack.isMuted();
+        dstTrack.solo = srcTrack.isSolo();
+
+        if (srcTrack.track != nullptr) {
+            aura::ui::copyTrackName(dstTrack, srcTrack.track->name().c_str());
+        } else {
+            dstTrack.name[0] = '\0';
+        }
+    }
+}
+#endif
+
+} // namespace
+
 int main() {
     constexpr snd_pcm_uframes_t kPeriodFrames = 512;
     AudioConfig cfg{};
@@ -43,18 +81,7 @@ int main() {
     std::vector<float> scratchL(kPeriodFrames, 0.0f);
     std::vector<float> scratchR(kPeriodFrames, 0.0f);
 
-std::atomic<float> gainDepth{0.25f};
-
-    constexpr double kTwoPi = 6.28318530717958647692;
-    const double sr = static_cast<double>(engine.sampleRate() > 0 ? engine.sampleRate() : 48000);
-
-    const std::size_t clipFrames = static_cast<std::size_t>(sr) * 4;
-    std::vector<float> testSamples(clipFrames * 2, 0.0f);
-    for (std::size_t f = 0; f < clipFrames; ++f) {
-        const float s = static_cast<float>(std::sin((kTwoPi * 220.0 * static_cast<double>(f)) / sr)) * 0.8f;
-        testSamples[f * 2] = s;
-        testSamples[f * 2 + 1] = s;
-    }
+    std::atomic<float> gainDepth{0.25f};
 
     const AudioClipData clipData = AudioClipData::loadFromWavFile("test_a.wav");
     if (clipData.empty()) {
@@ -166,7 +193,10 @@ std::atomic<float> gainDepth{0.25f};
             mixer.trackAt(i).meter.decay(decayFactor);
         }
 
-        bridge.publish(engine.buildUiSnapshot());
+        aura::ui::UiSnapshot snap{};
+        populateSnapshot(snap, engine, mixer);
+        bridge.publish(snap);
+
         const aura::ui::UiSnapshot snapshot = bridge.read();
 
         renderer.render(window, snapshot, mouse, &timelineState, &mixer);

@@ -1,6 +1,7 @@
 #include "ui/MixerWidget.hpp"
 #include "ui/QuadBatch.hpp"
 #include "ui/Layout2D.hpp"
+#include "ui/AuraTheme.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,47 +11,236 @@ namespace aura::ui {
 
 namespace {
 
+constexpr float kMaxMasterGain = 1.5f;
+
 float sanitizePeak(float v) noexcept {
     if (!std::isfinite(v) || v <= 0.0f) return 0.0f;
     return std::min(v, 1.5f);
 }
 
-void setVerticalMeterColor(float peak, float& r, float& g, float& b) noexcept {
-    if (peak >= 0.90f) {
-        r = 0.78f; g = 0.22f; b = 0.20f; // Near clip / 0 dBFS
-    } else if (peak >= 0.70f) {
-        r = 0.84f; g = 0.62f; b = 0.14f; // Hot zone
-    } else {
-        r = 0.24f; g = 0.58f; b = 0.38f; // Nominal zone
-    }
+float sanitize01(float v) noexcept {
+    if (!std::isfinite(v) || v <= 0.0f) return 0.0f;
+    return std::min(v, 1.0f);
 }
 
-void drawVerticalMeterBar(
+float sanitizePan(float p) noexcept {
+    if (!std::isfinite(p)) return 0.0f;
+    return std::clamp(p, -1.0f, 1.0f);
+}
+
+void drawCenteredText(
     QuadBatch& batch,
-    RectPx barRect,
-    float peak,
-    int viewportW,
-    int viewportH
+    const FontAtlas& font,
+    const char* text,
+    RectPx box,
+    int vw,
+    int vh,
+    ColorRgb color,
+    std::vector<GlyphQuadPx>& scratch
 ) noexcept {
-    if (barRect.w <= 1.0f || barRect.h <= 1.0f) return;
+    if (!text || text[0] == '\0' || box.w <= 0.0f || box.h <= 0.0f) return;
+    const float textW = font.measureTextWidth(text);
+    const float lineH = font.ascent() - font.descent();
+    const float x = std::floor(box.x + (box.w - textW) * 0.5f);
+    const float top = std::floor(box.y + (box.h - lineH) * 0.5f);
+    emitTextPx(
+        batch,
+        font,
+        text,
+        x,
+        top + font.ascent(),
+        vw,
+        vh,
+        color.r,
+        color.g,
+        color.b,
+        scratch,
+        &box
+    );
+}
 
-    addRectPxSafe(batch, barRect, viewportW, viewportH, 0.18f, 0.19f, 0.22f, 2);
+void drawBox(
+    QuadBatch& batch,
+    RectPx r,
+    int vw,
+    int vh,
+    ColorRgb fill = theme::kPaper,
+    ColorRgb border = theme::kInk
+) noexcept {
+    if (r.w <= 0.0f || r.h <= 0.0f) return;
+    addRectPxSafe(batch, r, vw, vh, fill.r, fill.g, fill.b, 2);
+    emitRectOutlinePx(batch, r, vw, vh, 1.0f, border.r, border.g, border.b);
+}
 
-    const float clamped = std::clamp(sanitizePeak(peak), 0.0f, 1.0f);
-    const float fillH = barRect.h * clamped;
-    if (fillH > 0.5f) {
-        float r = 0.24f;
-        float g = 0.58f;
-        float b = 0.38f;
-        setVerticalMeterColor(clamped, r, g, b);
+void drawVerticalMeter(
+    QuadBatch& batch,
+    RectPx r,
+    float level,
+    int vw,
+    int vh
+) noexcept {
+    if (r.w <= 1.0f || r.h <= 1.0f) return;
+    const float clamped = sanitize01(sanitizePeak(level));
+    const ColorRgb fillCol = clamped > 0.9f ? theme::kLoud : theme::kShade;
 
-        const RectPx fillRect{
-            barRect.x,
-            barRect.y + (barRect.h - fillH),
-            barRect.w,
-            fillH
-        };
-        addRectPxSafe(batch, fillRect, viewportW, viewportH, r, g, b, 1);
+    addRectPxSafe(batch, r, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 2);
+    if (clamped > 0.0f) {
+        const float fillH = r.h * clamped;
+        addRectPxSafe(
+            batch,
+            RectPx{r.x, r.y + (r.h - fillH), r.w, fillH},
+            vw,
+            vh,
+            fillCol.r,
+            fillCol.g,
+            fillCol.b,
+            1
+        );
+    }
+    emitRectOutlinePx(batch, r, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
+}
+
+void drawVerticalFader(
+    QuadBatch& batch,
+    RectPx trackRect,
+    float normValue,
+    int vw,
+    int vh
+) noexcept {
+    if (trackRect.w <= 2.0f || trackRect.h <= 4.0f) return;
+    const float shown = sanitize01(normValue);
+    const float cx = trackRect.x + trackRect.w * 0.5f;
+    const float thumbY = trackRect.y + (1.0f - shown) * trackRect.h;
+
+    // Slot track
+    addRectPxSafe(
+        batch,
+        RectPx{cx - 2.0f, trackRect.y, 4.0f, trackRect.h},
+        vw,
+        vh,
+        theme::kPaper.r,
+        theme::kPaper.g,
+        theme::kPaper.b,
+        2
+    );
+    emitRectOutlinePx(
+        batch,
+        RectPx{cx - 2.0f, trackRect.y, 4.0f, trackRect.h},
+        vw,
+        vh,
+        1.0f,
+        theme::kInk.r,
+        theme::kInk.g,
+        theme::kInk.b
+    );
+
+    // Thumb cap + center tick (matches AuraUi 16x18 fader cap)
+    const RectPx thumb{cx - 8.0f, thumbY - 9.0f, 16.0f, 18.0f};
+    addRectPxSafe(batch, thumb, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 1);
+    emitRectOutlinePx(batch, thumb, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
+    addRectPxSafe(
+        batch,
+        RectPx{cx - 6.0f, thumbY - 1.0f, 12.0f, 2.0f},
+        vw,
+        vh,
+        theme::kInk.r,
+        theme::kInk.g,
+        theme::kInk.b,
+        0
+    );
+}
+
+void drawToggleBox(
+    QuadBatch& batch,
+    const FontAtlas& font,
+    const char* label,
+    RectPx r,
+    bool active,
+    int vw,
+    int vh,
+    std::vector<GlyphQuadPx>& scratch
+) noexcept {
+    if (r.w <= 0.0f || r.h <= 0.0f) return;
+    const ColorRgb fill = active ? theme::kGrid : theme::kPaper;
+    addRectPxSafe(batch, r, vw, vh, fill.r, fill.g, fill.b, 1);
+    emitRectOutlinePx(batch, r, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
+    drawCenteredText(batch, font, label, r, vw, vh, theme::kInk, scratch);
+}
+
+void drawPanDial(
+    QuadBatch& batch,
+    float cx,
+    float cy,
+    float pan,
+    int vw,
+    int vh
+) noexcept {
+    const float clampedPan = sanitizePan(pan);
+    const RectPx dialBox{cx - 13.0f, cy - 13.0f, 26.0f, 26.0f};
+    addRectPxSafe(batch, dialBox, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 1);
+    emitRectOutlinePx(batch, dialBox, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
+
+    // Pointer indicator offset from center along pan angle
+    const float angle = clampedPan * 2.4f;
+    const float tipX = cx + std::sin(angle) * 10.0f;
+    const float tipY = cy - std::cos(angle) * 10.0f;
+    const float minX = std::min(cx, tipX) - 1.0f;
+    const float minY = std::min(cy, tipY) - 1.0f;
+    const float spanW = std::max(2.0f, std::fabs(tipX - cx) + 2.0f);
+    const float spanH = std::max(2.0f, std::fabs(tipY - cy) + 2.0f);
+    addRectPxSafe(
+        batch,
+        RectPx{minX, minY, spanW, spanH},
+        vw,
+        vh,
+        theme::kInk.r,
+        theme::kInk.g,
+        theme::kInk.b,
+        0
+    );
+}
+
+void drawStripBasics(
+    QuadBatch& batch,
+    const FontAtlas& font,
+    const char* title,
+    RectPx stripRect,
+    float leftPeak,
+    float rightPeak,
+    float normGain,
+    int vw,
+    int vh,
+    std::vector<GlyphQuadPx>& scratch
+) noexcept {
+    // Header divider line at y + 20 (matches AuraUi drawStripBasics)
+    const RectPx headerBox{stripRect.x, stripRect.y, stripRect.w, 20.0f};
+    drawCenteredText(batch, font, title, headerBox, vw, vh, theme::kInk, scratch);
+
+    addRectPxSafe(
+        batch,
+        RectPx{stripRect.x, stripRect.y + 20.0f, stripRect.w, 1.0f},
+        vw,
+        vh,
+        theme::kInk.r,
+        theme::kInk.g,
+        theme::kInk.b,
+        1
+    );
+
+    const float top = stripRect.y + 28.0f;
+    const float bottom = stripRect.y + stripRect.h - 10.0f;
+    if (bottom > top + 8.0f) {
+        drawVerticalMeter(batch, RectPx{stripRect.x + 8.0f, top, 9.0f, bottom - top}, leftPeak, vw, vh);
+        drawVerticalMeter(batch, RectPx{stripRect.x + 21.0f, top, 9.0f, bottom - top}, rightPeak, vw, vh);
+        if (bottom - top > 14.0f) {
+            drawVerticalFader(
+                batch,
+                RectPx{stripRect.x + stripRect.w - 36.0f, top + 6.0f, 24.0f, bottom - top - 12.0f},
+                normGain,
+                vw,
+                vh
+            );
+        }
     }
 }
 
@@ -59,6 +249,8 @@ void drawVerticalMeterBar(
 void MixerWidget::render(
     QuadBatch& batch,
     const UiSnapshot& snapshot,
+    const FontAtlas& font,
+    std::vector<GlyphQuadPx>& glyphScratch,
     RectPx bounds,
     int viewportW,
     int viewportH,
@@ -79,40 +271,93 @@ void MixerWidget::render(
         glDisableFn,
         glScissorFn,
         [&](QuadBatch& clippedBatch) noexcept {
-            if (visibleTracks == 0 || bounds.w <= 8.0f || bounds.h <= 12.0f) return;
+            const float masterW = std::min(theme::kMasterW, std::max(0.0f, bounds.w));
+            const float gapW = (bounds.w > masterW + theme::kPad) ? theme::kPad : 0.0f;
+            const float tracksW = std::max(0.0f, bounds.w - masterW - gapW);
 
-            const float padX = 6.0f;
-            const float padY = 6.0f;
-            const float stripGap = 4.0f;
-            const float usableW = std::max(0.0f, bounds.w - 2.0f * padX);
-            const float usableH = std::max(0.0f, bounds.h - 2.0f * padY);
-            const float totalGaps = stripGap * static_cast<float>(visibleTracks - 1);
-            const float stripW = usableW > totalGaps
-                ? (usableW - totalGaps) / static_cast<float>(visibleTracks)
-                : 0.0f;
-
-            if (stripW >= 6.0f && usableH > 4.0f) {
-                const float chGap = 2.0f;
-                const float chW = std::max(1.0f, (stripW - chGap) * 0.5f);
-                const float meterY = bounds.y + padY;
+            // Left track strips container
+            if (tracksW > 1.0f) {
+                const RectPx tracksBox{bounds.x, bounds.y, tracksW, bounds.h};
+                drawBox(clippedBatch, tracksBox, viewportW, viewportH);
 
                 for (std::size_t i = 0; i < visibleTracks; ++i) {
-                    const float stripX = bounds.x + padX + static_cast<float>(i) * (stripW + stripGap);
-                    drawVerticalMeterBar(
+                    const float stripX = bounds.x + static_cast<float>(i) * theme::kStripW;
+                    if (stripX >= bounds.x + tracksW) break;
+                    const float actualW = std::min(theme::kStripW, bounds.x + tracksW - stripX);
+                    const RectPx stripRect{stripX, bounds.y, actualW, bounds.h};
+
+                    const auto& tr = snapshot.tracks[i];
+                    const char* trackTitle = tr.name[0] != '\0' ? tr.name : "TRACK";
+                    drawStripBasics(
                         clippedBatch,
-                        RectPx{stripX, meterY, chW, usableH},
-                        snapshot.tracks[i].peakLeft,
+                        font,
+                        trackTitle,
+                        stripRect,
+                        tr.peakLeft,
+                        tr.peakRight,
+                        sanitize01(tr.gain),
                         viewportW,
-                        viewportH
+                        viewportH,
+                        glyphScratch
                     );
-                    drawVerticalMeterBar(
+
+                    drawPanDial(clippedBatch, stripX + 50.0f, bounds.y + 42.0f, tr.pan, viewportW, viewportH);
+
+                    const float bottom = bounds.y + bounds.h - 10.0f;
+                    drawToggleBox(
                         clippedBatch,
-                        RectPx{stripX + chW + chGap, meterY, chW, usableH},
-                        snapshot.tracks[i].peakRight,
+                        font,
+                        "M",
+                        RectPx{stripX + 41.0f, bottom - 40.0f, 18.0f, 18.0f},
+                        tr.muted,
                         viewportW,
-                        viewportH
+                        viewportH,
+                        glyphScratch
+                    );
+                    drawToggleBox(
+                        clippedBatch,
+                        font,
+                        "S",
+                        RectPx{stripX + 41.0f, bottom - 19.0f, 18.0f, 18.0f},
+                        tr.solo,
+                        viewportW,
+                        viewportH,
+                        glyphScratch
+                    );
+
+                    // Strip separator on the right
+                    addRectPxSafe(
+                        clippedBatch,
+                        RectPx{stripX + actualW, bounds.y, 1.0f, bounds.h},
+                        viewportW,
+                        viewportH,
+                        theme::kInk.r,
+                        theme::kInk.g,
+                        theme::kInk.b,
+                        1
                     );
                 }
+            }
+
+            // Right MASTER strip
+            if (masterW > 1.0f) {
+                const float masterX = bounds.x + tracksW + gapW;
+                const RectPx masterBox{masterX, bounds.y, masterW, bounds.h};
+                drawBox(clippedBatch, masterBox, viewportW, viewportH);
+
+                const float normMasterGain = sanitize01(snapshot.masterGain / kMaxMasterGain);
+                drawStripBasics(
+                    clippedBatch,
+                    font,
+                    "MASTER",
+                    masterBox,
+                    snapshot.masterPeakLeft,
+                    snapshot.masterPeakRight,
+                    normMasterGain,
+                    viewportW,
+                    viewportH,
+                    glyphScratch
+                );
             }
         }
     );

@@ -261,6 +261,8 @@ void UiRenderer::render(
         mixerWidget_.render(
             quadBatch_,
             snapshot,
+            fontAtlas_,
+            glyphScratch_,
             layout.mixer,
             w,
             h,

@@ -4,6 +4,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 
 namespace aura::ui {
 
@@ -13,8 +15,11 @@ struct TrackSnapshot {
     float peakLeft{0.0f};
     float peakRight{0.0f};
     float gainDb{0.0f};
+    float gain{1.0f};
+    float pan{0.0f};
     bool muted{false};
     bool solo{false};
+    char name[32]{};
 };
 
 struct UiSnapshot {
@@ -29,9 +34,19 @@ struct UiSnapshot {
     std::int32_t beatsPerBar{4};
     float masterPeakLeft{0.0f};
     float masterPeakRight{0.0f};
+    float masterGain{1.0f};
     std::size_t trackCount{0};
     std::array<TrackSnapshot, kMaxSnapshotTracks> tracks{};
 };
+
+inline void copyTrackName(TrackSnapshot& dst, const char* src) noexcept {
+    if (!src || src[0] == '\0') {
+        dst.name[0] = '\0';
+        return;
+    }
+    std::snprintf(dst.name, sizeof(dst.name), "%s", src);
+    dst.name[sizeof(dst.name) - 1] = '\0';
+}
 
 // Double-buffered publisher/consumer using an atomic active-read index.
 class SnapshotBridge {
