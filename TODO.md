@@ -129,7 +129,7 @@
   - [x] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
   - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
 - [ ] **UI Polish & Additional Widgets**
-  - [ ] Route live audio/track levels through `Mixer` tracks so per-track and master peak meters animate dynamically in the UI
+  - [x] Route live audio/track levels through `Mixer` tracks so per-track and master peak meters animate dynamically in the UI
   - [ ] Add UV / textured quad support and four-rectangle box outlines to `QuadBatch` / `Layout2D` for glyph rendering and widget borders
   - [x] Add beat/bar/BPM, playhead time, and track/strip labels using `FontAtlas`
   - [x] Add mouse hit-testing, transport play/stop/seek interaction, panel collapse/toggle support, and optional Dear ImGui overlays/controls where helpful

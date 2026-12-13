@@ -187,7 +187,7 @@ int main() {
 
         // Detect any fresh mouse motion, click/release, or wheel input
         const bool hadMouseDelta =
-            (mouse.x != prevMouseX) || (mouse.y != prevMouseY); // or track prevMouseX/Y
+            (mouse.x != prevMouseX) || (mouse.y != prevMouseY);
         const bool anyInputEvent =
             mouse.leftDown || mouse.leftPressed || mouse.leftReleased ||
             (std::fabs(mouse.wheelX) > 0.0f) || (std::fabs(mouse.wheelY) > 0.0f) ||
@@ -215,7 +215,6 @@ int main() {
                 transport.pause();
             } else if (aura::ui::pointInRect(transportButtons.stop, mouse.x, mouse.y)) {
                 transport.stop();
-                transport.seek(0);
             }
         }
 
@@ -251,17 +250,18 @@ int main() {
             (mixerState.drag != aura::ui::MixerState::Drag::None) ||
             mouse.scrubbingTimeline;
 
+        renderer.render(window, snapshot, mouse, &timelineState, &mixer, &mixerState);
+        window.endFrame();
+
         const std::uint64_t nowAfterRenderMs = SDL_GetTicks64();
         const bool keepHighFps =
-            transport.isPlaying() ||
-            anyDragActive ||
-            anyMeterActive ||
-            (nowAfterRenderMs <= activeHoldUntilMs);
+        transport.isPlaying() ||
+        anyDragActive ||
+        anyMeterActive ||
+        (nowAfterRenderMs <= activeHoldUntilMs);
 
         pollTimeoutMs = keepHighFps ? 0 : kIdlePollTimeoutMs;
 
-        renderer.render(window, snapshot, mouse, &timelineState, &mixer, &mixerState);
-        window.endFrame();
         window.paceFrame(frameStartMs);
 
         prevMouseX = mouse.x;

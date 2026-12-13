@@ -114,12 +114,17 @@ void Mixer::clearBlockContext() noexcept {
 }
 
 MixerTrack& Mixer::addTrack(std::string name) {
-    tracks_.push_back(std::make_unique<MixerTrack>(std::move(name)));
-    return *tracks_.back();
+    const std::size_t index = trackCount_.load(std::memory_order_relaxed);   // single writer
+    if (index >= kMaxTracks) throw std::length_error("Mixer: track limit reached");
+
+    tracks_[index] = std::make_unique<MixerTrack>(std::move(name));          // build it completely first
+    trackCount_.store(index + 1, std::memory_order_release);                  // then publish
+    return *tracks_[index];
 }
 
 void Mixer::clearTracks() {
-    tracks_.clear();
+    trackCount_.store(0, std::memory_order_release);
+    for (auto& t : tracks_) t.reset();
 }
 
 void Mixer::renderMaster(
@@ -151,15 +156,16 @@ void Mixer::renderMaster(
         std::fill_n(bus.accumRight.begin(), busFrames, 0.0f);
     }
 
+    const std::size_t activeTracks = trackCount_.load(std::memory_order_acquire);
+
     bool anySolo = false;
-    for (const auto& mTrack : tracks_) {
-        if (mTrack && mTrack->isSolo()) {
-            anySolo = true;
-            break;
-        }
+    for (std::size_t ti = 0; ti < activeTracks; ++ti) {
+        const auto& mTrack = tracks_[ti];
+        if (mTrack && mTrack->isSolo()) { anySolo = true; break; }
     }
 
-    for (const auto& mTrack : tracks_) {
+    for (std::size_t ti = 0; ti < activeTracks; ++ti) {
+        const auto& mTrack = tracks_[ti];
         if (!mTrack) continue;
 
         const bool muted = mTrack->isMuted();

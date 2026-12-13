@@ -16,23 +16,36 @@ void Transport::pause() noexcept {
 }
 
 void Transport::stop() noexcept {
+    // State first, so an in-flight advance() sees "not playing" as soon as the position changes.
     state_.store(TransportState::Stopped, std::memory_order_release);
-    positionFrames_.store(0, std::memory_order_release);
+    resetPosition(0);
 }
 
 void Transport::seek(std::size_t frame) noexcept {
-    positionFrames_.store(frame, std::memory_order_release);
+    resetPosition(frame);
+}
+
+void Transport::resetPosition(std::size_t frame) noexcept {
+    std::uint64_t word = positionWord_.load(std::memory_order_acquire);
+    while (true) {
+        const std::uint64_t version = ((word >> 48) + 1u) & 0xFFFFu;
+        const std::uint64_t next = (version << 48) | (static_cast<std::uint64_t>(frame) & kPosMask);
+        if (positionWord_.compare_exchange_weak(word, next, std::memory_order_acq_rel, std::memory_order_acquire))
+            return;
+    }
 }
 
 std::size_t Transport::advance(std::size_t frames) noexcept {
-    if (state_.load(std::memory_order_acquire) != TransportState::Playing) {
-        return positionFrames_.load(std::memory_order_acquire);
-    }
+    std::uint64_t word = positionWord_.load(std::memory_order_acquire);
+    while (true) {
+        const std::size_t current = static_cast<std::size_t>(word & kPosMask);
+        if (state_.load(std::memory_order_acquire) != TransportState::Playing) return current;
 
-    std::size_t current = positionFrames_.load(std::memory_order_acquire);
-    while (!positionFrames_.compare_exchange_weak(
-        current, current + frames, std::memory_order_acq_rel, std::memory_order_acquire)) {}
-    return current;
+        const std::uint64_t next = (word & ~kPosMask) | ((static_cast<std::uint64_t>(current) + frames) & kPosMask);
+        if (positionWord_.compare_exchange_weak(word, next, std::memory_order_acq_rel, std::memory_order_acquire))
+            return current;
+        // CAS failed: a seek()/stop() changed the word. 'word' is the new value; re-check state and retry.
+    }
 }
 
 TransportState Transport::state() const noexcept {
@@ -40,7 +53,7 @@ TransportState Transport::state() const noexcept {
 }
 
 std::size_t Transport::positionFrames() const noexcept {
-    return positionFrames_.load(std::memory_order_acquire);
+    return static_cast<std::size_t>(positionWord_.load(std::memory_order_acquire) & kPosMask);
 }
 
 bool Transport::isPlaying() const noexcept {

@@ -72,9 +72,14 @@ public:
 
 private:
     std::atomic<TransportState> state_{TransportState::Stopped};
-    std::atomic<std::size_t> positionFrames_{0};
     std::atomic<double> bpm_{120.0};
     std::atomic<int> timeSigNum_{4};
     std::atomic<int> timeSigDen_{4};
     std::atomic<int> ppq_{kDefaultPpq};
+
+    // Low 48 bits: position in frames. High 16 bits: version, bumped by seek()/stop() so a
+    // late advance() can never apply its step on top of a reset (no ABA).
+    static constexpr std::uint64_t kPosMask = (std::uint64_t{1} << 48) - 1;
+    std::atomic<std::uint64_t> positionWord_{0};
+    void resetPosition(std::size_t frame) noexcept;
 };

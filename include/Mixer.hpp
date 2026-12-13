@@ -13,9 +13,11 @@
 #include <vector>
 #include <array>
 #include <cstdint>
+#include <stdexcept>
 
 static constexpr std::size_t kMaxSendsPerTrack = 4;
 static constexpr std::size_t kMaxReturnBuses = 4;
+static constexpr std::size_t kMaxTracks = 32;
 
 struct SendSlot {
     std::atomic<std::size_t> busIndex{0};
@@ -189,9 +191,15 @@ public:
     MixerTrack& addTrack(std::string name = "Track");
     void clearTracks();
 
-    [[nodiscard]] std::size_t trackCount() const noexcept { return tracks_.size(); }
-    [[nodiscard]] MixerTrack& trackAt(std::size_t index) { return *tracks_.at(index); }
-    [[nodiscard]] const MixerTrack& trackAt(std::size_t index) const { return *tracks_.at(index); }
+    [[nodiscard]] std::size_t trackCount() const noexcept { return trackCount_.load(std::memory_order_acquire); }
+    [[nodiscard]] MixerTrack& trackAt(std::size_t index) {
+        if (index >= trackCount()) throw std::out_of_range("Mixer::trackAt");
+        return *tracks_[index];
+    }
+    [[nodiscard]] const MixerTrack& trackAt(std::size_t index) const {
+        if (index >= trackCount()) throw std::out_of_range("Mixer::trackAt");
+        return *tracks_[index];
+    }
 
     [[nodiscard]] float masterPeakLeft() const noexcept { return masterMeter_.peakLeft(); }
     [[nodiscard]] float masterPeakRight() const noexcept { return masterMeter_.peakRight(); }
@@ -207,14 +215,9 @@ public:
     }
 
     void resetAllPeaks() noexcept {
-        masterMeter_.reset();
-        for (auto& bus : returnBuses_) {
-            bus.meter.reset();
-        }
-        for (const auto& mTrack : tracks_) {
-            if (mTrack) {
-                mTrack->meter.reset();
-            }
+        const std::size_t count = trackCount();
+        for (std::size_t i = 0; i < count; ++i) {
+            if (tracks_[i]) tracks_[i]->meter.reset();
         }
     }
 
@@ -230,7 +233,8 @@ public:
     ) noexcept;
 
 private:
-    std::vector<std::unique_ptr<MixerTrack>> tracks_;
+    std::array<std::unique_ptr<MixerTrack>, kMaxTracks> tracks_{};
+    std::atomic<std::size_t> trackCount_{0};
     std::vector<float> scratchLeft_;
     std::vector<float> scratchRight_;
 
