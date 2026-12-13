@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <array>
+#include <utility>
 
 namespace aura::ui {
 
@@ -418,48 +419,95 @@ inline void emitClippedCirclePx(
     int viewportH,
     float r, float g, float b,
     int segments = 64,
-    float rimCoverage = 1.0f,
-    float centerCoverage = 1.0f
+    float featherPx = 1.0f
 ) noexcept {
-    if (viewportW <= 0 || viewportH <= 0 || radiusPx <= 0.0f || clip.w <= 0.0f || clip.h <= 0.0f) {
+    if (viewportW <= 0 || viewportH <= 0 || radiusPx <= 0.0f || clip.w <= 0.0f || clip.h <= 0.0f)
         return;
-    }
 
     const float cx = std::round(centerX);
     const float cy = std::round(centerY);
-    if (cx - radiusPx > clip.x + clip.w || cx + radiusPx < clip.x ||
-        cy - radiusPx > clip.y + clip.h || cy + radiusPx < clip.y) {
-        return;
-    }
+    const float outerR = radiusPx + featherPx * 0.5f;
+    if (cx - outerR > clip.x + clip.w || cx + outerR < clip.x ||
+        cy - outerR > clip.y + clip.h || cy + outerR < clip.y) return;
+
+    const float coreR = std::max(0.0f, radiusPx - featherPx * 0.5f);
 
     constexpr float kTwoPi = 6.28318530717958647692f;
     const int segs = std::clamp(segments, 8, 128);
     const float step = kTwoPi / static_cast<float>(segs);
 
-    float prevX = cx + radiusPx;
-    float prevY = cy;
+    float prevCos = 1.0f, prevSin = 0.0f;
 
     for (int i = 1; i <= segs; ++i) {
         const float angle = (i == segs) ? 0.0f : (static_cast<float>(i) * step);
-        const float nextX = cx + radiusPx * std::cos(angle);
-        const float nextY = cy + radiusPx * std::sin(angle);
+        const float c = std::cos(angle), sn = std::sin(angle);
+
+        const float ax = cx + coreR * prevCos,  ay = cy + coreR * prevSin;   // core, previous
+        const float bx = cx + coreR * c,        by = cy + coreR * sn;        // core, next
+        const float ox = cx + outerR * prevCos, oy = cy + outerR * prevSin;  // outer, previous
+        const float px = cx + outerR * c,       py = cy + outerR * sn;       // outer, next
 
         emitClippedTrianglePx(
             batch,
             cx, cy,
-            prevX, prevY,
-            nextX, nextY,
+            ax, ay,
+            bx, by,
+            clip,
+            viewportW, viewportH,
+            r, g, b
+        );
+        emitClippedTrianglePx(
+            batch,
+            ax, ay,
+            ox, oy,
+            px, py,
             clip,
             viewportW, viewportH,
             r, g, b,
-            centerCoverage,
-            rimCoverage,
-            rimCoverage
+            1.0f, 0.0f, 0.0f
+        );
+        emitClippedTrianglePx(
+            batch,
+            ax, ay,
+            px, py,
+            bx, by,
+            clip,
+            viewportW, viewportH,
+            r, g, b,
+            1.0f, 0.0f, 1.0f
         );
 
-        prevX = nextX;
-        prevY = nextY;
+        prevCos = c; prevSin = sn;
     }
+}
+
+// Line with soft 1px long edges (the two ends stay square).
+inline void emitClippedLinePx(
+    QuadBatch& batch, float x0, float y0, float x1, float y1, float thicknessPx,
+    RectPx clip, int viewportW, int viewportH,
+    float r, float g, float b, float featherPx = 1.0f
+) noexcept {
+    const float lx = x1 - x0, ly = y1 - y0;
+    const float len = std::sqrt(lx * lx + ly * ly);
+    if (len < 0.001f) return;
+
+    const float nx = -ly / len, ny = lx / len;
+    const float coreHalf = std::max(0.0f, thicknessPx * 0.5f - featherPx * 0.5f);
+    const float outerHalf = coreHalf + featherPx;
+    auto pt = [&](float x, float y, float half) noexcept { return std::pair<float, float>{x + nx * half, y + ny * half}; };
+
+    for (int side = -1; side <= 1; side += 2) {
+        const float sg = static_cast<float>(side);
+        const auto c0 = pt(x0, y0, sg * coreHalf),  c1 = pt(x1, y1, sg * coreHalf);
+        const auto o0 = pt(x0, y0, sg * outerHalf), o1 = pt(x1, y1, sg * outerHalf);
+        emitClippedTrianglePx(batch, c0.first, c0.second, o0.first, o0.second, o1.first, o1.second, clip, viewportW, viewportH, r, g, b, 1.0f, 0.0f, 0.0f);
+        emitClippedTrianglePx(batch, c0.first, c0.second, o1.first, o1.second, c1.first, c1.second, clip, viewportW, viewportH, r, g, b, 1.0f, 0.0f, 1.0f);
+    }
+
+    const auto a0 = pt(x0, y0, -coreHalf), a1 = pt(x0, y0, coreHalf);
+    const auto b0 = pt(x1, y1, -coreHalf), b1 = pt(x1, y1, coreHalf);
+    emitClippedTrianglePx(batch, a0.first, a0.second, a1.first, a1.second, b1.first, b1.second, clip, viewportW, viewportH, r, g, b);
+    emitClippedTrianglePx(batch, a0.first, a0.second, b1.first, b1.second, b0.first, b0.second, clip, viewportW, viewportH, r, g, b);
 }
 
 inline void drawKnobPx(

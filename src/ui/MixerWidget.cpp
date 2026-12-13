@@ -366,20 +366,17 @@ void drawClippedPanDial(
         // Outer ink ring + inner paper face with subtle outer rim AA
         emitClippedCirclePx(
             batch, cx, cy, kRadius, effectiveClip, vw, vh,
-            theme::kInk.r, theme::kInk.g, theme::kInk.b, kKnobSegments,
-            /*rimCoverage=*/0.85f, /*centerCoverage=*/1.0f
+            theme::kInk.r, theme::kInk.g, theme::kInk.b, kKnobSegments
         );
         emitClippedCirclePx(
             batch, cx, cy, innerR, effectiveClip, vw, vh,
-            theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, kKnobSegments,
-            /*rimCoverage=*/0.90f, /*centerCoverage=*/1.0f
+            theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, kKnobSegments
         );
 
         // Small center pivot
         emitClippedCirclePx(
             batch, cx, cy, 1.5f, effectiveClip, vw, vh,
-            theme::kGrid.r, theme::kGrid.g, theme::kGrid.b, kPivotSegments,
-            /*rimCoverage=*/0.90f, /*centerCoverage=*/1.0f
+            theme::kGrid.r, theme::kGrid.g, theme::kGrid.b, kPivotSegments
         );
 
         // Radial pointer line from near center hub out toward rim
@@ -396,46 +393,11 @@ void drawClippedPanDial(
         const float x1 = cx + std::sin(angle) * endDist;
         const float y1 = cy - std::cos(angle) * endDist;
 
-        const float lx = x1 - x0;
-        const float ly = y1 - y0;
-        const float len = std::sqrt(lx * lx + ly * ly);
-        if (len > 0.001f) {
-            constexpr float kLineThickness = 2.0f;
-            const float sx = (-ly / len) * kLineThickness * 0.5f;
-            const float sy = (lx / len) * kLineThickness * 0.5f;
-
-            constexpr float kEdgeCov = 0.75f;
-            emitClippedTrianglePx(
-                batch,
-                x0 + sx, y0 + sy,
-                x0 - sx, y0 - sy,
-                x1 - sx, y1 - sy,
-                effectiveClip,
-                vw,
-                vh,
-                theme::kInk.r,
-                theme::kInk.g,
-                theme::kInk.b,
-                /*covA=*/kEdgeCov,
-                /*covB=*/1.0f,
-                /*covC=*/1.0f
-            );
-            emitClippedTrianglePx(
-                batch,
-                x0 + sx, y0 + sy,
-                x1 - sx, y1 - sy,
-                x1 + sx, y1 + sy,
-                effectiveClip,
-                vw,
-                vh,
-                theme::kInk.r,
-                theme::kInk.g,
-                theme::kInk.b,
-                /*covA=*/kEdgeCov,
-                /*covB=*/1.0f,
-                /*covC=*/kEdgeCov
-            );
-        }
+        // Knob line
+        emitClippedLinePx(
+            batch, x0, y0, x1, y1, 2.0f, effectiveClip, vw, vh,
+            theme::kInk.r, theme::kInk.g, theme::kInk.b
+        );
     };
 
     drawKnobGeometry();
