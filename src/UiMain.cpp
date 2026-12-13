@@ -2,21 +2,18 @@
 #include "Mixer.hpp"
 #include "Transport.hpp"
 #include "AudioClip.hpp"
-#include "ui/Layout2D.hpp"
+#include "AuraVersion.hpp"
 
-#if defined(AURA_HAS_UI)
+#include "ui/Layout2D.hpp"
 #include "ui/UiRenderer.hpp"
 #include "ui/UiSnapshot.hpp"
 #include "ui/UiWindow.hpp"
-
 #include "ui/TransportIndicator.hpp"
 #include "ui/TimelineWidget.hpp"
 
 #include <SDL2/SDL.h>
-#endif
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -24,7 +21,6 @@
 
 namespace {
 
-#if defined(AURA_HAS_UI)
 void populateSnapshot(
     aura::ui::UiSnapshot& snap,
     const AudioEngine& engine,
@@ -56,7 +52,6 @@ void populateSnapshot(
         }
     }
 }
-#endif
 
 } // namespace
 
@@ -145,12 +140,13 @@ int main() {
         }
     });
 
+    std::cout << "AURA (UI) v" << aura::versionString() << '\n';
+
     engine.start();
 
-#if defined(AURA_HAS_UI)
     aura::ui::SnapshotBridge bridge;
     aura::ui::UiWindow window(aura::ui::UiConfig{
-        .title = "AURA",
+        .title = "Audio Utility for Realtime Arrangement - v" AURA_VERSION_STR,
         .width = 800,
         .height = 600,
         .targetFps = 60,
@@ -161,6 +157,8 @@ int main() {
     if (!window.isValid()) {
         std::cerr << "Failed to initialize UI window\n";
         engine.stop();
+        engine.setMixer(nullptr);
+        engine.setTransport(nullptr);
         return 1;
     }
 
@@ -223,11 +221,6 @@ int main() {
         window.endFrame();
         window.paceFrame(frameStartMs);
     }
-#else
-    while (engine.isRunning()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-#endif
 
     engine.stop();
     engine.setMixer(nullptr);

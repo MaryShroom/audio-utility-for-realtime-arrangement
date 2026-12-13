@@ -1,6 +1,51 @@
 cmake_minimum_required(VERSION 3.16)
 project(AURA VERSION 0.1.0 LANGUAGES CXX)
 
+set(AURA_VERSION_STR "${PROJECT_VERSION}")
+find_package(Git QUIET)
+
+if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+    # Check if HEAD is directly on a tag
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" describe --exact-match --tags HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE AURA_EXACT_TAG
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+
+    if(NOT AURA_EXACT_TAG STREQUAL "")
+        string(REGEX REPLACE "^v" "" AURA_VERSION_STR "${AURA_EXACT_TAG}")
+    else()
+        # Count commits since the most recent tag; fall back to total commits if untagged
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" describe --tags --abbrev=0
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            OUTPUT_VARIABLE AURA_LAST_TAG
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+
+        if(NOT AURA_LAST_TAG STREQUAL "")
+            set(AURA_COUNT_RANGE "${AURA_LAST_TAG}..HEAD")
+        else()
+            set(AURA_COUNT_RANGE "HEAD")
+        endif()
+
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" rev-list --count "${AURA_COUNT_RANGE}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            OUTPUT_VARIABLE AURA_DEV_COUNT
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+
+        if(AURA_DEV_COUNT MATCHES "^[0-9]+$")
+            set(AURA_VERSION_STR "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}-dev.${AURA_DEV_COUNT}")
+        endif()
+    endif()
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -69,6 +114,8 @@ else()
         ${AURA_ENGINE_SOURCES}
     )
 endif()
+
+target_compile_definitions(aura PRIVATE AURA_VERSION_STR="${AURA_VERSION_STR}")
 
 target_include_directories(aura
     PRIVATE

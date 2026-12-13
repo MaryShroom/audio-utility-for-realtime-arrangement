@@ -2,6 +2,7 @@
 #include "Mixer.hpp"
 #include "Transport.hpp"
 #include "AudioClip.hpp"
+#include "AuraVersion.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -66,6 +67,8 @@ int main() {
             }
         }
     });
+
+    std::cout << "AURA (headless) v" << AURA_VERSION_STR << '\n';
 
     engine.start();
 
