@@ -79,6 +79,28 @@ void drawBox(
     emitRectOutlinePx(batch, r, vw, vh, 1.0f, border.r, border.g, border.b);
 }
 
+void drawBoxFill(
+    QuadBatch& batch,
+    RectPx r,
+    int vw,
+    int vh,
+    ColorRgb fill = theme::kPaper
+) noexcept {
+    if (r.w <= 0.0f || r.h <= 0.0f) return;
+    addRectPxSafe(batch, r, vw, vh, fill.r, fill.g, fill.b, 2);
+}
+
+void drawBoxOutline(
+    QuadBatch& batch,
+    RectPx r,
+    int vw,
+    int vh,
+    ColorRgb border = theme::kInk
+) noexcept {
+    if (r.w <= 0.0f || r.h <= 0.0f) return;
+    emitRectOutlinePx(batch, r, vw, vh, 1.0f, border.r, border.g, border.b);
+}
+
 void drawVerticalMeter(
     QuadBatch& batch,
     RectPx r,
@@ -156,32 +178,7 @@ void drawVerticalFader(
         0
     );
 }
-/**
-void drawLinePx(
-    QuadBatch& batch,
-    float x0,
-    float y0,
-    float x1,
-    float y1,
-    float thickness,
-    int vw,
-    int vh,
-    ColorRgb c
-) noexcept {
-    const float lx = x1 - x0, ly = y1 - y0;
-    const float len = std::sqrt(lx * lx + ly * ly);
-    if (len < 0.001f || vw <= 0 || vh <= 0) return;
 
-    const float sx = -ly / len * thickness * 0.5f;
-    const float sy =  lx / len * thickness * 0.5f;
-
-    auto ndcX = [&](float px) noexcept { return px * 2.0f / static_cast<float>(vw) - 1.0f; };
-    auto ndcY = [&](float py) noexcept { return 1.0f - py * 2.0f / static_cast<float>(vh); };
-
-    batch.addTriangle(ndcX(x0+sx), ndcY(y0+sy), ndcX(x0-sx), ndcY(y0-sy), ndcX(x1-sx), ndcY(y1-sy), c.r, c.g, c.b);
-    batch.addTriangle(ndcX(x0+sx), ndcY(y0+sy), ndcX(x1-sx), ndcY(y1-sy), ndcX(x1+sx), ndcY(y1+sy), c.r, c.g, c.b);
-}
-**/
 void drawStripBasics(
     QuadBatch& batch,
     const FontAtlas& font,
@@ -358,6 +355,9 @@ void drawClippedPanDial(
 
     constexpr float kDiameter = 24.0f;
     constexpr float kRadius = kDiameter * 0.5f;
+    constexpr float kBorderPx = 1.0f;
+    constexpr int kKnobSegments = 64;
+    constexpr int kPivotSegments = 24;
     const RectPx knobRect{centerX - kRadius, centerY - kRadius, kDiameter, kDiameter};
 
     const float maxBottom = std::min(tracksClip.y + tracksClip.h, bottomLimit);
@@ -371,41 +371,33 @@ void drawClippedPanDial(
     const RectPx clipped = clipRectToBox(knobRect, effectiveClip);
     if (clipped.w <= 0.0f || clipped.h <= 0.0f) return;
 
-    // If clipped horizontally/vertically by scroll/clip bounds, scissor to `clipped`
-    // so triangles don't spill outside the mixer track clip region.
-    const bool needsScissor =
-        clipped.x > knobRect.x + 0.01f ||
-        clipped.y > knobRect.y + 0.01f ||
-        (clipped.x + clipped.w) < (knobRect.x + knobRect.w) - 0.01f ||
-        (clipped.y + clipped.h) < (knobRect.y + knobRect.h) - 0.01f;
-
     auto drawKnobGeometry = [&]() noexcept {
         const float cx = knobRect.x + kRadius;
         const float cy = knobRect.y + kRadius;
+        const float innerR = std::max(1.0f, kRadius - kBorderPx);
 
-        // Outer ink ring + paper face
-        addCirclePx(
-            batch, cx, cy, kRadius, vw, vh,
-            theme::kInk.r, theme::kInk.g, theme::kInk.b, 36
+        // Outer ink ring + thinner 1px border + paper face
+        emitClippedCirclePx(
+            batch, cx, cy, kRadius, effectiveClip, vw, vh,
+            theme::kInk.r, theme::kInk.g, theme::kInk.b, kKnobSegments
         );
-        addCirclePx(
-            batch, cx, cy, std::max(1.0f, kRadius - 1.5f), vw, vh,
-            theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 36
+        emitClippedCirclePx(
+            batch, cx, cy, innerR, effectiveClip, vw, vh,
+            theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, kKnobSegments
         );
 
         // Small center pivot
-        addCirclePx(
-            batch, cx, cy, 1.5f, vw, vh,
-            theme::kGrid.r, theme::kGrid.g, theme::kGrid.b, 16
+        emitClippedCirclePx(
+            batch, cx, cy, 1.5f, effectiveClip, vw, vh,
+            theme::kGrid.r, theme::kGrid.g, theme::kGrid.b, kPivotSegments
         );
 
-        // Radial pointer line from near center hub out to rim
+        // Radial pointer line from near center hub out toward rim
         constexpr float kPi = 3.14159265358979323846f;
         const float clampedPan = sanitizePan(pan);
         const float t = (clampedPan + 1.0f) * 0.5f;
         const float angle = (-0.75f + 1.50f * t) * kPi;
 
-        const float innerR = std::max(1.0f, kRadius - 1.5f);
         const float startDist = 2.0f;
         const float endDist = innerR * 0.78f;
 
@@ -414,50 +406,42 @@ void drawClippedPanDial(
         const float x1 = cx + std::sin(angle) * endDist;
         const float y1 = cy - std::cos(angle) * endDist;
 
-        // 2 triangles (6 vertices) forming a 1.6px thick pointer line
         const float lx = x1 - x0;
         const float ly = y1 - y0;
         const float len = std::sqrt(lx * lx + ly * ly);
         if (len > 0.001f) {
-            constexpr float kLineThickness = 1.6f;
+            constexpr float kLineThickness = 1.5f;
             const float sx = (-ly / len) * kLineThickness * 0.5f;
             const float sy = (lx / len) * kLineThickness * 0.5f;
 
-            const float invW = 2.0f / static_cast<float>(vw);
-            const float invH = 2.0f / static_cast<float>(vh);
-            auto toX = [&](float px) noexcept { return px * invW - 1.0f; };
-            auto toY = [&](float py) noexcept { return 1.0f - py * invH; };
-
-            batch.addTriangle(
-                toX(x0 + sx), toY(y0 + sy),
-                toX(x0 - sx), toY(y0 - sy),
-                toX(x1 - sx), toY(y1 - sy),
-                theme::kInk.r, theme::kInk.g, theme::kInk.b
+            emitClippedTrianglePx(
+                batch,
+                x0 + sx, y0 + sy,
+                x0 - sx, y0 - sy,
+                x1 - sx, y1 - sy,
+                effectiveClip,
+                vw,
+                vh,
+                theme::kInk.r,
+                theme::kInk.g,
+                theme::kInk.b
             );
-            batch.addTriangle(
-                toX(x0 + sx), toY(y0 + sy),
-                toX(x1 - sx), toY(y1 - sy),
-                toX(x1 + sx), toY(y1 + sy),
-                theme::kInk.r, theme::kInk.g, theme::kInk.b
+            emitClippedTrianglePx(
+                batch,
+                x0 + sx, y0 + sy,
+                x1 - sx, y1 - sy,
+                x1 + sx, y1 + sy,
+                effectiveClip,
+                vw,
+                vh,
+                theme::kInk.r,
+                theme::kInk.g,
+                theme::kInk.b
             );
         }
     };
 
-    if (needsScissor) {
-        ScissorGuard guard(
-            batch,
-            clipped,
-            vw,
-            vh,
-            glEnable,
-            glDisable,
-            glScissor
-        );
-        batch.begin();
-        drawKnobGeometry();
-    } else {
-        drawKnobGeometry();
-    }
+    drawKnobGeometry();
 }
 
 void drawClippedStrip(
@@ -664,10 +648,10 @@ void MixerWidget::render(
                 : (bounds.y + bounds.h);
             const float stripH = std::max(0.0f, stripBottomLimit - bounds.y);
 
-            // Left track strips container
+            // Pass 1: Fills, meters, faders, knobs, toggles, and master strip
             if (tracksW > 1.0f && stripH > 0.0f) {
                 const RectPx tracksBox{bounds.x, bounds.y, tracksW, stripH};
-                drawBox(clippedBatch, tracksBox, viewportW, viewportH);
+                drawBoxFill(clippedBatch, tracksBox, viewportW, viewportH, theme::kPaper);
 
                 const float rightEdge = bounds.x + tracksW;
                 for (std::size_t i = 0; i < visibleTracks; ++i) {
@@ -690,31 +674,15 @@ void MixerWidget::render(
                 }
 
                 if (scroll.visible) {
-                    // Scrollbar drawn outside tracksBox inside the mixer bounds clip
-                    drawBox(
-                        clippedBatch,
-                        scroll.barRect,
-                        viewportW,
-                        viewportH,
-                        theme::kPaper,
-                        theme::kInk
-                    );
-                    drawBox(
-                        clippedBatch,
-                        scroll.thumbRect,
-                        viewportW,
-                        viewportH,
-                        theme::kGrid,
-                        theme::kInk
-                    );
+                    drawBoxFill(clippedBatch, scroll.barRect, viewportW, viewportH, theme::kPaper);
+                    drawBoxFill(clippedBatch, scroll.thumbRect, viewportW, viewportH, theme::kGrid);
                 }
             }
 
-            // Right MASTER strip
             if (masterW > 1.0f) {
                 const float masterX = bounds.x + tracksW + gapW;
                 const RectPx masterBox{masterX, bounds.y, masterW, bounds.h};
-                drawBox(clippedBatch, masterBox, viewportW, viewportH);
+                drawBoxFill(clippedBatch, masterBox, viewportW, viewportH, theme::kPaper);
 
                 const float normMasterGain = sanitize01(snapshot.masterGain / kMaxMasterGain);
                 drawStripBasics(
@@ -729,6 +697,45 @@ void MixerWidget::render(
                     viewportH,
                     glyphScratch
                 );
+            }
+
+            // Pass 2: Container, strip divider, scrollbar, and master borders above scrolled knobs
+            if (tracksW > 1.0f && stripH > 0.0f) {
+                const RectPx tracksBox{bounds.x, bounds.y, tracksW, stripH};
+                const float rightEdge = bounds.x + tracksW;
+                for (std::size_t i = 0; i < visibleTracks; ++i) {
+                    const float rawX = bounds.x + static_cast<float>(i) * theme::kStripW - clampedScroll;
+                    if (rawX + theme::kStripW <= bounds.x) continue;
+                    if (rawX >= rightEdge) break;
+
+                    const float sepX = rawX + theme::kStripW;
+                    if (const RectPx sepRect = clipRectToBox(RectPx{sepX, bounds.y, 1.0f, stripH}, tracksBox);
+                        sepRect.w > 0.0f && sepRect.h > 0.0f) {
+                        addRectPxSafe(
+                            clippedBatch,
+                            sepRect,
+                            viewportW,
+                            viewportH,
+                            theme::kInk.r,
+                            theme::kInk.g,
+                            theme::kInk.b,
+                            1
+                        );
+                    }
+                }
+
+                drawBoxOutline(clippedBatch, tracksBox, viewportW, viewportH, theme::kInk);
+
+                if (scroll.visible) {
+                    drawBoxOutline(clippedBatch, scroll.barRect, viewportW, viewportH, theme::kInk);
+                    drawBoxOutline(clippedBatch, scroll.thumbRect, viewportW, viewportH, theme::kInk);
+                }
+            }
+
+            if (masterW > 1.0f) {
+                const float masterX = bounds.x + tracksW + gapW;
+                const RectPx masterBox{masterX, bounds.y, masterW, bounds.h};
+                drawBoxOutline(clippedBatch, masterBox, viewportW, viewportH, theme::kInk);
             }
         }
     );

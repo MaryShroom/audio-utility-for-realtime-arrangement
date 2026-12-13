@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <array>
 
 namespace aura::ui {
 
@@ -260,6 +261,174 @@ inline void addCirclePx(
     const float ry = radiusPx * (2.0f / static_cast<float>(viewportH));
 
     batch.addCircle(ndcCx, ndcCy, rx, ry, r, g, b, segments);
+}
+
+inline void emitClippedTrianglePx(
+    QuadBatch& batch,
+    float ax, float ay,
+    float bx, float by,
+    float cx, float cy,
+    RectPx clip,
+    int viewportW,
+    int viewportH,
+    float r, float g, float b
+) noexcept {
+    if (viewportW <= 0 || viewportH <= 0 || clip.w <= 0.0f || clip.h <= 0.0f) return;
+    if (!std::isfinite(ax) || !std::isfinite(ay) ||
+        !std::isfinite(bx) || !std::isfinite(by) ||
+        !std::isfinite(cx) || !std::isfinite(cy)) {
+        return;
+    }
+
+    struct Pt {
+        float x;
+        float y;
+    };
+
+    constexpr std::size_t kMaxPoly = 8;
+    std::array<Pt, kMaxPoly> poly{Pt{ax, ay}, Pt{bx, by}, Pt{cx, cy}};
+    std::size_t count = 3;
+
+    const float left = clip.x;
+    const float right = clip.x + clip.w;
+    const float top = clip.y;
+    const float bottom = clip.y + clip.h;
+
+    auto clipAgainstEdge = [&](auto isInside, auto intersect) noexcept {
+        if (count == 0) return;
+        std::array<Pt, kMaxPoly> next{};
+        std::size_t nextCount = 0;
+
+        auto pushPt = [&](Pt p) noexcept {
+            if (nextCount < kMaxPoly) {
+                next[nextCount++] = p;
+            }
+        };
+
+        Pt prev = poly[count - 1];
+        bool prevIn = isInside(prev);
+
+        for (std::size_t i = 0; i < count; ++i) {
+            const Pt cur = poly[i];
+            const bool curIn = isInside(cur);
+            if (curIn) {
+                if (!prevIn) pushPt(intersect(prev, cur));
+                pushPt(cur);
+            } else if (prevIn) {
+                pushPt(intersect(prev, cur));
+            }
+            prev = cur;
+            prevIn = curIn;
+        }
+
+        poly = next;
+        count = nextCount;
+    };
+
+    // Left edge: x >= left
+    clipAgainstEdge(
+        [&](Pt p) noexcept { return p.x >= left; },
+        [&](Pt a, Pt b) noexcept {
+            const float dx = b.x - a.x;
+            const float t = (std::fabs(dx) > 1e-6f) ? ((left - a.x) / dx) : 0.0f;
+            return Pt{left, a.y + t * (b.y - a.y)};
+        }
+    );
+
+    // Right edge: x <= right
+    clipAgainstEdge(
+        [&](Pt p) noexcept { return p.x <= right; },
+        [&](Pt a, Pt b) noexcept {
+            const float dx = b.x - a.x;
+            const float t = (std::fabs(dx) > 1e-6f) ? ((right - a.x) / dx) : 0.0f;
+            return Pt{right, a.y + t * (b.y - a.y)};
+        }
+    );
+
+    // Top edge: y >= top
+    clipAgainstEdge(
+        [&](Pt p) noexcept { return p.y >= top; },
+        [&](Pt a, Pt b) noexcept {
+            const float dy = b.y - a.y;
+            const float t = (std::fabs(dy) > 1e-6f) ? ((top - a.y) / dy) : 0.0f;
+            return Pt{a.x + t * (b.x - a.x), top};
+        }
+    );
+
+    // Bottom edge: y <= bottom
+    clipAgainstEdge(
+        [&](Pt p) noexcept { return p.y <= bottom; },
+        [&](Pt a, Pt b) noexcept {
+            const float dy = b.y - a.y;
+            const float t = (std::fabs(dy) > 1e-6f) ? ((bottom - a.y) / dy) : 0.0f;
+            return Pt{a.x + t * (b.x - a.x), bottom};
+        }
+    );
+
+    if (count < 3) return;
+
+    const float invW = 2.0f / static_cast<float>(viewportW);
+    const float invH = 2.0f / static_cast<float>(viewportH);
+    auto toNdcX = [&](float px) noexcept { return (px * invW) - 1.0f; };
+    auto toNdcY = [&](float py) noexcept { return 1.0f - (py * invH); };
+
+    for (std::size_t i = 1; i + 1 < count; ++i) {
+        batch.addTriangle(
+            toNdcX(poly[0].x), toNdcY(poly[0].y),
+            toNdcX(poly[i].x), toNdcY(poly[i].y),
+            toNdcX(poly[i + 1].x), toNdcY(poly[i + 1].y),
+            r, g, b
+        );
+    }
+}
+
+inline void emitClippedCirclePx(
+    QuadBatch& batch,
+    float centerX,
+    float centerY,
+    float radiusPx,
+    RectPx clip,
+    int viewportW,
+    int viewportH,
+    float r, float g, float b,
+    int segments = 64
+) noexcept {
+    if (viewportW <= 0 || viewportH <= 0 || radiusPx <= 0.0f || clip.w <= 0.0f || clip.h <= 0.0f) {
+        return;
+    }
+
+    const float cx = std::round(centerX);
+    const float cy = std::round(centerY);
+    if (cx - radiusPx > clip.x + clip.w || cx + radiusPx < clip.x ||
+        cy - radiusPx > clip.y + clip.h || cy + radiusPx < clip.y) {
+        return;
+    }
+
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    const int segs = std::clamp(segments, 8, 128);
+    const float step = kTwoPi / static_cast<float>(segs);
+
+    float prevX = cx + radiusPx;
+    float prevY = cy;
+
+    for (int i = 1; i <= segs; ++i) {
+        const float angle = (i == segs) ? 0.0f : (static_cast<float>(i) * step);
+        const float nextX = cx + radiusPx * std::cos(angle);
+        const float nextY = cy + radiusPx * std::sin(angle);
+
+        emitClippedTrianglePx(
+            batch,
+            cx, cy,
+            prevX, prevY,
+            nextX, nextY,
+            clip,
+            viewportW, viewportH,
+            r, g, b
+        );
+
+        prevX = nextX;
+        prevY = nextY;
+    }
 }
 
 inline void drawKnobPx(
