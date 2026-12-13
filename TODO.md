@@ -36,6 +36,7 @@
   - [x] Implement `Transport` state machine (`Stopped`, `Playing`, `Paused`)
   - [x] Track playhead position accurately in samples (with helper conversions to/from seconds)
   - [x] Enforce sample-rate matching / warning on clip load (pragmatic Phase 2 start; defer offline resampling or fractional phase stepping to a later setting/enhancement)
+  - [x] Thread-safe position updates (seek/stop/advance use a versioned atomic, no ABA race)
 - [x] **Tracks & Clip Placement**
   - [x] Create `AudioClip` struct (buffer reference, timeline start position in samples, clip offset, length)
   - [x] Create `AudioTrack` class capable of scheduling and reading overlapping/sequential clips at the current playhead
@@ -105,8 +106,10 @@
   - [x] Define main DAW window layout (top transport bar, flexible center timeline/arrangement workspace, and docked mixer/meter strip) with compact/collapse rules and `glScissor` clipping for scrollable/container panels
   - [x] Implement `FontAtlas` (`stb_truetype.h` `GL_RED` atlas + metrics/quad layout helpers) and wire `src/ui/FontAtlas.cpp` into `CMakeLists.txt`
   - [x] Port `MixerWidget` to light-paper track/master strips with dual vertical peak meters, faders, pan indicators, `M`/`S` toggles, and `FontAtlas` labels (track names, `MASTER`, `M`, `S`) synced via `UiSnapshot` (`gain`, `pan`, `masterGain`, `name`) under ASan/TSan
-  - [x] Add interactive mouse hit-testing and dragging in `MixerWidget` (`MixerState` + `MixerWidget::update`) for track faders, pan dials, M/S toggles, and master fader, plus multi-track test setup in `main.cpp` (verified under ASan/TSan, including intentional long-name header clipping check)
-  - [ ] Render timeline arrangement view, audio waveforms, piano roll editor, mixer faders, and per-track peak meters
+  - [x] Add interactive mouse hit-testing and dragging in `MixerWidget` (`MixerState` + `MixerWidget::update`) for track faders, pan dials, M/S toggles, and master fader, plus multi-track test setup in `UiMain.cpp` (verified under ASan/TSan, including intentional long-name header clipping check)
+  - [x] Render timeline arrangement view, audio waveforms, mixer faders, and per-track peak meters
+  - [ ] Piano roll editor (note grid, draw/move/resize notes, velocity lane) on top of `MidiClip`
+  - [x] Timeline scrolling (wheel, shift-wheel, both scrollbars), ruler scrubbing, and mixer horizontal scroll
 - [x] **Aux / Send Buses & Routing**
   - [x] Support pre/post-fader sends from tracks to shared return buses (reverb/delay) and submix groups
 - [x] **Offline Rendering (Export / Bounce)**
@@ -130,11 +133,34 @@
   - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
 - [ ] **UI Polish & Additional Widgets**
   - [x] Route live audio/track levels through `Mixer` tracks so per-track and master peak meters animate dynamically in the UI
-  - [ ] Add UV / textured quad support and four-rectangle box outlines to `QuadBatch` / `Layout2D` for glyph rendering and widget borders
-  - [x] Add beat/bar/BPM, playhead time, and track/strip labels using `FontAtlas`
-  - [x] Add mouse hit-testing, transport play/stop/seek interaction, panel collapse/toggle support, and optional Dear ImGui overlays/controls where helpful
+  - [x] Add UV / textured quad support and four-rectangle box outlines to `QuadBatch` / `Layout2D` for glyph rendering and widget borders
+  - [x] Add bar:beat.ticks, BPM, playhead time, and track/strip labels using `FontAtlas`
+  - [x] Mouse hit-testing for transport buttons, timeline (ruler scrub, scrollbars, wheel) and mixer (faders, pan dials, M/S, master)
+  - [x] Transport play / pause / stop / seek interaction
+  - [x] Mixer auto-collapses when the window is too short (`computeMainLayout` + `mixerVisible`)
+  - [ ] Manual panel collapse/toggle (button or key for mixer / browser / inspector)
   - [x] Implement fragment-shader / edge-AA + premultiplied alpha blending for `QuadBatch` (smooth anti-aliased circles, pointers, and edges while preserving crisp 1px borders, text, and `ScissorGuard` draw order)
 - [ ] **Timeline track controls (corner under track list)**
-  - [ ] Add `+ Track` button and menu (Add audio track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
+  - [ ] Add `+ Track` button and menu (Add audio track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu *(Remove needs "Safe track removal" in Misc)*
   - [ ] Horizontal zoom slider next to it
-  - [ ] Confirm `Mixer` can add/remove tracks safely while the audio thread runs (adding by append is likely fine; remove needs a safe hand-off)
+
+---
+
+## Misc
+*Engine and housekeeping tasks that don't belong to a specific phase.*
+
+- [ ] **Track list safety**
+  - [x] `Mixer` supports adding tracks safely while the audio thread runs (fixed 32-slot array + atomic count)
+  - [ ] Safe track removal (a `removed` flag the audio thread skips, with memory freed only while the engine is stopped, or an immutable track list swap)
+- [ ] **Frame pacing**
+  - [x] Idle-frame throttle (350 ms hold window, 33 ms idle wait)
+  - [ ] App settings: max FPS and idle wait (replaces the fixed 33 ms idle wait)
+- [ ] **Undecided**
+  - [ ] Dear ImGui overlays/controls for debug or dev tools (removed from the build; decide whether to bring back, or drop this line)
+
+---
+
+## Issues
+*Known bugs and rough edges. Move an item to Done / delete it once fixed.*
+
+- [ ] _(nothing logged yet)_

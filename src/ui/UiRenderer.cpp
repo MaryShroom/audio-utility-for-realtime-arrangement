@@ -214,7 +214,7 @@ void UiRenderer::render(
     drawCenteredTextInBox(quadBatch_, fontAtlas_, bpmBuf, bpmBox, w, h, theme::kInk, glyphScratch_);
     x += 104.0f;
 
-    // Beat:Bar.Ticks
+    // Bar:Beat.Ticks
     char posBuf[48]{};
     formatBarBeat(posBuf, sizeof(posBuf), snapshot.barNumber, snapshot.beatInBar, snapshot.timeSigDenom);
     const RectPx posBox{x, rowY, 112.0f, kSlotH};
