@@ -157,23 +157,6 @@ void drawVerticalFader(
     );
 }
 
-void drawToggleBox(
-    QuadBatch& batch,
-    const FontAtlas& font,
-    const char* label,
-    RectPx r,
-    bool active,
-    int vw,
-    int vh,
-    std::vector<GlyphQuadPx>& scratch
-) noexcept {
-    if (r.w <= 0.0f || r.h <= 0.0f) return;
-    const ColorRgb fill = active ? theme::kGrid : theme::kPaper;
-    addRectPxSafe(batch, r, vw, vh, fill.r, fill.g, fill.b, 1);
-    emitRectOutlinePx(batch, r, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
-    drawCenteredText(batch, font, label, r, vw, vh, theme::kInk, scratch);
-}
-
 void drawLinePx(
     QuadBatch& batch,
     float x0,
@@ -197,47 +180,6 @@ void drawLinePx(
 
     batch.addTriangle(ndcX(x0+sx), ndcY(y0+sy), ndcX(x0-sx), ndcY(y0-sy), ndcX(x1-sx), ndcY(y1-sy), c.r, c.g, c.b);
     batch.addTriangle(ndcX(x0+sx), ndcY(y0+sy), ndcX(x1-sx), ndcY(y1-sy), ndcX(x1+sx), ndcY(y1+sy), c.r, c.g, c.b);
-}
-
-void drawPanDial(
-    QuadBatch& batch,
-    float cx,
-    float cy,
-    float pan,
-    int vw,
-    int vh
-) noexcept {
-    const float clampedPan = sanitizePan(pan);
-    const RectPx dialBox{cx - 13.0f, cy - 13.0f, 26.0f, 26.0f};
-    addRectPxSafe(batch, dialBox, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 1);
-    emitRectOutlinePx(batch, dialBox, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
-
-    // Pointer indicator offset from center along pan angle
-    const float angle = clampedPan * 2.4f;   // about ±137°
-    const float tipX = cx + std::sin(angle) * 10.0f;
-    const float tipY = cy - std::cos(angle) * 10.0f;
-    const float minX = std::min(cx, tipX) - 1.0f;
-    const float minY = std::min(cy, tipY) - 1.0f;
-    const float spanW = std::max(2.0f, std::fabs(tipX - cx) + 2.0f);
-    const float spanH = std::max(2.0f, std::fabs(tipY - cy) + 2.0f);
-
-    drawLinePx(
-        batch, cx, cy,
-        cx + std::sin(angle) * 12.0f,
-        cy - std::cos(angle) * 12.0f,
-        2.0f, vw, vh, theme::kInk
-    );
-
-    addRectPxSafe(
-        batch,
-        RectPx{minX, minY, spanW, spanH},
-        vw,
-        vh,
-        theme::kInk.r,
-        theme::kInk.g,
-        theme::kInk.b,
-        0
-    );
 }
 
 void drawStripBasics(
@@ -281,6 +223,274 @@ void drawStripBasics(
                 vh
             );
         }
+    }
+}
+
+[[nodiscard]] RectPx clipRectToBox(RectPx r, RectPx clip) noexcept {
+    if (r.w <= 0.0f || r.h <= 0.0f || clip.w <= 0.0f || clip.h <= 0.0f) {
+        return RectPx{};
+    }
+    const float x0 = std::max(r.x, clip.x);
+    const float y0 = std::max(r.y, clip.y);
+    const float x1 = std::min(r.x + r.w, clip.x + clip.w);
+    const float y1 = std::min(r.y + r.h, clip.y + clip.h);
+    if (x1 <= x0 || y1 <= y0) {
+        return RectPx{};
+    }
+    return RectPx{x0, y0, x1 - x0, y1 - y0};
+}
+
+void drawClippedMeter(
+    QuadBatch& batch,
+    RectPx r,
+    RectPx clip,
+    float level,
+    int vw,
+    int vh
+) noexcept {
+    const RectPx box = clipRectToBox(r, clip);
+    if (box.w <= 1.0f || box.h <= 1.0f) return;
+
+    const float clamped = sanitize01(sanitizePeak(level));
+    const ColorRgb fillCol = clamped > 0.9f ? theme::kLoud : theme::kShade;
+
+    addRectPxSafe(batch, box, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 2);
+    if (clamped > 0.0f) {
+        const float fillH = box.h * clamped;
+        addRectPxSafe(
+            batch,
+            RectPx{box.x, box.y + (box.h - fillH), box.w, fillH},
+            vw,
+            vh,
+            fillCol.r,
+            fillCol.g,
+            fillCol.b,
+            1
+        );
+    }
+    emitRectOutlinePx(batch, box, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
+}
+
+void drawClippedFader(
+    QuadBatch& batch,
+    RectPx trackRect,
+    RectPx clip,
+    float normValue,
+    int vw,
+    int vh
+) noexcept {
+    if (trackRect.w <= 2.0f || trackRect.h <= 4.0f) return;
+    const float shown = sanitize01(normValue);
+    const float cx = trackRect.x + trackRect.w * 0.5f;
+    const float thumbY = trackRect.y + (1.0f - shown) * trackRect.h;
+
+    const RectPx slot{cx - 2.0f, trackRect.y, 4.0f, trackRect.h};
+    const RectPx thumb{cx - 8.0f, thumbY - 9.0f, 16.0f, 18.0f};
+    const RectPx tick{cx - 6.0f, thumbY - 1.0f, 12.0f, 2.0f};
+
+    if (const RectPx cSlot = clipRectToBox(slot, clip); cSlot.w > 0.0f && cSlot.h > 0.0f) {
+        addRectPxSafe(batch, cSlot, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 2);
+        emitRectOutlinePx(batch, cSlot, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
+    }
+    if (const RectPx cThumb = clipRectToBox(thumb, clip); cThumb.w > 0.0f && cThumb.h > 0.0f) {
+        addRectPxSafe(batch, cThumb, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 1);
+        emitRectOutlinePx(batch, cThumb, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
+    }
+    if (const RectPx cTick = clipRectToBox(tick, clip); cTick.w > 0.0f && cTick.h > 0.0f) {
+        addRectPxSafe(batch, cTick, vw, vh, theme::kInk.r, theme::kInk.g, theme::kInk.b, 0);
+    }
+}
+
+void drawClippedToggle(
+    QuadBatch& batch,
+    const FontAtlas& font,
+    const char* label,
+    RectPx r,
+    RectPx clip,
+    bool active,
+    int vw,
+    int vh,
+    std::vector<GlyphQuadPx>& scratch
+) noexcept {
+    const RectPx box = clipRectToBox(r, clip);
+    if (box.w <= 0.0f || box.h <= 0.0f) return;
+
+    const ColorRgb fill = active ? theme::kGrid : theme::kPaper;
+    addRectPxSafe(batch, box, vw, vh, fill.r, fill.g, fill.b, 1);
+    emitRectOutlinePx(batch, box, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
+
+    const RectPx textClip = clipRectToBox(r, clip);
+    if (textClip.w > 0.0f && textClip.h > 0.0f && label && label[0] != '\0') {
+        const float textW = font.measureTextWidth(label);
+        const float lineH = font.ascent() - font.descent();
+        const float x = (textW > r.w - 4.0f)
+            ? r.x + 4.0f
+            : std::floor(r.x + (r.w - textW) * 0.5f);
+        const float top = std::floor(r.y + (r.h - lineH) * 0.5f);
+        emitTextPx(
+            batch,
+            font,
+            label,
+            x,
+            top + font.ascent(),
+            vw,
+            vh,
+            theme::kInk.r,
+            theme::kInk.g,
+            theme::kInk.b,
+            scratch,
+            &textClip
+        );
+    }
+}
+
+void drawClippedPanDial(
+    QuadBatch& batch,
+    float cx,
+    float cy,
+    float pan,
+    RectPx clip,
+    int vw,
+    int vh
+) noexcept {
+    const float clampedPan = sanitizePan(pan);
+    const RectPx dialBox{cx - 13.0f, cy - 13.0f, 26.0f, 26.0f};
+    const RectPx clippedBox = clipRectToBox(dialBox, clip);
+    if (clippedBox.w <= 0.0f || clippedBox.h <= 0.0f) return;
+
+    addRectPxSafe(batch, clippedBox, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 1);
+    emitRectOutlinePx(batch, clippedBox, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
+
+    const float angle = clampedPan * 2.4f;
+    const float tipX = cx + std::sin(angle) * 10.0f;
+    const float tipY = cy - std::cos(angle) * 10.0f;
+    const float minX = std::min(cx, tipX) - 1.0f;
+    const float minY = std::min(cy, tipY) - 1.0f;
+    const float spanW = std::max(2.0f, std::fabs(tipX - cx) + 2.0f);
+    const float spanH = std::max(2.0f, std::fabs(tipY - cy) + 2.0f);
+
+    if (const RectPx lineClip = clipRectToBox(RectPx{minX, minY, spanW, spanH}, clip);
+        lineClip.w > 0.0f && lineClip.h > 0.0f) {
+        drawLinePx(
+            batch,
+            std::clamp(cx, lineClip.x, lineClip.x + lineClip.w),
+            std::clamp(cy, lineClip.y, lineClip.y + lineClip.h),
+            std::clamp(cx + std::sin(angle) * 12.0f, lineClip.x, lineClip.x + lineClip.w),
+            std::clamp(cy - std::cos(angle) * 12.0f, lineClip.y, lineClip.y + lineClip.h),
+            2.0f,
+            vw,
+            vh,
+            theme::kInk
+        );
+        addRectPxSafe(batch, lineClip, vw, vh, theme::kInk.r, theme::kInk.g, theme::kInk.b, 0);
+    }
+}
+
+void drawClippedStrip(
+    QuadBatch& batch,
+    const FontAtlas& font,
+    const TrackSnapshot& tr,
+    RectPx stripRect,
+    RectPx tracksClip,
+    float stripBottomLimit,
+    int vw,
+    int vh,
+    std::vector<GlyphQuadPx>& scratch
+) noexcept {
+    if (clipRectToBox(stripRect, tracksClip).w <= 0.0f) return;
+
+    const char* trackTitle = tr.name[0] != '\0' ? tr.name : "TRACK";
+    const RectPx headerBox{stripRect.x, stripRect.y, stripRect.w, 20.0f};
+    const RectPx clippedHeader = clipRectToBox(headerBox, tracksClip);
+    if (clippedHeader.w > 0.0f && clippedHeader.h > 0.0f) {
+        const float textW = font.measureTextWidth(trackTitle);
+        const float lineH = font.ascent() - font.descent();
+        const float x = (textW > headerBox.w - 4.0f)
+            ? headerBox.x + 4.0f
+            : std::floor(headerBox.x + (headerBox.w - textW) * 0.5f);
+        const float top = std::floor(headerBox.y + (headerBox.h - lineH) * 0.5f);
+        emitTextPx(
+            batch,
+            font,
+            trackTitle,
+            x,
+            top + font.ascent(),
+            vw,
+            vh,
+            theme::kInk.r,
+            theme::kInk.g,
+            theme::kInk.b,
+            scratch,
+            &clippedHeader
+        );
+    }
+
+    if (const RectPx divider = clipRectToBox(RectPx{stripRect.x, stripRect.y + 20.0f, stripRect.w, 1.0f}, tracksClip);
+        divider.w > 0.0f && divider.h > 0.0f) {
+        addRectPxSafe(batch, divider, vw, vh, theme::kInk.r, theme::kInk.g, theme::kInk.b, 1);
+    }
+
+    const float top = stripRect.y + 28.0f;
+    const float bottom = stripRect.y + stripRect.h - 10.0f;
+    if (bottom > top + 8.0f) {
+        drawClippedMeter(
+            batch,
+            RectPx{stripRect.x + 8.0f, top, 9.0f, bottom - top},
+            tracksClip,
+            tr.peakLeft,
+            vw,
+            vh
+        );
+        drawClippedMeter(
+            batch,
+            RectPx{stripRect.x + 21.0f, top, 9.0f, bottom - top},
+            tracksClip,
+            tr.peakRight,
+            vw,
+            vh
+        );
+        if (bottom - top > 14.0f) {
+            drawClippedFader(
+                batch,
+                RectPx{stripRect.x + stripRect.w - 36.0f, top + 6.0f, 24.0f, bottom - top - 12.0f},
+                tracksClip,
+                sanitize01(tr.gain),
+                vw,
+                vh
+            );
+        }
+    }
+
+    drawClippedPanDial(batch, stripRect.x + 50.0f, stripRect.y + 42.0f, tr.pan, tracksClip, vw, vh);
+
+    const float ctrlBottom = stripBottomLimit - 10.0f;
+    drawClippedToggle(
+        batch,
+        font,
+        "M",
+        RectPx{stripRect.x + 41.0f, ctrlBottom - 40.0f, 18.0f, 18.0f},
+        tracksClip,
+        tr.muted,
+        vw,
+        vh,
+        scratch
+    );
+    drawClippedToggle(
+        batch,
+        font,
+        "S",
+        RectPx{stripRect.x + 41.0f, ctrlBottom - 19.0f, 18.0f, 18.0f},
+        tracksClip,
+        tr.solo,
+        vw,
+        vh,
+        scratch
+    );
+
+    const float sepX = stripRect.x + stripRect.w;
+    if (const RectPx sepRect = clipRectToBox(RectPx{sepX, stripRect.y, 1.0f, stripRect.h}, tracksClip);
+        sepRect.w > 0.0f && sepRect.h > 0.0f) {
+        addRectPxSafe(batch, sepRect, vw, vh, theme::kInk.r, theme::kInk.g, theme::kInk.b, 1);
     }
 }
 
@@ -382,77 +592,22 @@ void MixerWidget::render(
                     if (rawX + theme::kStripW <= bounds.x) continue;
                     if (rawX >= rightEdge) break;
 
-                    const float clippedLeft = std::max(rawX, bounds.x);
-                    const float clippedRight = std::min(rawX + theme::kStripW, rightEdge);
-                    const float actualW = clippedRight - clippedLeft;
-                    if (actualW <= 0.0f) continue;
-
-                    // Keep full strip coordinate frame when scrolled partially off-left so controls stay aligned
                     const RectPx stripRect{rawX, bounds.y, theme::kStripW, stripH};
-                    const auto& tr = snapshot.tracks[i];
-                    const char* trackTitle = tr.name[0] != '\0' ? tr.name : "TRACK";
-
-                    drawStripBasics(
+                    drawClippedStrip(
                         clippedBatch,
                         font,
-                        trackTitle,
+                        snapshot.tracks[i],
                         stripRect,
-                        tr.peakLeft,
-                        tr.peakRight,
-                        sanitize01(tr.gain),
+                        tracksBox,
+                        stripBottomLimit,
                         viewportW,
                         viewportH,
                         glyphScratch
                     );
-
-                    drawPanDial(
-                        clippedBatch,
-                        rawX + 50.0f,
-                        bounds.y + 42.0f,
-                        tr.pan,
-                        viewportW,
-                        viewportH
-                    );
-
-                    const float bottom = stripBottomLimit - 10.0f;
-                    drawToggleBox(
-                        clippedBatch,
-                        font,
-                        "M",
-                        RectPx{rawX + 41.0f, bottom - 40.0f, 18.0f, 18.0f},
-                        tr.muted,
-                        viewportW,
-                        viewportH,
-                        glyphScratch
-                    );
-                    drawToggleBox(
-                        clippedBatch,
-                        font,
-                        "S",
-                        RectPx{rawX + 41.0f, bottom - 19.0f, 18.0f, 18.0f},
-                        tr.solo,
-                        viewportW,
-                        viewportH,
-                        glyphScratch
-                    );
-
-                    // Strip separator on the right edge of this strip slot
-                    const float sepX = rawX + theme::kStripW;
-                    if (sepX > bounds.x && sepX < rightEdge) {
-                        addRectPxSafe(
-                            clippedBatch,
-                            RectPx{sepX, bounds.y, 1.0f, stripH},
-                            viewportW,
-                            viewportH,
-                            theme::kInk.r,
-                            theme::kInk.g,
-                            theme::kInk.b,
-                            1
-                        );
-                    }
                 }
 
                 if (scroll.visible) {
+                    // Scrollbar drawn outside tracksBox inside the mixer bounds clip
                     drawBox(
                         clippedBatch,
                         scroll.barRect,
@@ -539,27 +694,25 @@ void MixerWidget::update(
     const float stripBottomLimit = scroll.visible
         ? std::max(bounds.y, scroll.barRect.y - 3.0f)
         : (bounds.y + bounds.h);
+    const float stripH = std::max(0.0f, stripBottomLimit - bounds.y);
+    const RectPx tracksClip{bounds.x, bounds.y, tracksW, stripH};
+
+    auto controlHit = [&](RectPx ctrlRect) noexcept -> bool {
+        return pointInRect(ctrlRect, mouse.x, mouse.y) && pointInRect(tracksClip, mouse.x, mouse.y);
+    };
+
     const float top = bounds.y + 28.0f;
     const float bottom = stripBottomLimit - 10.0f;
     const bool hasFader = (bottom > top + 22.0f);
     const RectPx faderTemplate{0.0f, top + 6.0f, 24.0f, bottom - top - 12.0f};
 
     if (justPressed && state.drag == MixerState::Drag::None) {
-        if (scroll.visible && pointInRect(scroll.thumbRect, mouse.x, mouse.y)) {
-            state.drag = MixerState::Drag::HorizontalScrollbar;
-            state.dragStartX = mouse.x;
-            state.dragStartVal = state.scrollPx;
-            return;
-        }
-
         if (scroll.visible && pointInRect(scroll.barRect, mouse.x, mouse.y)) {
-            const float pageStep = std::max(theme::kStripW, tracksW * 0.8f);
-            const float dir = (mouse.x < scroll.thumbRect.x) ? -1.0f : 1.0f;
-            state.scrollPx = std::clamp(
-                state.scrollPx + dir * pageStep,
-                0.0f,
-                scroll.maxScrollPx
-            );
+            const bool onThumb = pointInRect(scroll.thumbRect, mouse.x, mouse.y);
+            state.scrollGrabOffset = onThumb
+                ? (mouse.x - scroll.thumbRect.x)
+                : (scroll.thumbRect.w * 0.5f);
+            state.drag = MixerState::Drag::HorizontalScrollbar;
             return;
         }
 
@@ -575,22 +728,22 @@ void MixerWidget::update(
             const RectPx panRect{rawX + 50.0f - 13.0f, bounds.y + 42.0f - 13.0f, 26.0f, 26.0f};
             const RectPx faderRect{rawX + theme::kStripW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
 
-            if (pointInRect(muteRect, mouse.x, mouse.y)) {
+            if (controlHit(muteRect)) {
                 tr.setMute(!tr.isMuted());
                 return;
             }
-            if (pointInRect(soloRect, mouse.x, mouse.y)) {
+            if (controlHit(soloRect)) {
                 tr.setSolo(!tr.isSolo());
                 return;
             }
-            if (pointInRect(panRect, mouse.x, mouse.y)) {
+            if (controlHit(panRect)) {
                 state.drag = MixerState::Drag::TrackPan;
                 state.activeTrack = i;
                 state.dragStartY = mouse.y;
                 state.dragStartVal = tr.getPan();
                 return;
             }
-            if (hasFader && pointInRect(faderRect, mouse.x, mouse.y)) {
+            if (hasFader && controlHit(faderRect)) {
                 state.drag = MixerState::Drag::TrackFader;
                 state.activeTrack = i;
                 const float norm = 1.0f - sanitize01((mouse.y - faderRect.y) / faderRect.h);
@@ -619,13 +772,12 @@ void MixerWidget::update(
     if (!mouse.leftDown || state.drag == MixerState::Drag::None) return;
 
     if (state.drag == MixerState::Drag::HorizontalScrollbar && scroll.visible) {
-        const float travelW = std::max(1.0f, scroll.barRect.w - scroll.thumbRect.w);
-        const float dx = mouse.x - state.dragStartX;
-        state.scrollPx = std::clamp(
-            state.dragStartVal + (dx / travelW) * scroll.maxScrollPx,
-            0.0f,
-            scroll.maxScrollPx
-        );
+        const float travelW = scroll.barRect.w - scroll.thumbRect.w;
+        if (travelW > 0.0f) {
+            const float desiredThumbX = mouse.x - scroll.barRect.x - state.scrollGrabOffset;
+            const float ratio = std::clamp(desiredThumbX / travelW, 0.0f, 1.0f);
+            state.scrollPx = ratio * scroll.maxScrollPx;
+        }
     }
     else if (state.drag == MixerState::Drag::TrackFader && hasFader && state.activeTrack < mixer.trackCount()) {
         const float rawX = bounds.x + static_cast<float>(state.activeTrack) * theme::kStripW - state.scrollPx;
