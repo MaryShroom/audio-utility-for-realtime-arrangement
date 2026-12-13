@@ -58,10 +58,17 @@ set(AURA_LIBS
     ${CMAKE_DL_LIBS}
 )
 
-add_executable(aura
-    src/main.cpp
-    ${AURA_ENGINE_SOURCES}
-)
+if(AURA_ENABLE_UI)
+    add_executable(aura
+        src/UiMain.cpp
+        ${AURA_ENGINE_SOURCES}
+    )
+else()
+    add_executable(aura
+        src/Main.cpp
+        ${AURA_ENGINE_SOURCES}
+    )
+endif()
 
 target_include_directories(aura
     PRIVATE
@@ -84,14 +91,12 @@ if(AURA_ENABLE_UI)
     FetchContent_MakeAvailable(imgui)
 
     target_sources(aura PRIVATE
-        src/ui/AuraUi.cpp
         src/ui/MixerWidget.cpp
         src/ui/QuadBatch.cpp
         src/ui/TimelineWidget.cpp
         src/ui/TransportIndicator.cpp
         src/ui/FontAtlas.cpp
         src/ui/Icons.cpp
-        src/ui/UiMain.cpp
         src/ui/UiRenderer.cpp
         src/ui/UiWindow.cpp
         ${imgui_SOURCE_DIR}/imgui.cpp
