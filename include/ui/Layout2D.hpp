@@ -237,6 +237,94 @@ inline bool addRectPxSafe(
     return true;
 }
 
+inline void addCirclePx(
+    QuadBatch& batch,
+    float centerX,
+    float centerY,
+    float radiusPx,
+    int viewportW,
+    int viewportH,
+    float r,
+    float g,
+    float b,
+    int segments = 0
+) noexcept {
+    if (viewportW <= 0 || viewportH <= 0 || radiusPx <= 0.0f) return;
+
+    const float snappedCx = std::round(centerX);
+    const float snappedCy = std::round(centerY);
+    const float ndcCx = (snappedCx * (2.0f / static_cast<float>(viewportW))) - 1.0f;
+    const float ndcCy = 1.0f - (snappedCy * (2.0f / static_cast<float>(viewportH)));
+
+    const float rx = radiusPx * (2.0f / static_cast<float>(viewportW));
+    const float ry = radiusPx * (2.0f / static_cast<float>(viewportH));
+
+    batch.addCircle(ndcCx, ndcCy, rx, ry, r, g, b, segments);
+}
+
+inline void drawKnobPx(
+    QuadBatch& batch,
+    RectPx bounds,
+    int viewportW,
+    int viewportH,
+    float norm01,
+    float bodyR, float bodyG, float bodyB,
+    float indicatorR, float indicatorG, float indicatorB
+) noexcept {
+    if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 1.0f || bounds.h <= 1.0f) {
+        return;
+    }
+
+    const RectPx box = snapRectPx(bounds, viewportW, viewportH);
+    const float cx = box.x + box.w * 0.5f;
+    const float cy = box.y + box.h * 0.5f;
+    const float radiusPx = std::max(2.0f, 0.5f * std::min(box.w, box.h) - 1.0f);
+
+    // Outer/main knob disc
+    addCirclePx(batch, cx, cy, radiusPx, viewportW, viewportH, bodyR, bodyG, bodyB);
+
+    // Optional subtle inner cap contrast
+    if (radiusPx >= 5.0f) {
+        addCirclePx(
+            batch,
+            cx,
+            cy,
+            radiusPx * 0.72f,
+            viewportW,
+            viewportH,
+            std::min(1.0f, bodyR * 1.12f),
+            std::min(1.0f, bodyG * 1.12f),
+            std::min(1.0f, bodyB * 1.12f)
+        );
+    }
+
+    // Angle sweep: e.g. -135 deg (start) to +135 deg (end), 0 = top-ish / sweep clockwise
+    constexpr float kPi = 3.14159265358979323846f;
+    const float t = std::clamp(norm01, 0.0f, 1.0f);
+    const float startAngle = -0.75f * kPi; // -135 deg
+    const float sweepAngle = 1.50f * kPi;  // 270 deg total travel
+    const float angle = startAngle + t * sweepAngle;
+
+    // In top-down pixel Y (+y is down): sin(angle) is Y, cos(angle) is X
+    // Offset so -pi/2 is straight up (12 o'clock)
+    const float pointerDist = radiusPx * 0.62f;
+    const float px = cx + std::sin(angle) * pointerDist;
+    const float py = cy - std::cos(angle) * pointerDist;
+    const float dotRadius = std::max(1.5f, radiusPx * 0.18f);
+
+    addCirclePx(
+        batch,
+        px,
+        py,
+        dotRadius,
+        viewportW,
+        viewportH,
+        indicatorR,
+        indicatorG,
+        indicatorB
+    );
+}
+
 // RAII scissor guard: flushes pending quads before applying and before restoring.
 class ScissorGuard {
 public:

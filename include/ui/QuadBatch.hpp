@@ -58,6 +58,19 @@ public:
         float b
     ) noexcept;
 
+    // Appends a filled circle/ellipse in normalized device coordinates (-1..1).
+    // If segments == 0, an appropriate segment count is chosen automatically.
+    void addCircle(
+        float cx,
+        float cy,
+        float radiusX,
+        float radiusY,
+        float r,
+        float g,
+        float b,
+        int segments = 0
+    ) noexcept;
+
     // Appends an axis-aligned textured glyph quad in NDC (-1..1) with atlas UVs.
     void addTexturedQuad(
         float left,

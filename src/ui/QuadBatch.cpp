@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <iostream>
+#include <algorithm>
+#include <cmath>
 
 namespace aura::ui {
 
@@ -212,6 +214,76 @@ void QuadBatch::addTriangle(
     vertices_[vertexCount_ + 2] = Vertex{x2, y2, r, g, b, 0.0f, 0.0f, 0.0f};
 
     vertexCount_ += kVerticesPerTriangle;
+}
+
+void QuadBatch::addCircle(
+    float cx,
+    float cy,
+    float radiusX,
+    float radiusY,
+    float r,
+    float g,
+    float b,
+    int segments
+) noexcept {
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    constexpr int kMinSegments = 8;
+    constexpr int kMaxSegments = 64;
+    constexpr std::size_t kVerticesPerTriangle = 3;
+
+    if (!std::isfinite(cx) || !std::isfinite(cy) ||
+        !std::isfinite(radiusX) || !std::isfinite(radiusY) ||
+        radiusX <= 0.0f || radiusY <= 0.0f) {
+        return;
+    }
+
+    int segs = segments;
+    if (segs <= 0) {
+        // Scale segments smoothly with approximate pixel-like radius in NDC units.
+        const float avgRadiusNdc = 0.5f * (radiusX + radiusY);
+        const float estimated = std::ceil(avgRadiusNdc * 96.0f);
+        segs = static_cast<int>(std::clamp(estimated,
+                                          static_cast<float>(kMinSegments),
+                                          static_cast<float>(kMaxSegments)));
+    } else {
+        segs = std::clamp(segs, kMinSegments, kMaxSegments);
+    }
+
+    const std::size_t neededVertices = static_cast<std::size_t>(segs) * kVerticesPerTriangle;
+    if (neededVertices > kMaxVertices) {
+        return;
+    }
+
+    // Flush if switching away from a textured batch or if insufficient space remains.
+    if ((activeTexture_ != 0 && vertexCount_ > 0) ||
+        (vertexCount_ + neededVertices > kMaxVertices)) {
+        flush();
+    }
+
+    if (vertexCount_ + neededVertices > kMaxVertices) {
+        return;
+    }
+
+    activeTexture_ = 0;
+
+    const float step = kTwoPi / static_cast<float>(segs);
+    float prevAngle = 0.0f;
+    float prevX = cx + radiusX * std::cos(prevAngle);
+    float prevY = cy + radiusY * std::sin(prevAngle);
+
+    for (int i = 1; i <= segs; ++i) {
+        const float angle = (i == segs) ? 0.0f : (static_cast<float>(i) * step);
+        const float nextX = cx + radiusX * std::cos(angle);
+        const float nextY = cy + radiusY * std::sin(angle);
+
+        vertices_[vertexCount_ + 0] = Vertex{cx,    cy,    r, g, b, 0.0f, 0.0f, 0.0f};
+        vertices_[vertexCount_ + 1] = Vertex{prevX, prevY, r, g, b, 0.0f, 0.0f, 0.0f};
+        vertices_[vertexCount_ + 2] = Vertex{nextX, nextY, r, g, b, 0.0f, 0.0f, 0.0f};
+
+        vertexCount_ += kVerticesPerTriangle;
+        prevX = nextX;
+        prevY = nextY;
+    }
 }
 
 void QuadBatch::addTexturedQuad(

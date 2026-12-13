@@ -156,7 +156,7 @@ void drawVerticalFader(
         0
     );
 }
-
+/**
 void drawLinePx(
     QuadBatch& batch,
     float x0,
@@ -181,7 +181,7 @@ void drawLinePx(
     batch.addTriangle(ndcX(x0+sx), ndcY(y0+sy), ndcX(x0-sx), ndcY(y0-sy), ndcX(x1-sx), ndcY(y1-sy), c.r, c.g, c.b);
     batch.addTriangle(ndcX(x0+sx), ndcY(y0+sy), ndcX(x1-sx), ndcY(y1-sy), ndcX(x1+sx), ndcY(y1+sy), c.r, c.g, c.b);
 }
-
+**/
 void drawStripBasics(
     QuadBatch& batch,
     const FontAtlas& font,
@@ -346,43 +346,117 @@ void drawClippedToggle(
 
 void drawClippedPanDial(
     QuadBatch& batch,
-    float cx,
-    float cy,
+    float centerX,
+    float centerY,
     float pan,
-    RectPx clip,
+    RectPx tracksClip,
+    float bottomLimit,
     int vw,
     int vh
 ) noexcept {
-    const float clampedPan = sanitizePan(pan);
-    const RectPx dialBox{cx - 13.0f, cy - 13.0f, 26.0f, 26.0f};
-    const RectPx clippedBox = clipRectToBox(dialBox, clip);
-    if (clippedBox.w <= 0.0f || clippedBox.h <= 0.0f) return;
+    if (vw <= 0 || vh <= 0) return;
 
-    addRectPxSafe(batch, clippedBox, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 1);
-    emitRectOutlinePx(batch, clippedBox, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
+    constexpr float kDiameter = 24.0f;
+    constexpr float kRadius = kDiameter * 0.5f;
+    const RectPx knobRect{centerX - kRadius, centerY - kRadius, kDiameter, kDiameter};
 
-    const float angle = clampedPan * 2.4f;
-    const float tipX = cx + std::sin(angle) * 10.0f;
-    const float tipY = cy - std::cos(angle) * 10.0f;
-    const float minX = std::min(cx, tipX) - 1.0f;
-    const float minY = std::min(cy, tipY) - 1.0f;
-    const float spanW = std::max(2.0f, std::fabs(tipX - cx) + 2.0f);
-    const float spanH = std::max(2.0f, std::fabs(tipY - cy) + 2.0f);
+    const float maxBottom = std::min(tracksClip.y + tracksClip.h, bottomLimit);
+    const RectPx effectiveClip{
+        tracksClip.x,
+        tracksClip.y,
+        tracksClip.w,
+        std::max(0.0f, maxBottom - tracksClip.y)
+    };
 
-    if (const RectPx lineClip = clipRectToBox(RectPx{minX, minY, spanW, spanH}, clip);
-        lineClip.w > 0.0f && lineClip.h > 0.0f) {
-        drawLinePx(
+    const RectPx clipped = clipRectToBox(knobRect, effectiveClip);
+    if (clipped.w <= 0.0f || clipped.h <= 0.0f) return;
+
+    // If clipped horizontally/vertically by scroll/clip bounds, scissor to `clipped`
+    // so triangles don't spill outside the mixer track clip region.
+    const bool needsScissor =
+        clipped.x > knobRect.x + 0.01f ||
+        clipped.y > knobRect.y + 0.01f ||
+        (clipped.x + clipped.w) < (knobRect.x + knobRect.w) - 0.01f ||
+        (clipped.y + clipped.h) < (knobRect.y + knobRect.h) - 0.01f;
+
+    auto drawKnobGeometry = [&]() noexcept {
+        const float cx = knobRect.x + kRadius;
+        const float cy = knobRect.y + kRadius;
+
+        // Outer ink ring + paper face
+        addCirclePx(
+            batch, cx, cy, kRadius, vw, vh,
+            theme::kInk.r, theme::kInk.g, theme::kInk.b, 36
+        );
+        addCirclePx(
+            batch, cx, cy, std::max(1.0f, kRadius - 1.5f), vw, vh,
+            theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 36
+        );
+
+        // Small center pivot
+        addCirclePx(
+            batch, cx, cy, 1.5f, vw, vh,
+            theme::kGrid.r, theme::kGrid.g, theme::kGrid.b, 16
+        );
+
+        // Radial pointer line from near center hub out to rim
+        constexpr float kPi = 3.14159265358979323846f;
+        const float clampedPan = sanitizePan(pan);
+        const float t = (clampedPan + 1.0f) * 0.5f;
+        const float angle = (-0.75f + 1.50f * t) * kPi;
+
+        const float innerR = std::max(1.0f, kRadius - 1.5f);
+        const float startDist = 2.0f;
+        const float endDist = innerR * 0.78f;
+
+        const float x0 = cx + std::sin(angle) * startDist;
+        const float y0 = cy - std::cos(angle) * startDist;
+        const float x1 = cx + std::sin(angle) * endDist;
+        const float y1 = cy - std::cos(angle) * endDist;
+
+        // 2 triangles (6 vertices) forming a 1.6px thick pointer line
+        const float lx = x1 - x0;
+        const float ly = y1 - y0;
+        const float len = std::sqrt(lx * lx + ly * ly);
+        if (len > 0.001f) {
+            constexpr float kLineThickness = 1.6f;
+            const float sx = (-ly / len) * kLineThickness * 0.5f;
+            const float sy = (lx / len) * kLineThickness * 0.5f;
+
+            const float invW = 2.0f / static_cast<float>(vw);
+            const float invH = 2.0f / static_cast<float>(vh);
+            auto toX = [&](float px) noexcept { return px * invW - 1.0f; };
+            auto toY = [&](float py) noexcept { return 1.0f - py * invH; };
+
+            batch.addTriangle(
+                toX(x0 + sx), toY(y0 + sy),
+                toX(x0 - sx), toY(y0 - sy),
+                toX(x1 - sx), toY(y1 - sy),
+                theme::kInk.r, theme::kInk.g, theme::kInk.b
+            );
+            batch.addTriangle(
+                toX(x0 + sx), toY(y0 + sy),
+                toX(x1 - sx), toY(y1 - sy),
+                toX(x1 + sx), toY(y1 + sy),
+                theme::kInk.r, theme::kInk.g, theme::kInk.b
+            );
+        }
+    };
+
+    if (needsScissor) {
+        ScissorGuard guard(
             batch,
-            std::clamp(cx, lineClip.x, lineClip.x + lineClip.w),
-            std::clamp(cy, lineClip.y, lineClip.y + lineClip.h),
-            std::clamp(cx + std::sin(angle) * 12.0f, lineClip.x, lineClip.x + lineClip.w),
-            std::clamp(cy - std::cos(angle) * 12.0f, lineClip.y, lineClip.y + lineClip.h),
-            2.0f,
+            clipped,
             vw,
             vh,
-            theme::kInk
+            glEnable,
+            glDisable,
+            glScissor
         );
-        addRectPxSafe(batch, lineClip, vw, vh, theme::kInk.r, theme::kInk.g, theme::kInk.b, 0);
+        batch.begin();
+        drawKnobGeometry();
+    } else {
+        drawKnobGeometry();
     }
 }
 
@@ -461,7 +535,16 @@ void drawClippedStrip(
         }
     }
 
-    drawClippedPanDial(batch, stripRect.x + 50.0f, stripRect.y + 42.0f, tr.pan, tracksClip, vw, vh);
+    drawClippedPanDial(
+        batch,
+        stripRect.x + 50.0f,
+        stripRect.y + 42.0f,
+        tr.pan,
+        tracksClip,
+        stripBottomLimit,
+        vw,
+        vh
+    );
 
     const float ctrlBottom = stripBottomLimit - 10.0f;
     drawClippedToggle(
@@ -726,6 +809,10 @@ void MixerWidget::update(
             const RectPx muteRect{rawX + 41.0f, bottom - 40.0f, 18.0f, 18.0f};
             const RectPx soloRect{rawX + 41.0f, bottom - 19.0f, 18.0f, 18.0f};
             const RectPx panRect{rawX + 50.0f - 13.0f, bounds.y + 42.0f - 13.0f, 26.0f, 26.0f};
+            const bool panVisible = clipRectToBox(
+                panRect,
+                RectPx{tracksClip.x, tracksClip.y, tracksClip.w, std::max(0.0f, stripBottomLimit - tracksClip.y)}
+            ).w > 0.0f;
             const RectPx faderRect{rawX + theme::kStripW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
 
             if (controlHit(muteRect)) {
@@ -736,7 +823,7 @@ void MixerWidget::update(
                 tr.setSolo(!tr.isSolo());
                 return;
             }
-            if (controlHit(panRect)) {
+            if (panVisible && controlHit(panRect)) {
                 state.drag = MixerState::Drag::TrackPan;
                 state.activeTrack = i;
                 state.dragStartY = mouse.y;
