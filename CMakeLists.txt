@@ -8,7 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(AURA_ENABLE_NATIVE "Enable -march=native for local benchmarking" OFF)
 option(AURA_ENABLE_AVX2 "Enable -mavx2 -mfma for AVX2/FMA CPUs" OFF)
 option(AURA_ENABLE_SSE42 "Enable -msse4.2 baseline vectorization" OFF)
-option(AURA_ENABLE_UI "Build SDL2/OpenGL UI skeleton" OFF)
+option(AURA_ENABLE_UI "Build SDL2/OpenGL 3.3 Core UI" OFF)
 
 add_library(aura_simd_options INTERFACE)
 if(AURA_ENABLE_NATIVE)
@@ -114,16 +114,3 @@ if(AURA_ENABLE_UI)
     target_compile_definitions(aura PRIVATE AURA_HAS_UI=1)
 endif()
 
-add_executable(aura_test
-    src/test_file.cpp
-    ${AURA_ENGINE_SOURCES}
-)
-
-target_include_directories(aura_test
-    PRIVATE
-        ${AURA_INCLUDE_DIRS}
-    SYSTEM PRIVATE
-        ${AURA_SYSTEM_INCLUDE_DIRS}
-)
-target_link_libraries(aura_test PRIVATE ${AURA_LIBS} aura_simd_options)
-target_compile_options(aura_test PRIVATE -Wall -Wextra -Wpedantic)
