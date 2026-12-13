@@ -129,7 +129,8 @@ void UiRenderer::render(
     const UiSnapshot& snapshot,
     const MouseInputState& mouse,
     const TimelineState* timeline,
-    const Mixer* mixer
+    const Mixer* mixer,
+    const MixerState* mixerState
 ) noexcept {
     if (!window.isValid()) return;
     (void)mouse;   // the timeline now gets its input through TimelineState
@@ -258,6 +259,7 @@ void UiRenderer::render(
 
     // Bottom Mixer
     if (layout.mixerVisible) {
+        const float mixerScrollPx = (mixerState != nullptr) ? mixerState->scrollPx : 0.0f;
         mixerWidget_.render(
             quadBatch_,
             snapshot,
@@ -268,7 +270,8 @@ void UiRenderer::render(
             h,
             enableFn,
             disableFn,
-            scissorFn
+            scissorFn,
+            mixerScrollPx
         );
     }
 

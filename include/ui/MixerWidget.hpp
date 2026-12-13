@@ -20,13 +20,16 @@ struct MixerState {
         None,
         TrackFader,
         TrackPan,
-        MasterFader
+        MasterFader,
+        HorizontalScrollbar
     };
 
     Drag drag{Drag::None};
     std::size_t activeTrack{0};
+    float dragStartX{0.0f};
     float dragStartY{0.0f};
     float dragStartVal{0.0f};
+    float scrollPx{0.0f};
     bool prevLeftDown{false};
 };
 
@@ -42,7 +45,8 @@ public:
         int viewportH,
         ScissorGuard::GlEnableFn glEnableFn,
         ScissorGuard::GlDisableFn glDisableFn,
-        ScissorGuard::GlScissorFn glScissorFn
+        ScissorGuard::GlScissorFn glScissorFn,
+        float scrollPx = 0.0f
     ) const noexcept;
 
     static void update(

@@ -74,6 +74,18 @@ int main() {
     mixer.prepare(kPeriodFrames);
     MixerTrack& track1 = mixer.addTrack("Here lies the name");
     MixerTrack& track2 = mixer.addTrack("Another track");
+    mixer.addTrack("QuadBatch& batch");
+    mixer.addTrack("const UiSnapshot& snapshot");
+    mixer.addTrack("const FontAtlas& font");
+    mixer.addTrack("std::vector<GlyphQuadPx>& glyphScratch");
+    mixer.addTrack("RectPx bounds");
+    mixer.addTrack("int viewportW");
+    mixer.addTrack("int viewportH");
+    mixer.addTrack("ScissorGuard::GlEnableFn glEnableFn");
+    mixer.addTrack("ScissorGuard::GlDisableFn glDisableFn");
+    mixer.addTrack("ScissorGuard::GlScissorFn glScissorFn");
+    mixer.addTrack("float scrollPx = 0.0f");
+    mixer.addTrack("const noexcept");
 
     engine.setTransport(&transport);
     engine.setMixer(&mixer);
@@ -207,7 +219,7 @@ int main() {
 
         const aura::ui::UiSnapshot snapshot = bridge.read();
 
-        renderer.render(window, snapshot, mouse, &timelineState, &mixer);
+        renderer.render(window, snapshot, mouse, &timelineState, &mixer, &mixerState);
         window.endFrame();
         window.paceFrame(frameStartMs);
     }

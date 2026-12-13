@@ -14,6 +14,9 @@ namespace aura::ui {
 namespace {
 
 constexpr float kMaxMasterGain = 1.5f;
+constexpr float kScrollbarH = 10.0f;
+constexpr float kScrollbarPad = 2.0f;
+constexpr float kMinThumbW = 24.0f;
 
 float sanitizePeak(float v) noexcept {
     if (!std::isfinite(v) || v <= 0.0f) return 0.0f;
@@ -43,7 +46,9 @@ void drawCenteredText(
     if (!text || text[0] == '\0' || box.w <= 0.0f || box.h <= 0.0f) return;
     const float textW = font.measureTextWidth(text);
     const float lineH = font.ascent() - font.descent();
-    const float x = std::floor(box.x + (box.w - textW) * 0.5f);
+    const float x = (textW > box.w - 4.0f)
+        ? box.x + 4.0f
+        : std::floor(box.x + (box.w - textW) * 0.5f);
     const float top = std::floor(box.y + (box.h - lineH) * 0.5f);
     emitTextPx(
         batch,
@@ -169,6 +174,31 @@ void drawToggleBox(
     drawCenteredText(batch, font, label, r, vw, vh, theme::kInk, scratch);
 }
 
+void drawLinePx(
+    QuadBatch& batch,
+    float x0,
+    float y0,
+    float x1,
+    float y1,
+    float thickness,
+    int vw,
+    int vh,
+    ColorRgb c
+) noexcept {
+    const float lx = x1 - x0, ly = y1 - y0;
+    const float len = std::sqrt(lx * lx + ly * ly);
+    if (len < 0.001f || vw <= 0 || vh <= 0) return;
+
+    const float sx = -ly / len * thickness * 0.5f;
+    const float sy =  lx / len * thickness * 0.5f;
+
+    auto ndcX = [&](float px) noexcept { return px * 2.0f / static_cast<float>(vw) - 1.0f; };
+    auto ndcY = [&](float py) noexcept { return 1.0f - py * 2.0f / static_cast<float>(vh); };
+
+    batch.addTriangle(ndcX(x0+sx), ndcY(y0+sy), ndcX(x0-sx), ndcY(y0-sy), ndcX(x1-sx), ndcY(y1-sy), c.r, c.g, c.b);
+    batch.addTriangle(ndcX(x0+sx), ndcY(y0+sy), ndcX(x1-sx), ndcY(y1-sy), ndcX(x1+sx), ndcY(y1+sy), c.r, c.g, c.b);
+}
+
 void drawPanDial(
     QuadBatch& batch,
     float cx,
@@ -183,13 +213,21 @@ void drawPanDial(
     emitRectOutlinePx(batch, dialBox, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
 
     // Pointer indicator offset from center along pan angle
-    const float angle = clampedPan * 2.4f;
+    const float angle = clampedPan * 2.4f;   // about ±137°
     const float tipX = cx + std::sin(angle) * 10.0f;
     const float tipY = cy - std::cos(angle) * 10.0f;
     const float minX = std::min(cx, tipX) - 1.0f;
     const float minY = std::min(cy, tipY) - 1.0f;
     const float spanW = std::max(2.0f, std::fabs(tipX - cx) + 2.0f);
     const float spanH = std::max(2.0f, std::fabs(tipY - cy) + 2.0f);
+
+    drawLinePx(
+        batch, cx, cy,
+        cx + std::sin(angle) * 12.0f,
+        cy - std::cos(angle) * 12.0f,
+        2.0f, vw, vh, theme::kInk
+    );
+
     addRectPxSafe(
         batch,
         RectPx{minX, minY, spanW, spanH},
@@ -246,6 +284,49 @@ void drawStripBasics(
     }
 }
 
+struct MixerScrollLayout {
+    bool visible{false};
+    float maxScrollPx{0.0f};
+    RectPx barRect{};
+    RectPx thumbRect{};
+};
+
+MixerScrollLayout computeMixerScrollLayout(
+    RectPx bounds,
+    float tracksW,
+    std::size_t visibleTracks,
+    float scrollPx
+) noexcept {
+    MixerScrollLayout out{};
+    const float totalW = static_cast<float>(visibleTracks) * theme::kStripW;
+    if (tracksW <= 2.0f || bounds.h <= (kScrollbarH + 36.0f) || totalW <= tracksW) {
+        return out;
+    }
+
+    out.visible = true;
+    out.maxScrollPx = std::max(0.0f, totalW - tracksW);
+    out.barRect = RectPx{
+        bounds.x + kScrollbarPad,
+        bounds.y + bounds.h - kScrollbarH - kScrollbarPad,
+        std::max(0.0f, tracksW - 2.0f * kScrollbarPad),
+        kScrollbarH
+    };
+
+    if (out.barRect.w <= 1.0f || out.maxScrollPx <= 0.0f) {
+        out.visible = false;
+        return out;
+    }
+
+    const float ratio = std::clamp(tracksW / totalW, 0.0f, 1.0f);
+    const float thumbW = std::clamp(out.barRect.w * ratio, std::min(kMinThumbW, out.barRect.w), out.barRect.w);
+    const float travelW = std::max(0.0f, out.barRect.w - thumbW);
+    const float clampedScroll = std::clamp(scrollPx, 0.0f, out.maxScrollPx);
+    const float thumbX = out.barRect.x + (travelW > 0.0f ? (clampedScroll / out.maxScrollPx) * travelW : 0.0f);
+
+    out.thumbRect = RectPx{thumbX, out.barRect.y, thumbW, out.barRect.h};
+    return out;
+}
+
 } // namespace
 
 void MixerWidget::render(
@@ -258,7 +339,8 @@ void MixerWidget::render(
     int viewportH,
     ScissorGuard::GlEnableFn glEnableFn,
     ScissorGuard::GlDisableFn glDisableFn,
-    ScissorGuard::GlScissorFn glScissorFn
+    ScissorGuard::GlScissorFn glScissorFn,
+    float scrollPx
 ) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) return;
 
@@ -277,19 +359,39 @@ void MixerWidget::render(
             const float gapW = (bounds.w > masterW + theme::kPad) ? theme::kPad : 0.0f;
             const float tracksW = std::max(0.0f, bounds.w - masterW - gapW);
 
+            const MixerScrollLayout scroll = computeMixerScrollLayout(
+                bounds,
+                tracksW,
+                visibleTracks,
+                scrollPx
+            );
+            const float clampedScroll = std::clamp(scrollPx, 0.0f, scroll.maxScrollPx);
+            const float stripBottomLimit = scroll.visible
+                ? std::max(bounds.y, scroll.barRect.y - 3.0f)
+                : (bounds.y + bounds.h);
+            const float stripH = std::max(0.0f, stripBottomLimit - bounds.y);
+
             // Left track strips container
-            if (tracksW > 1.0f) {
-                const RectPx tracksBox{bounds.x, bounds.y, tracksW, bounds.h};
+            if (tracksW > 1.0f && stripH > 0.0f) {
+                const RectPx tracksBox{bounds.x, bounds.y, tracksW, stripH};
                 drawBox(clippedBatch, tracksBox, viewportW, viewportH);
 
+                const float rightEdge = bounds.x + tracksW;
                 for (std::size_t i = 0; i < visibleTracks; ++i) {
-                    const float stripX = bounds.x + static_cast<float>(i) * theme::kStripW;
-                    if (stripX >= bounds.x + tracksW) break;
-                    const float actualW = std::min(theme::kStripW, bounds.x + tracksW - stripX);
-                    const RectPx stripRect{stripX, bounds.y, actualW, bounds.h};
+                    const float rawX = bounds.x + static_cast<float>(i) * theme::kStripW - clampedScroll;
+                    if (rawX + theme::kStripW <= bounds.x) continue;
+                    if (rawX >= rightEdge) break;
 
+                    const float clippedLeft = std::max(rawX, bounds.x);
+                    const float clippedRight = std::min(rawX + theme::kStripW, rightEdge);
+                    const float actualW = clippedRight - clippedLeft;
+                    if (actualW <= 0.0f) continue;
+
+                    // Keep full strip coordinate frame when scrolled partially off-left so controls stay aligned
+                    const RectPx stripRect{rawX, bounds.y, theme::kStripW, stripH};
                     const auto& tr = snapshot.tracks[i];
                     const char* trackTitle = tr.name[0] != '\0' ? tr.name : "TRACK";
+
                     drawStripBasics(
                         clippedBatch,
                         font,
@@ -303,14 +405,21 @@ void MixerWidget::render(
                         glyphScratch
                     );
 
-                    drawPanDial(clippedBatch, stripX + 50.0f, bounds.y + 42.0f, tr.pan, viewportW, viewportH);
+                    drawPanDial(
+                        clippedBatch,
+                        rawX + 50.0f,
+                        bounds.y + 42.0f,
+                        tr.pan,
+                        viewportW,
+                        viewportH
+                    );
 
-                    const float bottom = bounds.y + bounds.h - 10.0f;
+                    const float bottom = stripBottomLimit - 10.0f;
                     drawToggleBox(
                         clippedBatch,
                         font,
                         "M",
-                        RectPx{stripX + 41.0f, bottom - 40.0f, 18.0f, 18.0f},
+                        RectPx{rawX + 41.0f, bottom - 40.0f, 18.0f, 18.0f},
                         tr.muted,
                         viewportW,
                         viewportH,
@@ -320,23 +429,45 @@ void MixerWidget::render(
                         clippedBatch,
                         font,
                         "S",
-                        RectPx{stripX + 41.0f, bottom - 19.0f, 18.0f, 18.0f},
+                        RectPx{rawX + 41.0f, bottom - 19.0f, 18.0f, 18.0f},
                         tr.solo,
                         viewportW,
                         viewportH,
                         glyphScratch
                     );
 
-                    // Strip separator on the right
-                    addRectPxSafe(
+                    // Strip separator on the right edge of this strip slot
+                    const float sepX = rawX + theme::kStripW;
+                    if (sepX > bounds.x && sepX < rightEdge) {
+                        addRectPxSafe(
+                            clippedBatch,
+                            RectPx{sepX, bounds.y, 1.0f, stripH},
+                            viewportW,
+                            viewportH,
+                            theme::kInk.r,
+                            theme::kInk.g,
+                            theme::kInk.b,
+                            1
+                        );
+                    }
+                }
+
+                if (scroll.visible) {
+                    drawBox(
                         clippedBatch,
-                        RectPx{stripX + actualW, bounds.y, 1.0f, bounds.h},
+                        scroll.barRect,
                         viewportW,
                         viewportH,
-                        theme::kInk.r,
-                        theme::kInk.g,
-                        theme::kInk.b,
-                        1
+                        theme::kPaper,
+                        theme::kInk
+                    );
+                    drawBox(
+                        clippedBatch,
+                        scroll.thumbRect,
+                        viewportW,
+                        viewportH,
+                        theme::kGrid,
+                        theme::kInk
                     );
                 }
             }
@@ -379,28 +510,70 @@ void MixerWidget::update(
         state.drag = MixerState::Drag::None;
     }
 
-    if (bounds.w <= 0.0f || bounds.h <= 0.0f) return;
+    if (bounds.w <= 0.0f || bounds.h <= 0.0f) {
+        state.scrollPx = 0.0f;
+        return;
+    }
 
+    const std::size_t visibleTracks = std::min(mixer.trackCount(), kMaxSnapshotTracks);
     const float masterW = std::min(theme::kMasterW, std::max(0.0f, bounds.w));
     const float gapW = (bounds.w > masterW + theme::kPad) ? theme::kPad : 0.0f;
     const float tracksW = std::max(0.0f, bounds.w - masterW - gapW);
+
+    MixerScrollLayout scroll = computeMixerScrollLayout(bounds, tracksW, visibleTracks, state.scrollPx);
+    state.scrollPx = std::clamp(state.scrollPx, 0.0f, scroll.maxScrollPx);
+
+    // Wheel scrolling when hovering over the mixer region
+    if (scroll.visible && state.drag == MixerState::Drag::None && pointInRect(bounds, mouse.x, mouse.y)) {
+        const float wheelSteps = (std::fabs(mouse.wheelX) > 0.0f) ? -mouse.wheelX : -mouse.wheelY;
+        if (std::fabs(wheelSteps) > 0.0f) {
+            state.scrollPx = std::clamp(
+                state.scrollPx + wheelSteps * (theme::kStripW * 0.5f),
+                0.0f,
+                scroll.maxScrollPx
+            );
+            scroll = computeMixerScrollLayout(bounds, tracksW, visibleTracks, state.scrollPx);
+        }
+    }
+
+    const float stripBottomLimit = scroll.visible
+        ? std::max(bounds.y, scroll.barRect.y - 3.0f)
+        : (bounds.y + bounds.h);
     const float top = bounds.y + 28.0f;
-    const float bottom = bounds.y + bounds.h - 10.0f;
+    const float bottom = stripBottomLimit - 10.0f;
     const bool hasFader = (bottom > top + 22.0f);
     const RectPx faderTemplate{0.0f, top + 6.0f, 24.0f, bottom - top - 12.0f};
 
     if (justPressed && state.drag == MixerState::Drag::None) {
-        const std::size_t visibleTracks = std::min(mixer.trackCount(), kMaxSnapshotTracks);
+        if (scroll.visible && pointInRect(scroll.thumbRect, mouse.x, mouse.y)) {
+            state.drag = MixerState::Drag::HorizontalScrollbar;
+            state.dragStartX = mouse.x;
+            state.dragStartVal = state.scrollPx;
+            return;
+        }
+
+        if (scroll.visible && pointInRect(scroll.barRect, mouse.x, mouse.y)) {
+            const float pageStep = std::max(theme::kStripW, tracksW * 0.8f);
+            const float dir = (mouse.x < scroll.thumbRect.x) ? -1.0f : 1.0f;
+            state.scrollPx = std::clamp(
+                state.scrollPx + dir * pageStep,
+                0.0f,
+                scroll.maxScrollPx
+            );
+            return;
+        }
+
+        const float rightEdge = bounds.x + tracksW;
         for (std::size_t i = 0; i < visibleTracks; ++i) {
-            const float stripX = bounds.x + static_cast<float>(i) * theme::kStripW;
-            if (stripX >= bounds.x + tracksW) break;
-            const float actualW = std::min(theme::kStripW, bounds.x + tracksW - stripX);
+            const float rawX = bounds.x + static_cast<float>(i) * theme::kStripW - state.scrollPx;
+            if (rawX + theme::kStripW <= bounds.x) continue;
+            if (rawX >= rightEdge) break;
 
             auto& tr = mixer.trackAt(i);
-            const RectPx muteRect{stripX + 41.0f, bottom - 40.0f, 18.0f, 18.0f};
-            const RectPx soloRect{stripX + 41.0f, bottom - 19.0f, 18.0f, 18.0f};
-            const RectPx panRect{stripX + 50.0f - 13.0f, bounds.y + 42.0f - 13.0f, 26.0f, 26.0f};
-            const RectPx faderRect{stripX + actualW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
+            const RectPx muteRect{rawX + 41.0f, bottom - 40.0f, 18.0f, 18.0f};
+            const RectPx soloRect{rawX + 41.0f, bottom - 19.0f, 18.0f, 18.0f};
+            const RectPx panRect{rawX + 50.0f - 13.0f, bounds.y + 42.0f - 13.0f, 26.0f, 26.0f};
+            const RectPx faderRect{rawX + theme::kStripW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
 
             if (pointInRect(muteRect, mouse.x, mouse.y)) {
                 tr.setMute(!tr.isMuted());
@@ -428,7 +601,12 @@ void MixerWidget::update(
 
         if (masterW > 1.0f && hasFader) {
             const float masterX = bounds.x + tracksW + gapW;
-            const RectPx masterFaderRect{masterX + masterW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
+            const RectPx masterFaderRect{
+                masterX + masterW - 36.0f,
+                faderTemplate.y,
+                faderTemplate.w,
+                faderTemplate.h
+            };
             if (pointInRect(masterFaderRect, mouse.x, mouse.y)) {
                 state.drag = MixerState::Drag::MasterFader;
                 const float norm = 1.0f - sanitize01((mouse.y - masterFaderRect.y) / masterFaderRect.h);
@@ -440,19 +618,34 @@ void MixerWidget::update(
 
     if (!mouse.leftDown || state.drag == MixerState::Drag::None) return;
 
-    if (state.drag == MixerState::Drag::TrackFader && hasFader && state.activeTrack < mixer.trackCount()) {
-        const float stripX = bounds.x + static_cast<float>(state.activeTrack) * theme::kStripW;
-        const float actualW = std::min(theme::kStripW, std::max(0.0f, bounds.x + tracksW - stripX));
-        const RectPx faderRect{stripX + actualW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
+    if (state.drag == MixerState::Drag::HorizontalScrollbar && scroll.visible) {
+        const float travelW = std::max(1.0f, scroll.barRect.w - scroll.thumbRect.w);
+        const float dx = mouse.x - state.dragStartX;
+        state.scrollPx = std::clamp(
+            state.dragStartVal + (dx / travelW) * scroll.maxScrollPx,
+            0.0f,
+            scroll.maxScrollPx
+        );
+    }
+    else if (state.drag == MixerState::Drag::TrackFader && hasFader && state.activeTrack < mixer.trackCount()) {
+        const float rawX = bounds.x + static_cast<float>(state.activeTrack) * theme::kStripW - state.scrollPx;
+        const RectPx faderRect{rawX + theme::kStripW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
         const float norm = 1.0f - sanitize01((mouse.y - faderRect.y) / faderRect.h);
         mixer.trackAt(state.activeTrack).setGain(norm);
-    } else if (state.drag == MixerState::Drag::TrackPan && state.activeTrack < mixer.trackCount()) {
+    }
+    else if (state.drag == MixerState::Drag::TrackPan && state.activeTrack < mixer.trackCount()) {
         const float delta = (state.dragStartY - mouse.y) / 80.0f;
         const float nextPan = std::clamp(state.dragStartVal + delta, -1.0f, 1.0f);
         mixer.trackAt(state.activeTrack).setPan(nextPan);
-    } else if (state.drag == MixerState::Drag::MasterFader && masterW > 1.0f && hasFader) {
+    }
+    else if (state.drag == MixerState::Drag::MasterFader && masterW > 1.0f && hasFader) {
         const float masterX = bounds.x + tracksW + gapW;
-        const RectPx masterFaderRect{masterX + masterW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
+        const RectPx masterFaderRect{
+            masterX + masterW - 36.0f,
+            faderTemplate.y,
+            faderTemplate.w,
+            faderTemplate.h
+        };
         const float norm = 1.0f - sanitize01((mouse.y - masterFaderRect.y) / masterFaderRect.h);
         engine.setMasterGain(norm * kMaxMasterGain);
     }

@@ -16,6 +16,7 @@ namespace aura::ui {
 
 class UiWindow;
 struct MouseInputState;
+struct MixerState;
 
 struct RenderStats {
     std::uint64_t framesRendered{0};
@@ -40,7 +41,8 @@ public:
         const UiSnapshot& snapshot,
         const MouseInputState& mouse = {},
         const TimelineState* timeline = nullptr,
-        const Mixer* mixer = nullptr
+        const Mixer* mixer = nullptr,
+        const MixerState* mixerState = nullptr
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }
