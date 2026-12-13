@@ -162,18 +162,39 @@ int main() {
         return 1;
     }
 
+    constexpr std::uint64_t kInputHoldMs = 350u;
+    constexpr int kIdlePollTimeoutMs = 33;
+
     aura::ui::MixerState mixerState;
     aura::ui::TimelineState timelineState;
     std::uint64_t prevFrameMs = SDL_GetTicks64();
-    while (window.isValid() && window.pollEvents(33)) {
+    std::uint64_t activeHoldUntilMs = prevFrameMs + kInputHoldMs;
+    int pollTimeoutMs = 0;
+
+    aura::ui::MouseInputState initialMouse = window.mouseState();
+    float prevMouseX = initialMouse.x;
+    float prevMouseY = initialMouse.y;
+
+    while (window.isValid() && window.pollEvents(pollTimeoutMs)) {
         const std::uint64_t frameStartMs = SDL_GetTicks64();
         const double rawDtSec = (frameStartMs >= prevFrameMs)
-            ? static_cast<double>(frameStartMs - prevFrameMs) * 0.001
-            : 0.016;
+        ? static_cast<double>(frameStartMs - prevFrameMs) * 0.001
+        : 0.016;
         prevFrameMs = frameStartMs;
         const float dtSec = static_cast<float>(std::clamp(rawDtSec, 0.0, 0.1));
 
         aura::ui::MouseInputState mouse = window.mouseState();
+
+        // Detect any fresh mouse motion, click/release, or wheel input
+        const bool hadMouseDelta =
+            (mouse.x != prevMouseX) || (mouse.y != prevMouseY); // or track prevMouseX/Y
+        const bool anyInputEvent =
+            mouse.leftDown || mouse.leftPressed || mouse.leftReleased ||
+            (std::fabs(mouse.wheelX) > 0.0f) || (std::fabs(mouse.wheelY) > 0.0f) ||
+            hadMouseDelta;
+
+        if (anyInputEvent) activeHoldUntilMs = frameStartMs + kInputHoldMs;
+
         const aura::ui::MainLayout layout = aura::ui::computeMainLayout(
             std::max(1, window.drawableWidth()),
             std::max(1, window.drawableHeight()),
@@ -217,9 +238,34 @@ int main() {
 
         const aura::ui::UiSnapshot snapshot = bridge.read();
 
+        bool anyMeterActive = (snap.masterPeakLeft > 0.001f) || (snap.masterPeakRight > 0.001f);
+        for (std::size_t i = 0; !anyMeterActive && i < snap.trackCount; ++i) {
+            if (snap.tracks[i].peakLeft > 0.001f || snap.tracks[i].peakRight > 0.001f) {
+                anyMeterActive = true;
+                break;
+            }
+        }
+
+        const bool anyDragActive =
+            (timelineState.drag != aura::ui::TimelineState::Drag::None) ||
+            (mixerState.drag != aura::ui::MixerState::Drag::None) ||
+            mouse.scrubbingTimeline;
+
+        const std::uint64_t nowAfterRenderMs = SDL_GetTicks64();
+        const bool keepHighFps =
+            transport.isPlaying() ||
+            anyDragActive ||
+            anyMeterActive ||
+            (nowAfterRenderMs <= activeHoldUntilMs);
+
+        pollTimeoutMs = keepHighFps ? 0 : kIdlePollTimeoutMs;
+
         renderer.render(window, snapshot, mouse, &timelineState, &mixer, &mixerState);
         window.endFrame();
         window.paceFrame(frameStartMs);
+
+        prevMouseX = mouse.x;
+        prevMouseY = mouse.y;
     }
 
     engine.stop();

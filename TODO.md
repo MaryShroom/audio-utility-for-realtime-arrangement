@@ -133,7 +133,7 @@
   - [ ] Add UV / textured quad support and four-rectangle box outlines to `QuadBatch` / `Layout2D` for glyph rendering and widget borders
   - [x] Add beat/bar/BPM, playhead time, and track/strip labels using `FontAtlas`
   - [x] Add mouse hit-testing, transport play/stop/seek interaction, panel collapse/toggle support, and optional Dear ImGui overlays/controls where helpful
-  - [ ] Implement fragment-shader / edge-AA + premultiplied alpha blending for `QuadBatch` (smooth anti-aliased circles, pointers, and edges while preserving crisp 1px borders, text, and `ScissorGuard` draw order)
+  - [x] Implement fragment-shader / edge-AA + premultiplied alpha blending for `QuadBatch` (smooth anti-aliased circles, pointers, and edges while preserving crisp 1px borders, text, and `ScissorGuard` draw order)
 - [ ] **Timeline track controls (corner under track list)**
   - [ ] Add `+ Track` button and menu (Add audio track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
   - [ ] Horizontal zoom slider next to it
