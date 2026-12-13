@@ -84,6 +84,64 @@ public:
         return toRead;
     }
 
+    // Producer-only: pushes whole frames of `frameStride` elements; returns elements pushed.
+    [[nodiscard]] std::size_t pushFrames(std::span<const T> input, std::size_t frameStride) noexcept {
+        if (frameStride == 0 || input.empty()) {
+            return 0;
+        }
+
+        const std::size_t h = head_.load(std::memory_order_relaxed);
+        const std::size_t t = tail_.load(std::memory_order_acquire);
+
+        const std::size_t freeSlots = (t > h) ? (t - h - 1) : (Capacity - h + t - 1);
+        const std::size_t maxElements = std::min(input.size(), freeSlots);
+        const std::size_t toWrite = (maxElements / frameStride) * frameStride;
+        if (toWrite == 0) {
+            return 0;
+        }
+
+        const std::size_t firstPart = std::min(toWrite, Capacity - h);
+        std::copy_n(input.data(), firstPart, buffer_.data() + h);
+
+        const std::size_t secondPart = toWrite - firstPart;
+        if (secondPart > 0) {
+            std::copy_n(input.data() + firstPart, secondPart, buffer_.data());
+        }
+
+        const std::size_t nextHead = (h + toWrite) & (Capacity - 1);
+        head_.store(nextHead, std::memory_order_release);
+        return toWrite;
+    }
+
+    // Consumer-only: pops whole frames of `frameStride` elements; returns elements popped.
+    [[nodiscard]] std::size_t popFrames(std::span<T> output, std::size_t frameStride) noexcept {
+        if (frameStride == 0 || output.empty()) {
+            return 0;
+        }
+
+        const std::size_t h = head_.load(std::memory_order_acquire);
+        const std::size_t t = tail_.load(std::memory_order_relaxed);
+
+        const std::size_t available = (h >= t) ? (h - t) : (Capacity - t + h);
+        const std::size_t maxElements = std::min(output.size(), available);
+        const std::size_t toRead = (maxElements / frameStride) * frameStride;
+        if (toRead == 0) {
+            return 0;
+        }
+
+        const std::size_t firstPart = std::min(toRead, Capacity - t);
+        std::copy_n(buffer_.data() + t, firstPart, output.data());
+
+        const std::size_t secondPart = toRead - firstPart;
+        if (secondPart > 0) {
+            std::copy_n(buffer_.data(), secondPart, output.data() + firstPart);
+        }
+
+        const std::size_t nextTail = (t + toRead) & (Capacity - 1);
+        tail_.store(nextTail, std::memory_order_release);
+        return toRead;
+    }
+
 private:
     alignas(64) std::atomic<std::size_t> head_{0};
     alignas(64) std::atomic<std::size_t> tail_{0};
@@ -157,12 +215,17 @@ public:
 
     // Real-time safe: pushes interleaved samples into the SPSC ring buffer.
     void pushSamples(std::span<const float> interleavedSamples) noexcept {
-        if (!recording_.load(std::memory_order_acquire) || interleavedSamples.empty()) {
+        if (!recording_.load(std::memory_order_acquire) || interleavedSamples.empty() || channels_ == 0) {
             return;
         }
-        const std::size_t pushed = ring_.push(interleavedSamples);
-        if (pushed < interleavedSamples.size()) {
-            droppedSamples_.fetch_add(interleavedSamples.size() - pushed, std::memory_order_relaxed);
+        const std::size_t ch = static_cast<std::size_t>(channels_);
+        const std::size_t alignedSize = (interleavedSamples.size() / ch) * ch;
+        if (alignedSize == 0) return;
+
+        const std::size_t pushed = ring_.pushFrames(interleavedSamples.first(alignedSize), ch);
+        const std::size_t alignedPushed = (pushed / ch) * ch;
+        if (alignedPushed < alignedSize) {
+            droppedSamples_.fetch_add(alignedSize - alignedPushed, std::memory_order_relaxed);
         }
     }
 
@@ -254,7 +317,7 @@ private:
     void drainRemainingSamples() {
         std::array<float, 4096> chunk{};
         while (true) {
-            const std::size_t n = ring_.pop(chunk);
+            const std::size_t n = ring_.popFrames(chunk, static_cast<std::size_t>(channels_));
             if (n == 0) break;
             writeChunk(std::span<const float>(chunk).first(n));
         }
@@ -263,7 +326,7 @@ private:
     void writerLoop(std::stop_token st) {
         std::array<float, 4096> chunk{};
         while (!st.stop_requested()) {
-            const std::size_t n = ring_.pop(chunk);
+            const std::size_t n = ring_.popFrames(chunk, static_cast<std::size_t>(channels_));
             if (n > 0) {
                 writeChunk(std::span<const float>(chunk).first(n));
             } else {

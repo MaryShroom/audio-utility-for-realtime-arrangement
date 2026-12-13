@@ -130,13 +130,6 @@ if(AURA_ENABLE_UI)
     find_package(SDL2 REQUIRED)
     find_package(OpenGL REQUIRED)
 
-    # Dear ImGui is downloaded automatically the first time you configure.
-    include(FetchContent)
-    FetchContent_Declare(imgui
-        GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG v1.91.5)
-    FetchContent_MakeAvailable(imgui)
-
     target_sources(aura PRIVATE
         src/ui/MixerWidget.cpp
         src/ui/QuadBatch.cpp
@@ -146,16 +139,6 @@ if(AURA_ENABLE_UI)
         src/ui/Icons.cpp
         src/ui/UiRenderer.cpp
         src/ui/UiWindow.cpp
-        ${imgui_SOURCE_DIR}/imgui.cpp
-        ${imgui_SOURCE_DIR}/imgui_draw.cpp
-        ${imgui_SOURCE_DIR}/imgui_tables.cpp
-        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
-    )
-    target_include_directories(aura SYSTEM PRIVATE
-        ${imgui_SOURCE_DIR}
-        ${imgui_SOURCE_DIR}/backends
     )
     target_link_libraries(aura PRIVATE SDL2::SDL2 OpenGL::GL)
     target_compile_definitions(aura PRIVATE AURA_HAS_UI=1)

@@ -68,7 +68,7 @@ int main() {
         }
     });
 
-    std::cout << "AURA (headless) v" << AURA_VERSION_STR << '\n';
+    std::cout << "AURA (headless) v" << aura::versionString() << '\n';
 
     engine.start();
 
