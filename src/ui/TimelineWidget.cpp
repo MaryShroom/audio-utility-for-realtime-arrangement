@@ -40,6 +40,7 @@ struct Geo {
     RectPx lanes{};   // the visible part of the lanes (clips are drawn here)
     RectPx ruler{};
     RectPx heads{};   // track names column
+    RectPx corner{};  // under the names, beside the horizontal scrollbar (empty for now)
     RectPx vbar{};    // vertical scrollbar track
     RectPx hbar{};    // horizontal scrollbar track (empty if not needed)
     bool hasH{false};
@@ -70,7 +71,8 @@ Geo computeGeo(RectPx b, std::size_t trackCount) noexcept {
 
     g.lanes = RectPx{g.outer.x, g.outer.y, viewW, viewH};
     g.ruler = RectPx{g.outer.x, b.y + TimelineWidget::kTitleH, viewW, TimelineWidget::kRulerH};
-    g.heads = RectPx{b.x, g.outer.y, TimelineWidget::kHeadW, g.outer.h};
+    g.heads = RectPx{b.x, g.outer.y, TimelineWidget::kHeadW, viewH};
+    if (g.hasH) g.corner = RectPx{b.x + 1.0f, g.outer.y + viewH, TimelineWidget::kHeadW - 1.0f, sb};
     g.vbar = RectPx{g.outer.x + viewW, g.outer.y, std::min(sb, g.outer.w), viewH};
     if (g.hasH) g.hbar = RectPx{g.outer.x, g.outer.y + viewH, viewW, sb};
 
@@ -381,6 +383,7 @@ void TimelineWidget::render(
                            state.drag == Drag::VScroll ? kScrollGrabActive : kScrollGrab);
 
                 if (g.hasH) {
+                    paint.fill(g.corner, g.corner, kScrollTrack);   // reserved for + Track / zoom later
                     paint.fill(g.hbar, g.hbar, kScrollTrack);
                     const Thumb h = thumbFor(g.hbar.x, g.hbar.w, scrollX, g.maxScrollX, g.lanes.w, g.totalW);
                     paint.fill(RectPx{h.start + 1.0f, g.hbar.y + 2.0f, h.len - 2.0f, g.hbar.h - 4.0f}, g.hbar,

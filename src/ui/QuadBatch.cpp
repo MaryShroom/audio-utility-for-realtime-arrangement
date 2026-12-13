@@ -17,16 +17,19 @@ layout (location = 0) in vec2 aPos;
 layout (location = 1) in vec3 aColor;
 layout (location = 2) in vec2 aUv;
 layout (location = 3) in float aTexMix;
+layout (location = 4) in float aCoverage;
 
 out vec3 vColor;
 out vec2 vUv;
 out float vTexMix;
+out float vCoverage;
 
 void main() {
     gl_Position = vec4(aPos, 0.0, 1.0);
     vColor = aColor;
     vUv = aUv;
     vTexMix = aTexMix;
+    vCoverage = aCoverage;
 }
 )glsl";
 
@@ -35,6 +38,7 @@ constexpr const char* kFragmentShaderSrc = R"glsl(
 in vec3 vColor;
 in vec2 vUv;
 in float vTexMix;
+in float vCoverage;
 
 uniform sampler2D uGlyphAtlas;
 
@@ -42,8 +46,10 @@ out vec4 FragColor;
 
 void main() {
     float glyphAlpha = texture(uGlyphAtlas, vUv).r;
-    float alpha = mix(1.0, glyphAlpha, vTexMix);
-    FragColor = vec4(vColor, alpha);
+    float baseAlpha = mix(1.0, glyphAlpha, vTexMix);
+    float alpha = clamp(baseAlpha * vCoverage, 0.0, 1.0);
+    // Premultiplied alpha output
+    FragColor = vec4(vColor * alpha, alpha);
 }
 )glsl";
 
@@ -147,6 +153,17 @@ GLuint compileShader(const Gl33Procs& procs, GLenum type, const char* src) noexc
     return shader;
 }
 
+inline float sanitizeCoverage(float c) noexcept {
+    if (!std::isfinite(c)) return 1.0f;
+    return std::clamp(c, 0.0f, 1.0f);
+}
+
+inline void recordCoverage(float c, bool& hasFractional) noexcept {
+    if (std::isfinite(c) && c < 0.999f) {
+        hasFractional = true;
+    }
+}
+
 } // namespace
 
 QuadBatch::~QuadBatch() noexcept {
@@ -157,6 +174,7 @@ void QuadBatch::begin() noexcept {
     vertexCount_ = 0;
     quadCount_ = 0;
     activeTexture_ = 0;
+    hasFractionalCoverage_ = false;
 }
 
 void QuadBatch::addQuad(
@@ -166,7 +184,8 @@ void QuadBatch::addQuad(
     float top,
     float r,
     float g,
-    float b
+    float b,
+    float coverage
 ) noexcept {
     if (quadCount_ >= kMaxQuads || vertexCount_ + kVerticesPerQuad > kMaxVertices) {
         flush();
@@ -176,13 +195,16 @@ void QuadBatch::addQuad(
         return;
     }
 
-    vertices_[vertexCount_ + 0] = Vertex{left,  bottom, r, g, b, 0.0f, 0.0f, 0.0f};
-    vertices_[vertexCount_ + 1] = Vertex{right, bottom, r, g, b, 0.0f, 0.0f, 0.0f};
-    vertices_[vertexCount_ + 2] = Vertex{right, top,    r, g, b, 0.0f, 0.0f, 0.0f};
+    const float cov = sanitizeCoverage(coverage);
+    recordCoverage(cov, hasFractionalCoverage_);
 
-    vertices_[vertexCount_ + 3] = Vertex{left,  bottom, r, g, b, 0.0f, 0.0f, 0.0f};
-    vertices_[vertexCount_ + 4] = Vertex{right, top,    r, g, b, 0.0f, 0.0f, 0.0f};
-    vertices_[vertexCount_ + 5] = Vertex{left,  top,    r, g, b, 0.0f, 0.0f, 0.0f};
+    vertices_[vertexCount_ + 0] = Vertex{left,  bottom, r, g, b, 0.0f, 0.0f, 0.0f, cov};
+    vertices_[vertexCount_ + 1] = Vertex{right, bottom, r, g, b, 0.0f, 0.0f, 0.0f, cov};
+    vertices_[vertexCount_ + 2] = Vertex{right, top,    r, g, b, 0.0f, 0.0f, 0.0f, cov};
+
+    vertices_[vertexCount_ + 3] = Vertex{left,  bottom, r, g, b, 0.0f, 0.0f, 0.0f, cov};
+    vertices_[vertexCount_ + 4] = Vertex{right, top,    r, g, b, 0.0f, 0.0f, 0.0f, cov};
+    vertices_[vertexCount_ + 5] = Vertex{left,  top,    r, g, b, 0.0f, 0.0f, 0.0f, cov};
 
     vertexCount_ += kVerticesPerQuad;
     ++quadCount_;
@@ -197,7 +219,8 @@ void QuadBatch::addTriangle(
     float y2,
     float r,
     float g,
-    float b
+    float b,
+    float coverage
 ) noexcept {
     constexpr std::size_t kVerticesPerTriangle = 3;
 
@@ -209,9 +232,59 @@ void QuadBatch::addTriangle(
         return;
     }
 
-    vertices_[vertexCount_ + 0] = Vertex{x0, y0, r, g, b, 0.0f, 0.0f, 0.0f};
-    vertices_[vertexCount_ + 1] = Vertex{x1, y1, r, g, b, 0.0f, 0.0f, 0.0f};
-    vertices_[vertexCount_ + 2] = Vertex{x2, y2, r, g, b, 0.0f, 0.0f, 0.0f};
+    const float cov = sanitizeCoverage(coverage);
+    recordCoverage(cov, hasFractionalCoverage_);
+
+    vertices_[vertexCount_ + 0] = Vertex{x0, y0, r, g, b, 0.0f, 0.0f, 0.0f, cov};
+    vertices_[vertexCount_ + 1] = Vertex{x1, y1, r, g, b, 0.0f, 0.0f, 0.0f, cov};
+    vertices_[vertexCount_ + 2] = Vertex{x2, y2, r, g, b, 0.0f, 0.0f, 0.0f, cov};
+
+    vertexCount_ += kVerticesPerTriangle;
+}
+
+void QuadBatch::addTriangleCoverage(
+    float x0,
+    float y0,
+    float c0,
+    float x1,
+    float y1,
+    float c1,
+    float x2,
+    float y2,
+    float c2,
+    float r,
+    float g,
+    float b
+) noexcept {
+    constexpr std::size_t kVerticesPerTriangle = 3;
+
+    if (!std::isfinite(x0) || !std::isfinite(y0) ||
+        !std::isfinite(x1) || !std::isfinite(y1) ||
+        !std::isfinite(x2) || !std::isfinite(y2)) {
+        return;
+    }
+
+    if ((activeTexture_ != 0 && vertexCount_ > 0) ||
+        (vertexCount_ + kVerticesPerTriangle > kMaxVertices)) {
+        flush();
+    }
+    if (vertexCount_ + kVerticesPerTriangle > kMaxVertices) {
+        return;
+    }
+
+    activeTexture_ = 0;
+
+    const float sc0 = sanitizeCoverage(c0);
+    const float sc1 = sanitizeCoverage(c1);
+    const float sc2 = sanitizeCoverage(c2);
+
+    recordCoverage(sc0, hasFractionalCoverage_);
+    recordCoverage(sc1, hasFractionalCoverage_);
+    recordCoverage(sc2, hasFractionalCoverage_);
+
+    vertices_[vertexCount_ + 0] = Vertex{x0, y0, r, g, b, 0.0f, 0.0f, 0.0f, sc0};
+    vertices_[vertexCount_ + 1] = Vertex{x1, y1, r, g, b, 0.0f, 0.0f, 0.0f, sc1};
+    vertices_[vertexCount_ + 2] = Vertex{x2, y2, r, g, b, 0.0f, 0.0f, 0.0f, sc2};
 
     vertexCount_ += kVerticesPerTriangle;
 }
@@ -224,7 +297,8 @@ void QuadBatch::addCircle(
     float r,
     float g,
     float b,
-    int segments
+    int segments,
+    float coverage
 ) noexcept {
     constexpr float kTwoPi = 6.28318530717958647692f;
     constexpr int kMinSegments = 8;
@@ -271,14 +345,17 @@ void QuadBatch::addCircle(
     float prevX = cx + radiusX * std::cos(prevAngle);
     float prevY = cy + radiusY * std::sin(prevAngle);
 
+    const float cov = sanitizeCoverage(coverage);
+    recordCoverage(cov, hasFractionalCoverage_);
+
     for (int i = 1; i <= segs; ++i) {
         const float angle = (i == segs) ? 0.0f : (static_cast<float>(i) * step);
         const float nextX = cx + radiusX * std::cos(angle);
         const float nextY = cy + radiusY * std::sin(angle);
 
-        vertices_[vertexCount_ + 0] = Vertex{cx,    cy,    r, g, b, 0.0f, 0.0f, 0.0f};
-        vertices_[vertexCount_ + 1] = Vertex{prevX, prevY, r, g, b, 0.0f, 0.0f, 0.0f};
-        vertices_[vertexCount_ + 2] = Vertex{nextX, nextY, r, g, b, 0.0f, 0.0f, 0.0f};
+        vertices_[vertexCount_ + 0] = Vertex{cx,    cy,    r, g, b, 0.0f, 0.0f, 0.0f, cov};
+        vertices_[vertexCount_ + 1] = Vertex{prevX, prevY, r, g, b, 0.0f, 0.0f, 0.0f, cov};
+        vertices_[vertexCount_ + 2] = Vertex{nextX, nextY, r, g, b, 0.0f, 0.0f, 0.0f, cov};
 
         vertexCount_ += kVerticesPerTriangle;
         prevX = nextX;
@@ -298,7 +375,8 @@ void QuadBatch::addTexturedQuad(
     float r,
     float g,
     float b,
-    GLuint textureId
+    GLuint textureId,
+    float coverage
 ) noexcept {
     if (textureId == 0) return;
 
@@ -316,13 +394,16 @@ void QuadBatch::addTexturedQuad(
 
     // Top-down pixel layout has y=top at higher Y and y=bottom at lower Y;
     // v0 is top UV in atlas and v1 is bottom UV in atlas.
-    vertices_[vertexCount_ + 0] = Vertex{left,  bottom, r, g, b, u0, v1, 1.0f};
-    vertices_[vertexCount_ + 1] = Vertex{right, bottom, r, g, b, u1, v1, 1.0f};
-    vertices_[vertexCount_ + 2] = Vertex{right, top,    r, g, b, u1, v0, 1.0f};
+    const float cov = sanitizeCoverage(coverage);
+    recordCoverage(cov, hasFractionalCoverage_);
 
-    vertices_[vertexCount_ + 3] = Vertex{left,  bottom, r, g, b, u0, v1, 1.0f};
-    vertices_[vertexCount_ + 4] = Vertex{right, top,    r, g, b, u1, v0, 1.0f};
-    vertices_[vertexCount_ + 5] = Vertex{left,  top,    r, g, b, u0, v0, 1.0f};
+    vertices_[vertexCount_ + 0] = Vertex{left,  bottom, r, g, b, u0, v1, 1.0f, cov};
+    vertices_[vertexCount_ + 1] = Vertex{right, bottom, r, g, b, u1, v1, 1.0f, cov};
+    vertices_[vertexCount_ + 2] = Vertex{right, top,    r, g, b, u1, v0, 1.0f, cov};
+
+    vertices_[vertexCount_ + 3] = Vertex{left,  bottom, r, g, b, u0, v1, 1.0f, cov};
+    vertices_[vertexCount_ + 4] = Vertex{right, top,    r, g, b, u1, v0, 1.0f, cov};
+    vertices_[vertexCount_ + 5] = Vertex{left,  top,    r, g, b, u0, v0, 1.0f, cov};
 
     vertexCount_ += kVerticesPerQuad;
     ++quadCount_;
@@ -423,6 +504,16 @@ bool QuadBatch::ensureGlResources() noexcept {
         reinterpret_cast<const void*>(offsetof(Vertex, texMix))
     );
 
+    procs.glEnableVertexAttribArray(4);
+    procs.glVertexAttribPointer(
+        4,
+        1,
+        GL_FLOAT,
+        GL_FALSE,
+        static_cast<GLsizei>(sizeof(Vertex)),
+        reinterpret_cast<const void*>(offsetof(Vertex, coverage))
+    );
+
     procs.glBindBuffer(GL_ARRAY_BUFFER, 0);
     procs.glBindVertexArray(0);
 
@@ -450,9 +541,13 @@ void QuadBatch::flush() noexcept {
     const GLsizeiptr uploadBytes = static_cast<GLsizeiptr>(sizeof(Vertex) * vertexCount_);
     const GLboolean wasBlendEnabled = glIsEnabled(GL_BLEND);
 
-    if (activeTexture_ != 0) {
+    bool needsBlend = (activeTexture_ != 0) || hasFractionalCoverage_;
+    if (needsBlend) {
         glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    }
+
+    if (activeTexture_ != 0) {
         procs.glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, activeTexture_);
     }
@@ -472,12 +567,9 @@ void QuadBatch::flush() noexcept {
     procs.glBindVertexArray(0);
     procs.glUseProgram(0);
 
-    if (activeTexture_ != 0) {
-        glBindTexture(GL_TEXTURE_2D, 0);
-        if (wasBlendEnabled == GL_FALSE) {
-            glDisable(GL_BLEND);
-        }
-    }
+    if (needsBlend && wasBlendEnabled == GL_FALSE) glDisable(GL_BLEND);
+
+    if (activeTexture_ != 0) glBindTexture(GL_TEXTURE_2D, 0);
 
     begin();
 }
@@ -497,6 +589,7 @@ void QuadBatch::shutdown() noexcept {
     shaderProgram_ = 0;
     glyphTexUniformLoc_ = -1;
     activeTexture_ = 0;
+    hasFractionalCoverage_ = false;
     vertexCount_ = 0;
     quadCount_ = 0;
     initialized_ = false;

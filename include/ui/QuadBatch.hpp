@@ -9,7 +9,6 @@ namespace aura::ui {
 
 class QuadBatch {
 public:
-    // 256 quads * 6 vertices = 1536 vertices (~96 KB with 8 floats/vertex)
     static constexpr std::size_t kMaxQuads = 256;
     static constexpr std::size_t kVerticesPerQuad = 6;
     static constexpr std::size_t kMaxVertices = kMaxQuads * kVerticesPerQuad;
@@ -22,7 +21,8 @@ public:
         float b;
         float u;
         float v;
-        float texMix; // 0.0f = solid quad, 1.0f = GL_RED glyph alpha mask
+        float texMix;   // 0.0f = solid shape, 1.0f = GL_RED glyph alpha mask
+        float coverage; // 1.0f = full coverage (crisp/opaque), < 1.0f = AA edge coverage
     };
 
     QuadBatch() = default;
@@ -42,7 +42,8 @@ public:
         float top,
         float r,
         float g,
-        float b
+        float b,
+        float coverage = 1.0f
     ) noexcept;
 
     // Appends a solid triangle in normalized device coordinates (-1..1).
@@ -53,6 +54,22 @@ public:
         float y1,
         float x2,
         float y2,
+        float r,
+        float g,
+        float b,
+        float coverage = 1.0f
+    ) noexcept;
+
+    void addTriangleCoverage(
+        float x0,
+        float y0,
+        float c0,
+        float x1,
+        float y1,
+        float c1,
+        float x2,
+        float y2,
+        float c2,
         float r,
         float g,
         float b
@@ -68,7 +85,8 @@ public:
         float r,
         float g,
         float b,
-        int segments = 0
+        int segments = 0,
+        float coverage = 1.0f
     ) noexcept;
 
     // Appends an axis-aligned textured glyph quad in NDC (-1..1) with atlas UVs.
@@ -84,7 +102,8 @@ public:
         float r,
         float g,
         float b,
-        GLuint textureId
+        GLuint textureId,
+        float coverage = 1.0f
     ) noexcept;
 
     // Uploads active vertices and issues a single draw call.
@@ -102,6 +121,7 @@ private:
     std::size_t vertexCount_{0};
     std::size_t quadCount_{0};
     GLuint activeTexture_{0};
+    bool hasFractionalCoverage_{false};
 
     GLuint vao_{0};
     GLuint vbo_{0};

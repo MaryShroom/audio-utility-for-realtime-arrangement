@@ -271,7 +271,10 @@ inline void emitClippedTrianglePx(
     RectPx clip,
     int viewportW,
     int viewportH,
-    float r, float g, float b
+    float r, float g, float b,
+    float covA = 1.0f,
+    float covB = 1.0f,
+    float covC = 1.0f
 ) noexcept {
     if (viewportW <= 0 || viewportH <= 0 || clip.w <= 0.0f || clip.h <= 0.0f) return;
     if (!std::isfinite(ax) || !std::isfinite(ay) ||
@@ -280,13 +283,23 @@ inline void emitClippedTrianglePx(
         return;
     }
 
+    auto cleanCov = [](float c) noexcept -> float {
+        if (!std::isfinite(c)) return 1.0f;
+        return std::clamp(c, 0.0f, 1.0f);
+    };
+
     struct Pt {
         float x;
         float y;
+        float cov;
     };
 
     constexpr std::size_t kMaxPoly = 8;
-    std::array<Pt, kMaxPoly> poly{Pt{ax, ay}, Pt{bx, by}, Pt{cx, cy}};
+    std::array<Pt, kMaxPoly> poly{
+        Pt{ax, ay, cleanCov(covA)},
+        Pt{bx, by, cleanCov(covB)},
+        Pt{cx, cy, cleanCov(covC)}
+    };
     std::size_t count = 3;
 
     const float left = clip.x;
@@ -330,8 +343,8 @@ inline void emitClippedTrianglePx(
         [&](Pt p) noexcept { return p.x >= left; },
         [&](Pt a, Pt b) noexcept {
             const float dx = b.x - a.x;
-            const float t = (std::fabs(dx) > 1e-6f) ? ((left - a.x) / dx) : 0.0f;
-            return Pt{left, a.y + t * (b.y - a.y)};
+            const float t = (std::fabs(dx) > 1e-6f) ? std::clamp((left - a.x) / dx, 0.0f, 1.0f) : 0.0f;
+            return Pt{left, a.y + t * (b.y - a.y), a.cov + t * (b.cov - a.cov)};
         }
     );
 
@@ -340,8 +353,8 @@ inline void emitClippedTrianglePx(
         [&](Pt p) noexcept { return p.x <= right; },
         [&](Pt a, Pt b) noexcept {
             const float dx = b.x - a.x;
-            const float t = (std::fabs(dx) > 1e-6f) ? ((right - a.x) / dx) : 0.0f;
-            return Pt{right, a.y + t * (b.y - a.y)};
+            const float t = (std::fabs(dx) > 1e-6f) ? std::clamp((right - a.x) / dx, 0.0f, 1.0f) : 0.0f;
+            return Pt{right, a.y + t * (b.y - a.y), a.cov + t * (b.cov - a.cov)};
         }
     );
 
@@ -350,8 +363,8 @@ inline void emitClippedTrianglePx(
         [&](Pt p) noexcept { return p.y >= top; },
         [&](Pt a, Pt b) noexcept {
             const float dy = b.y - a.y;
-            const float t = (std::fabs(dy) > 1e-6f) ? ((top - a.y) / dy) : 0.0f;
-            return Pt{a.x + t * (b.x - a.x), top};
+            const float t = (std::fabs(dy) > 1e-6f) ? std::clamp((top - a.y) / dy, 0.0f, 1.0f) : 0.0f;
+            return Pt{a.x + t * (b.x - a.x), top, a.cov + t * (b.cov - a.cov)};
         }
     );
 
@@ -360,8 +373,8 @@ inline void emitClippedTrianglePx(
         [&](Pt p) noexcept { return p.y <= bottom; },
         [&](Pt a, Pt b) noexcept {
             const float dy = b.y - a.y;
-            const float t = (std::fabs(dy) > 1e-6f) ? ((bottom - a.y) / dy) : 0.0f;
-            return Pt{a.x + t * (b.x - a.x), bottom};
+            const float t = (std::fabs(dy) > 1e-6f) ? std::clamp((bottom - a.y) / dy, 0.0f, 1.0f) : 0.0f;
+            return Pt{a.x + t * (b.x - a.x), bottom, a.cov + t * (b.cov - a.cov)};
         }
     );
 
@@ -373,12 +386,25 @@ inline void emitClippedTrianglePx(
     auto toNdcY = [&](float py) noexcept { return 1.0f - (py * invH); };
 
     for (std::size_t i = 1; i + 1 < count; ++i) {
-        batch.addTriangle(
-            toNdcX(poly[0].x), toNdcY(poly[0].y),
-            toNdcX(poly[i].x), toNdcY(poly[i].y),
-            toNdcX(poly[i + 1].x), toNdcY(poly[i + 1].y),
-            r, g, b
-        );
+        const Pt& p0 = poly[0];
+        const Pt& p1 = poly[i];
+        const Pt& p2 = poly[i + 1];
+
+        if (p0.cov < 0.999f || p1.cov < 0.999f || p2.cov < 0.999f) {
+            batch.addTriangleCoverage(
+                toNdcX(p0.x), toNdcY(p0.y), p0.cov,
+                toNdcX(p1.x), toNdcY(p1.y), p1.cov,
+                toNdcX(p2.x), toNdcY(p2.y), p2.cov,
+                r, g, b
+            );
+        } else {
+            batch.addTriangle(
+                toNdcX(p0.x), toNdcY(p0.y),
+                toNdcX(p1.x), toNdcY(p1.y),
+                toNdcX(p2.x), toNdcY(p2.y),
+                r, g, b
+            );
+        }
     }
 }
 
@@ -391,7 +417,9 @@ inline void emitClippedCirclePx(
     int viewportW,
     int viewportH,
     float r, float g, float b,
-    int segments = 64
+    int segments = 64,
+    float rimCoverage = 1.0f,
+    float centerCoverage = 1.0f
 ) noexcept {
     if (viewportW <= 0 || viewportH <= 0 || radiusPx <= 0.0f || clip.w <= 0.0f || clip.h <= 0.0f) {
         return;
@@ -423,7 +451,10 @@ inline void emitClippedCirclePx(
             nextX, nextY,
             clip,
             viewportW, viewportH,
-            r, g, b
+            r, g, b,
+            centerCoverage,
+            rimCoverage,
+            rimCoverage
         );
 
         prevX = nextX;

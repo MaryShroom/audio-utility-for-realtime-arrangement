@@ -66,19 +66,6 @@ void drawCenteredText(
     );
 }
 
-void drawBox(
-    QuadBatch& batch,
-    RectPx r,
-    int vw,
-    int vh,
-    ColorRgb fill = theme::kPaper,
-    ColorRgb border = theme::kInk
-) noexcept {
-    if (r.w <= 0.0f || r.h <= 0.0f) return;
-    addRectPxSafe(batch, r, vw, vh, fill.r, fill.g, fill.b, 2);
-    emitRectOutlinePx(batch, r, vw, vh, 1.0f, border.r, border.g, border.b);
-}
-
 void drawBoxFill(
     QuadBatch& batch,
     RectPx r,
@@ -376,20 +363,23 @@ void drawClippedPanDial(
         const float cy = knobRect.y + kRadius;
         const float innerR = std::max(1.0f, kRadius - kBorderPx);
 
-        // Outer ink ring + thinner 1px border + paper face
+        // Outer ink ring + inner paper face with subtle outer rim AA
         emitClippedCirclePx(
             batch, cx, cy, kRadius, effectiveClip, vw, vh,
-            theme::kInk.r, theme::kInk.g, theme::kInk.b, kKnobSegments
+            theme::kInk.r, theme::kInk.g, theme::kInk.b, kKnobSegments,
+            /*rimCoverage=*/0.85f, /*centerCoverage=*/1.0f
         );
         emitClippedCirclePx(
             batch, cx, cy, innerR, effectiveClip, vw, vh,
-            theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, kKnobSegments
+            theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, kKnobSegments,
+            /*rimCoverage=*/0.90f, /*centerCoverage=*/1.0f
         );
 
         // Small center pivot
         emitClippedCirclePx(
             batch, cx, cy, 1.5f, effectiveClip, vw, vh,
-            theme::kGrid.r, theme::kGrid.g, theme::kGrid.b, kPivotSegments
+            theme::kGrid.r, theme::kGrid.g, theme::kGrid.b, kPivotSegments,
+            /*rimCoverage=*/0.90f, /*centerCoverage=*/1.0f
         );
 
         // Radial pointer line from near center hub out toward rim
@@ -410,10 +400,11 @@ void drawClippedPanDial(
         const float ly = y1 - y0;
         const float len = std::sqrt(lx * lx + ly * ly);
         if (len > 0.001f) {
-            constexpr float kLineThickness = 1.5f;
+            constexpr float kLineThickness = 2.0f;
             const float sx = (-ly / len) * kLineThickness * 0.5f;
             const float sy = (lx / len) * kLineThickness * 0.5f;
 
+            constexpr float kEdgeCov = 0.75f;
             emitClippedTrianglePx(
                 batch,
                 x0 + sx, y0 + sy,
@@ -424,7 +415,10 @@ void drawClippedPanDial(
                 vh,
                 theme::kInk.r,
                 theme::kInk.g,
-                theme::kInk.b
+                theme::kInk.b,
+                /*covA=*/kEdgeCov,
+                /*covB=*/1.0f,
+                /*covC=*/1.0f
             );
             emitClippedTrianglePx(
                 batch,
@@ -436,7 +430,10 @@ void drawClippedPanDial(
                 vh,
                 theme::kInk.r,
                 theme::kInk.g,
-                theme::kInk.b
+                theme::kInk.b,
+                /*covA=*/kEdgeCov,
+                /*covB=*/1.0f,
+                /*covC=*/kEdgeCov
             );
         }
     };
