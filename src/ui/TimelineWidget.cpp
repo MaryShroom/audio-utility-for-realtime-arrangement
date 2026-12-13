@@ -125,10 +125,28 @@ struct Painter {
     // Rectangle border, 1 pixel. Each edge is cut separately, so a box that is half
     // scrolled out of view only shows the edges that are really visible.
     void outline(RectPx r, const RectPx& clip, ColorRgb c) const noexcept {
-        fill(RectPx{r.x, r.y, r.w, 1.0f}, clip, c);
-        fill(RectPx{r.x, r.y + r.h - 1.0f, r.w, 1.0f}, clip, c);
-        fill(RectPx{r.x, r.y + 1.0f, 1.0f, r.h - 2.0f}, clip, c);
-        fill(RectPx{r.x + r.w - 1.0f, r.y + 1.0f, 1.0f, r.h - 2.0f}, clip, c);
+        if (r.w <= 0.0f || r.h <= 0.0f) return;
+
+        const float xLeft = std::floor(r.x);
+        const float xRight = std::floor(r.x + r.w - 1.0f);
+        const float yTop = std::floor(r.y);
+        const float yBottom = std::floor(r.y + r.h - 1.0f);
+
+        // Top and bottom 1px horizontal edges
+        fill(RectPx{xLeft, yTop, std::max(0.0f, xRight - xLeft + 1.0f), 1.0f}, clip, c);
+        if (yBottom > yTop) {
+            fill(RectPx{xLeft, yBottom, std::max(0.0f, xRight - xLeft + 1.0f), 1.0f}, clip, c);
+        }
+
+        // Left and right 1px vertical edges
+        const float innerY = yTop + 1.0f;
+        const float innerH = std::max(0.0f, yBottom - innerY);
+        if (innerH > 0.0f) {
+            fill(RectPx{xLeft, innerY, 1.0f, innerH}, clip, c);
+            if (xRight > xLeft) {
+                fill(RectPx{xRight, innerY, 1.0f, innerH}, clip, c);
+            }
+        }
     }
 };
 
@@ -150,6 +168,17 @@ struct TextPainter {
     }
 };
 
+// Helper for crisp 1px vertical or horizontal hairlines
+void fillHairlineV(const Painter& paint, float x, float y, float h, const RectPx& clip, ColorRgb c)
+noexcept {
+    paint.fill(RectPx{std::floor(x), std::floor(y), 1.0f, std::floor(y + h + 0.5f) - std::floor(y)}, clip, c);
+}
+
+void fillHairlineH(const Painter& paint, float x, float y, float w, const RectPx& clip, ColorRgb c)
+noexcept {
+    paint.fill(RectPx{std::floor(x), std::floor(y), std::floor(x + w + 0.5f) - std::floor(x), 1.0f}, clip, c);
+}
+
 // The wave picture inside a clip: one thin bar every 2 pixels, as tall as the loudest sound there.
 void drawWaveform(
     const Painter& paint,
@@ -161,27 +190,33 @@ void drawWaveform(
     double framesPerPixel,
     const RectPx& visible
 ) noexcept {
+    if (!clip.data || clip.lengthFrames == 0) return;
+
     const float middle = (top + bottom) / 2.0f;
     const float half = (bottom - top) / 2.0f - 4.0f;
     const std::size_t sourceEnd = clip.sourceOffsetFrame + clip.lengthFrames;
 
     // Only the columns that are on screen. Columns sit at left+2, left+4, ... so they don't flicker when scrolling.
+    constexpr float kColStepPx = 3.0f;
     const float firstX = left + 2.0f;
     const float lastX = std::min(right - 2.0f, visible.x + visible.w);
-    int k = static_cast<int>(std::max(0.0f, std::floor((visible.x - firstX) / 2.0f)));
+    int k = static_cast<int>(std::max(0.0f, std::floor((visible.x - firstX) / kColStepPx)));
 
-    for (float x = firstX + 2.0f * static_cast<float>(k); x < lastX; x += 2.0f) {
+    for (float x = firstX + kColStepPx * static_cast<float>(k); x < lastX; x += kColStepPx) {
         const std::size_t first = clip.sourceOffsetFrame + static_cast<std::size_t>((x - left) * framesPerPixel);
-        const std::size_t last = std::min(first + static_cast<std::size_t>(2.0 * framesPerPixel), sourceEnd);
+        const std::size_t last = std::min(first + static_cast<std::size_t>(static_cast<double>(kColStepPx) * framesPerPixel), sourceEnd);
         if (first >= last) continue;
 
-        const std::size_t step = std::max<std::size_t>(1, (last - first) / 64);   // look at up to 64 samples
+        const std::size_t step = std::max<std::size_t>(1, (last - first) / 64);
         float peak = 0.0f;
         for (std::size_t frame = first; frame < last; frame += step) {
             peak = std::max(peak, std::fabs(clip.data->sampleAt(frame, 0)));
         }
-        const float h = std::min(peak, 1.0f) * half + 0.5f;
-        paint.fill(RectPx{x, middle - h, 1.0f, 2.0f * h}, visible, theme::kShade);
+
+        const float clampedPeak = std::min(peak, 1.0f);
+        const float shaped = std::pow(clampedPeak, 0.85f);
+        const float h = shaped * std::max(0.0f, half - 1.0f) + 0.5f;
+        fillHairlineV(paint, x, middle - h, 2.0f * h, visible, theme::kShade);
     }
 }
 
@@ -299,7 +334,7 @@ void TimelineWidget::render(
                 bounds,
                 theme::kInk
             );
-            paint.fill(RectPx{bounds.x, bounds.y + kTitleH, bounds.w, 1.0f}, bounds, theme::kInk);
+            fillHairlineH(paint, bounds.x, bounds.y + kTitleH, bounds.w, bounds, theme::kInk);
 
             // 2. Lanes: grid, clips, playhead
             {
@@ -311,15 +346,14 @@ void TimelineWidget::render(
                 const int lastBeat = std::min(kBeats, static_cast<int>(std::ceil((scrollX + view.w) / kBeatPx)));
                 for (int beat = firstBeat; beat <= lastBeat; ++beat) {
                     const float x = originX + static_cast<float>(beat) * kBeatPx;
-                    paint.fill(RectPx{x, originY, 1.0f, g.totalH}, view,
-                               (beat % beatsPerBar == 0) ? theme::kSoft : theme::kGrid);
+                    fillHairlineV(paint, x, originY, g.totalH, view, (beat % beatsPerBar == 0) ? theme::kSoft : theme::kGrid);
                 }
 
                 for (std::size_t i = 0; i < tracks; ++i) {
                     const float top = originY + static_cast<float>(i) * kLaneH;
                     if (top + kLaneH < view.y || top > view.y + view.h) continue;   // off screen
 
-                    paint.fill(RectPx{originX, top + kLaneH, g.totalW, 1.0f}, view, theme::kSoft);
+                    fillHairlineH(paint, originX, top + kLaneH, g.totalW, view, theme::kSoft);
 
                     for (const AudioClip& clip : mixer->trackAt(i).track->clips()) {
                         const float x1 = originX + static_cast<float>(
@@ -335,7 +369,8 @@ void TimelineWidget::render(
                     }
                 }
 
-                paint.fill(RectPx{originX + playheadPx - 0.75f, originY, 2.0f, g.totalH}, view, theme::kInk);
+                const float phX = std::floor(originX + playheadPx);
+                paint.fill(RectPx{phX, originY, 2.0f, g.totalH}, view, theme::kInk);
             }
 
             // 3. Scrollbars (the vertical one is always there)
@@ -363,18 +398,18 @@ void TimelineWidget::render(
 
                     char number[16];
                     std::snprintf(number, sizeof number, "%d", beat / beatsPerBar + 1);
-                    paint.fill(RectPx{x, ruler.y + 4.0f, 1.0f, kRulerH - 4.0f}, ruler, theme::kInk);
+                    fillHairlineV(paint, x, ruler.y + 4.0f, kRulerH - 4.0f, ruler, theme::kInk);
                     words.text(number, x + 5.0f, ruler.y + 5.0f, ruler, theme::kInk);
                 }
 
                 // Little downward triangle, drawn as 12 rows that get narrower
-                const float markX = ruler.x + playheadPx - scrollX;
+                const float centerX = std::floor(ruler.x + playheadPx - scrollX) + 1.0f;
                 for (int row = 0; row < 12; ++row) {
                     const float w = 12.0f - static_cast<float>(row);
-                    paint.fill(RectPx{markX - w / 2.0f, ruler.y + 12.0f + static_cast<float>(row), w, 1.0f}, ruler, theme::kInk);
+                    paint.fill(RectPx{centerX - w * 0.5f, ruler.y + 12.0f + static_cast<float>(row), w, 1.0f}, ruler, theme::kInk);
                 }
             }
-            paint.fill(RectPx{bounds.x, bounds.y + kTitleH + kRulerH, bounds.w, 1.0f}, bounds, theme::kInk);
+            fillHairlineH(paint, bounds.x, bounds.y + kTitleH + kRulerH, bounds.w, bounds, theme::kInk);
 
             // 5. Track names, following the vertical scroll
             for (std::size_t i = 0; i < tracks; ++i) {
@@ -382,11 +417,11 @@ void TimelineWidget::render(
                 if (top + kLaneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
 
                 words.text(mixer->trackAt(i).track->name().c_str(), g.heads.x + 10.0f, top + 18.0f, g.heads, theme::kInk);
-                paint.fill(RectPx{g.heads.x, top + kLaneH, kHeadW, 1.0f}, g.heads, theme::kSoft);
+                fillHairlineH(paint, g.heads.x, top + kLaneH, kHeadW, g.heads, theme::kSoft);
             }
 
             // 6. Line between the names and the lanes
-            paint.fill(RectPx{bounds.x + kHeadW, bounds.y, 1.0f, bounds.h}, bounds, theme::kInk);
+            fillHairlineV(paint, bounds.x + kHeadW, bounds.y, bounds.h, bounds, theme::kInk);
         }
     );
 }
