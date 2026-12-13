@@ -122,6 +122,19 @@ bool loadScissorProcs(ScissorProcs& procs) noexcept {
     return ok && procs.valid();
 }
 
+void formatTime(char* out, std::size_t n, double seconds) noexcept {
+    const long long cs = static_cast<long long>(std::floor(std::max(0.0, seconds) * 100.0 + 1e-6));
+    std::snprintf(out, n, "%02lld:%02lld.%02lld", cs / 6000, (cs / 100) % 60, cs % 100);
+}
+
+void formatBarBeat(char* out, std::size_t n, int bar, double beatInBarQuarters, int denom) noexcept {
+    const double unit = 4.0 / std::max(1, denom);                           // one beat, in quarter notes
+    const double beatPos = std::max(0.0, beatInBarQuarters - 1.0) / unit;   // 0-based, in beat units
+    const int beat = static_cast<int>(beatPos);
+    const int ticks = std::min(999, static_cast<int>((beatPos - beat) * 1000.0 + 1e-6));
+    std::snprintf(out, n, "%03d:%02d.%03d", std::max(1, bar), beat + 1, ticks);
+}
+
 } // namespace
 
 void UiRenderer::render(
@@ -184,17 +197,16 @@ void UiRenderer::render(
 
     const double sr = snapshot.sampleRate > 0 ? static_cast<double>(snapshot.sampleRate) : 48000.0;
     const double bpm = std::max(20.0, snapshot.bpm);
-    const double seconds = snapshot.songPosBeats * (60.0 / bpm);
-    const int mins = static_cast<int>(seconds) / 60;
-    const double secsMod = std::fmod(seconds, 60.0);
 
+    // Time
     char timeBuf[32]{};
-    std::snprintf(timeBuf, sizeof(timeBuf), "%02d:%05.2f", mins, secsMod);
+    formatTime(timeBuf, sizeof(timeBuf), snapshot.positionSeconds);
     const RectPx timeBox{x, rowY, 80.0f, kSlotH};
     drawBoxPx(quadBatch_, timeBox, w, h);
     drawCenteredTextInBox(quadBatch_, fontAtlas_, timeBuf, timeBox, w, h, theme::kInk, glyphScratch_);
     x += 88.0f;
 
+    // BPM
     char bpmBuf[32]{};
     std::snprintf(bpmBuf, sizeof(bpmBuf), "%.2f BPM", bpm);
     const RectPx bpmBox{x, rowY, 96.0f, kSlotH};
@@ -202,12 +214,9 @@ void UiRenderer::render(
     drawCenteredTextInBox(quadBatch_, fontAtlas_, bpmBuf, bpmBox, w, h, theme::kInk, glyphScratch_);
     x += 104.0f;
 
-    const int bpb = std::max(1, snapshot.beatsPerBar);
-    const int bar = std::max(1, snapshot.barNumber);
-    const double beatInBar = std::fmod(std::max(0.0, snapshot.songPosBeats), static_cast<double>(bpb)) + 1.0;
-
-    char posBuf[40]{};
-    std::snprintf(posBuf, sizeof(posBuf), "BAR %d  BEAT %d", bar, static_cast<int>(beatInBar));
+    // Beat:Bar.Ticks
+    char posBuf[48]{};
+    formatBarBeat(posBuf, sizeof(posBuf), snapshot.barNumber, snapshot.beatInBar, snapshot.timeSigDenom);
     const RectPx posBox{x, rowY, 112.0f, kSlotH};
     drawBoxPx(quadBatch_, posBox, w, h);
     drawCenteredTextInBox(quadBatch_, fontAtlas_, posBuf, posBox, w, h, theme::kInk, glyphScratch_);

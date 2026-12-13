@@ -118,6 +118,7 @@ aura::ui::UiSnapshot AudioEngine::buildUiSnapshot() const noexcept {
         snap.playing = t->isPlaying();
         snap.paused = (t->state() == TransportState::Paused);
         snap.beatsPerBar = std::max(1, static_cast<std::int32_t>(t->beatsPerBar()));
+        snap.timeSigDenom = std::max(1, static_cast<std::int32_t>(t->timeSignatureDenominator()));
         snap.positionSeconds = t->positionSeconds(sampleRate());
         const MusicalPosition pos = t->positionAtFrames(
             t->positionFrames(),
@@ -125,7 +126,7 @@ aura::ui::UiSnapshot AudioEngine::buildUiSnapshot() const noexcept {
         );
         snap.songPosBeats = pos.totalBeats;
         snap.barNumber = static_cast<std::int32_t>(pos.bar);
-        snap.beatInBar = static_cast<std::int32_t>(pos.beatInBar);
+        snap.beatInBar = pos.beatInBar;
     }
 
     if (const Mixer* m = mixer(); m != nullptr) {

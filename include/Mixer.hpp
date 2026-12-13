@@ -215,6 +215,10 @@ public:
     }
 
     void resetAllPeaks() noexcept {
+        masterMeter_.reset();
+        for (auto& bus : returnBuses_) {
+            bus.meter.reset();
+        }
         const std::size_t count = trackCount();
         for (std::size_t i = 0; i < count; ++i) {
             if (tracks_[i]) tracks_[i]->meter.reset();
