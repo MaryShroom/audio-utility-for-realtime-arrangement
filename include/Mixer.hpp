@@ -107,6 +107,7 @@ struct MixerTrack {
     std::atomic<float> pan{0.0f}; // -1.0f (left) .. 0.0f (center) .. +1.0f (right)
     std::atomic<bool> mute{false};
     std::atomic<bool> solo{false};
+    std::atomic<bool> removed{false};
     std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
 
     explicit MixerTrack(std::string name = "Track")
@@ -157,6 +158,16 @@ struct MixerTrack {
 
     [[nodiscard]] bool isSolo() const noexcept {
         return solo.load(std::memory_order_acquire);
+    }
+
+    void markRemoved() noexcept {
+        removed.store(true, std::memory_order_release);
+        mute.store(true, std::memory_order_release);
+        solo.store(false, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool isRemoved() const noexcept {
+        return removed.load(std::memory_order_acquire);
     }
 
     [[nodiscard]] std::size_t sendCount() const noexcept { return kMaxSendsPerTrack; }
@@ -235,6 +246,9 @@ public:
         std::span<float> masterLeft,
         std::span<float> masterRight
     ) noexcept;
+
+    bool removeTrack(std::size_t index) noexcept;
+    void purgeRemovedTracks();
 
 private:
     std::array<std::unique_ptr<MixerTrack>, kMaxTracks> tracks_{};

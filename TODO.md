@@ -162,9 +162,9 @@
 ## Misc
 *Engine and housekeeping tasks that don't belong to a specific phase.*
 
-- [ ] **Track list safety**
+- [x] **Track list safety**
   - [x] `Mixer` supports adding tracks safely while the audio thread runs (fixed 32-slot array + atomic count)
-  - [ ] Safe track removal (a `removed` flag the audio thread skips, with memory freed only while the engine is stopped, or an immutable track list swap)
+  - [x] Safe track removal (a `removed` flag the audio thread skips, with memory freed only while the engine is stopped, or an immutable track list swap)
 - [ ] **Frame pacing**
   - [x] Idle-frame throttle (350 ms hold window, 33 ms idle wait)
   - [ ] App settings: max FPS and idle wait (replaces the fixed 33 ms idle wait)

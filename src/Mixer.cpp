@@ -122,6 +122,36 @@ MixerTrack& Mixer::addTrack(std::string name) {
     return *tracks_[index];
 }
 
+bool Mixer::removeTrack(std::size_t index) noexcept {
+    const std::size_t count = trackCount_.load(std::memory_order_acquire);
+    if (index >= count || !tracks_[index]) return false;
+    tracks_[index]->markRemoved();
+    return true;
+}
+
+void Mixer::purgeRemovedTracks() {
+    const std::size_t count = trackCount_.load(std::memory_order_acquire);
+    std::size_t writeIdx = 0;
+
+    for (std::size_t readIdx = 0; readIdx < count; ++readIdx) {
+        auto& entry = tracks_[readIdx];
+        if (!entry || entry->isRemoved()) {
+            entry.reset(); // Frees AudioTrack & MixerTrack memory while stopped
+            continue;
+        }
+        if (writeIdx != readIdx) {
+            tracks_[writeIdx] = std::move(entry);
+        }
+        ++writeIdx;
+    }
+
+    for (std::size_t i = writeIdx; i < count; ++i) {
+        tracks_[i].reset();
+    }
+
+    trackCount_.store(writeIdx, std::memory_order_release);
+}
+
 void Mixer::clearTracks() {
     trackCount_.store(0, std::memory_order_release);
     for (auto& t : tracks_) t.reset();
@@ -167,6 +197,7 @@ void Mixer::renderMaster(
     for (std::size_t ti = 0; ti < activeTracks; ++ti) {
         const auto& mTrack = tracks_[ti];
         if (!mTrack) continue;
+        if (mTrack->isRemoved()) continue;
 
         const bool muted = mTrack->isMuted();
         const bool soloed = mTrack->isSolo();

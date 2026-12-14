@@ -56,8 +56,11 @@ void AudioEngine::setCallback(AudioProcessCallback callback) {
 
 void AudioEngine::start() {
     std::lock_guard<std::mutex> lock(controlMutex_);
-    if (running_.load(std::memory_order_acquire)) return; // Already running
-    if (audioThread_.joinable()) audioThread_.join(); // Cleanup thread if audioThreadLoop exited early on error
+    if (running_.load(std::memory_order_acquire)) return;
+    if (audioThread_.joinable()) audioThread_.join();
+    if (Mixer* m = mutableMixer_.load(std::memory_order_acquire); m != nullptr) {
+        m->purgeRemovedTracks();
+    }
     lastError_.store(0, std::memory_order_release);
     running_.store(true, std::memory_order_release);
     audioThread_ = std::thread(&AudioEngine::audioThreadLoop, this);
@@ -71,6 +74,9 @@ void AudioEngine::stop() {
 void AudioEngine::stopLocked() {
     running_.store(false, std::memory_order_release);
     if (audioThread_.joinable()) audioThread_.join();
+    if (Mixer* m = mutableMixer_.load(std::memory_order_acquire); m != nullptr) {
+        m->purgeRemovedTracks();
+    }
 }
 
 void AudioEngine::setTransport(const Transport* transport) noexcept {
@@ -81,7 +87,8 @@ const Transport* AudioEngine::transport() const noexcept {
     return transport_.load(std::memory_order_acquire);
 }
 
-void AudioEngine::setMixer(const Mixer* mixer) noexcept {
+void AudioEngine::setMixer(Mixer* mixer) noexcept {
+    mutableMixer_.store(mixer, std::memory_order_release);
     mixer_.store(mixer, std::memory_order_release);
 }
 

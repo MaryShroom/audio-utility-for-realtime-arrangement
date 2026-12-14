@@ -41,7 +41,7 @@ public:
     void setTransport(const Transport* transport) noexcept;
     [[nodiscard]] const Transport* transport() const noexcept;
 
-    void setMixer(const Mixer* mixer) noexcept;
+    void setMixer(Mixer* mixer) noexcept;
     [[nodiscard]] const Mixer* mixer() const noexcept;
 
     void setMasterGain(float gain) noexcept;
@@ -82,4 +82,5 @@ private:
 
     std::atomic<const Transport*> transport_{nullptr};
     std::atomic<const Mixer*> mixer_{nullptr};
+    std::atomic<Mixer*> mutableMixer_{nullptr};
 };
