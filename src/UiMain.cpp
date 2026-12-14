@@ -14,6 +14,7 @@
 #include "ui/TransportIndicator.hpp"
 #include "ui/TimelineWidget.hpp"
 #include "ui/BottomPanel.hpp"
+#include "ui/SidePanel.hpp"
 #include "ui/PianoRollWidget.hpp"
 
 #include <SDL2/SDL.h>
@@ -237,7 +238,8 @@ int main() {
 
     SDL_Cursor* const defaultCursor = SDL_GetCursor();
     SDL_Cursor* const resizeCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZENS);
-    bool usingResizeCursor = false;
+    SDL_Cursor* const resizeHorizCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZEWE);
+    int activeCursorMode = 0; // 0 = default, 1 = vertical (SIZENS), 2 = horizontal (SIZEWE)
 
     constexpr std::uint64_t kInputHoldMs = 350u;
     constexpr int kIdlePollTimeoutMs = 33;
@@ -245,6 +247,8 @@ int main() {
     aura::ui::MixerState mixerState;
     aura::ui::TimelineState timelineState;
     aura::ui::BottomPanelState panelState;
+    aura::ui::SidePanelState leftPanelState;
+    aura::ui::SidePanelState rightPanelState;
     aura::ui::PianoRollState rollState;
 
     std::uint64_t prevFrameMs = SDL_GetTicks64();
@@ -281,7 +285,12 @@ int main() {
             std::max(1, window.drawableHeight()),
             true,
             panelState.customHeightPx,
-            panelState.collapsed
+            panelState.collapsed,
+            true,
+            leftPanelState.customWidthPx,
+            leftPanelState.collapsed,
+            rightPanelState.customWidthPx,
+            rightPanelState.collapsed
         );
 
         const aura::ui::TransportButtonRects transportButtons =
@@ -306,6 +315,13 @@ int main() {
         // Ruler scrubbing, scrollbars and mouse wheel
         aura::ui::TimelineWidget::update(
             timelineState, mouse, layout.timeline, transport, engine.sampleRate(), mixer.trackCount());
+
+        aura::ui::SidePanel::update(
+            leftPanelState, mouse, layout.leftPanel, layout.leftResizeHandle,
+            layout.leftPanelMinW, layout.leftPanelMaxW);
+        aura::ui::SidePanel::update(
+            rightPanelState, mouse, layout.rightPanel, layout.rightResizeHandle,
+            layout.rightPanelMinW, layout.rightPanelMaxW);
 
         aura::ui::BottomPanel::update(panelState, rollState, mouse, layout.mixer, layout.resizeHandle,
                                       layout.panelMinH, layout.panelMaxH);
@@ -353,21 +369,38 @@ int main() {
             (mixerState.drag != aura::ui::MixerState::Drag::None) ||
             (rollState.drag != aura::ui::PianoRollState::Drag::None) ||
             panelState.resizing ||
+            leftPanelState.resizing ||
+            rightPanelState.resizing ||
             mouse.scrubbingTimeline;
 
         renderer.render(window, snapshot, metronome.isEnabled(), mouse, &timelineState, &mixer,
-                        &mixerState, &panelState, &rollState, &demoClip);
+                        &mixerState, &panelState, &rollState, &demoClip,
+                        &leftPanelState, &rightPanelState);
         window.endFrame();
 
-        const bool overResizeHandle =
-        (layout.resizeHandle.w > 0.0f) &&
-        (layout.resizeHandle.h > 0.0f) &&
-        aura::ui::pointInRect(layout.resizeHandle, mouse.x, mouse.y);
-        const bool wantResizeCursor = panelState.resizing || overResizeHandle;
+        const bool overVertHandle =
+            (layout.resizeHandle.w > 0.0f) &&
+            (layout.resizeHandle.h > 0.0f) &&
+            aura::ui::pointInRect(layout.resizeHandle, mouse.x, mouse.y);
+        const bool overHorizHandle =
+            ((layout.leftResizeHandle.w > 0.0f && layout.leftResizeHandle.h > 0.0f &&
+            aura::ui::pointInRect(layout.leftResizeHandle, mouse.x, mouse.y)) ||
+            (layout.rightResizeHandle.w > 0.0f && layout.rightResizeHandle.h > 0.0f &&
+            aura::ui::pointInRect(layout.rightResizeHandle, mouse.x, mouse.y)));
 
-        if (resizeCursor != nullptr && wantResizeCursor != usingResizeCursor) {
-            SDL_SetCursor(wantResizeCursor ? resizeCursor : defaultCursor);
-            usingResizeCursor = wantResizeCursor;
+        const int desiredCursorMode =
+            (panelState.resizing || overVertHandle) ? 1 :
+            ((leftPanelState.resizing || rightPanelState.resizing || overHorizHandle) ? 2 : 0);
+
+        if (desiredCursorMode != activeCursorMode) {
+            if (desiredCursorMode == 1 && resizeCursor != nullptr) {
+                SDL_SetCursor(resizeCursor);
+            } else if (desiredCursorMode == 2 && resizeHorizCursor != nullptr) {
+                SDL_SetCursor(resizeHorizCursor);
+            } else if (defaultCursor != nullptr) {
+                SDL_SetCursor(defaultCursor);
+            }
+            activeCursorMode = desiredCursorMode;
         }
 
         const std::uint64_t nowAfterRenderMs = SDL_GetTicks64();
@@ -389,7 +422,8 @@ int main() {
     engine.setMixer(nullptr);
     engine.setTransport(nullptr);
 
-    if (usingResizeCursor && defaultCursor != nullptr) SDL_SetCursor(defaultCursor);
+    if (activeCursorMode != 0 && defaultCursor != nullptr) SDL_SetCursor(defaultCursor);
+    if (resizeHorizCursor != nullptr) SDL_FreeCursor(resizeHorizCursor);
     if (resizeCursor != nullptr) SDL_FreeCursor(resizeCursor);
 
     return 0;

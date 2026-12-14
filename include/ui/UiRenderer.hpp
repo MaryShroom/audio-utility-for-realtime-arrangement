@@ -9,6 +9,7 @@
 #include "ui/FontAtlas.hpp"
 #include "ui/TimelineState.hpp"
 #include "ui/BottomPanel.hpp"
+#include "ui/SidePanel.hpp"
 #include "ui/PianoRollWidget.hpp"
 
 #include <cstdint>
@@ -50,7 +51,9 @@ public:
         const MixerState* mixerState = nullptr,
         const BottomPanelState* panelState = nullptr,
         const PianoRollState* rollState = nullptr,
-        const MidiClip* rollClip = nullptr
+        const MidiClip* rollClip = nullptr,
+        const SidePanelState* leftPanelState = nullptr,
+        const SidePanelState* rightPanelState = nullptr
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }
@@ -60,6 +63,8 @@ private: // Draw UI
     QuadBatch quadBatch_{};
 
     TransportIndicator transportIndicator_{};
+    SidePanel leftPanel_{};
+    SidePanel rightPanel_{};
     TimelineWidget timelineWidget_{};
     MixerWidget mixerWidget_{};
     BottomPanel bottomPanel_{};

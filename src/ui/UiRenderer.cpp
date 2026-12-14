@@ -148,7 +148,9 @@ void UiRenderer::render(
     const MixerState* mixerState,
     const BottomPanelState* panelState,
     const PianoRollState* rollState,
-    const MidiClip* rollClip
+    const MidiClip* rollClip,
+    const SidePanelState* leftPanelState,
+    const SidePanelState* rightPanelState
 ) noexcept {
     if (!window.isValid()) return;
     (void)mouse;   // the timeline now gets its input through TimelineState
@@ -164,12 +166,21 @@ void UiRenderer::render(
 
     const float preferredPanelH = (panelState != nullptr) ? panelState->customHeightPx : 0.0f;
     const bool panelCollapsed = (panelState != nullptr) ? panelState->collapsed : false;
+    const float preferredLeftW = (leftPanelState != nullptr) ? leftPanelState->customWidthPx : 0.0f;
+    const bool leftCollapsed = (leftPanelState != nullptr) ? leftPanelState->collapsed : false;
+    const float preferredRightW = (rightPanelState != nullptr) ? rightPanelState->customWidthPx : 0.0f;
+    const bool rightCollapsed = (rightPanelState != nullptr) ? rightPanelState->collapsed : false;
     const MainLayout layout = computeMainLayout(
         w,
         h,
         /*allowMixer=*/true,
         preferredPanelH,
-        panelCollapsed
+        panelCollapsed,
+        /*allowSidePanels=*/true,
+        preferredLeftW,
+        leftCollapsed,
+        preferredRightW,
+        rightCollapsed
     );
 
     if (!fontBakeAttempted_) {
@@ -284,6 +295,45 @@ void UiRenderer::render(
         disableFn,
         scissorFn
     );
+
+    static const SidePanelState kDefaultSidePanel{};
+    const SidePanelState& leftState = (leftPanelState != nullptr) ? *leftPanelState : kDefaultSidePanel;
+    const SidePanelState& rightState = (rightPanelState != nullptr) ? *rightPanelState : kDefaultSidePanel;
+
+    if (layout.leftPanelVisible) {
+        leftPanel_.render(
+            quadBatch_, leftState, "LEFT", fontAtlas_, glyphScratch_,
+            layout.leftPanel, w, h, enableFn, disableFn, scissorFn);
+    }
+
+    if (layout.rightPanelVisible) {
+        rightPanel_.render(
+            quadBatch_, rightState, "RIGHT", fontAtlas_, glyphScratch_,
+            layout.rightPanel, w, h, enableFn, disableFn, scissorFn);
+    }
+
+    auto drawSideGrip = [&](RectPx hr, bool resizing) noexcept {
+        if (hr.w <= 0.0f || hr.h <= 0.0f) return;
+        const bool activeHandle = resizing || pointInRect(hr, mouse.x, mouse.y);
+        const float gripH = activeHandle ? 64.0f : 36.0f;
+        const ColorRgb gripCol = activeHandle ? theme::kInk : theme::kSoft;
+
+        quadBatch_.begin();
+        addRectPx(
+            quadBatch_,
+            RectPx{
+                std::floor(hr.x + (hr.w - 2.0f) * 0.5f) + 1.0f,
+                std::floor(hr.y + (hr.h - gripH) * 0.5f),
+                2.0f,
+                gripH
+            },
+            w, h, gripCol.r, gripCol.g, gripCol.b
+        );
+        quadBatch_.flush();
+    };
+
+    drawSideGrip(layout.leftResizeHandle, leftState.resizing);
+    drawSideGrip(layout.rightResizeHandle, rightState.resizing);
 
     if (layout.resizeHandle.w > 0.0f && layout.resizeHandle.h > 0.0f) {
         const bool isResizing = (panelState != nullptr) && panelState->resizing;
