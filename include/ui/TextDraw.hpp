@@ -6,6 +6,10 @@
 
 #include <algorithm>
 #include <vector>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace aura::ui {
 
@@ -66,6 +70,70 @@ inline void emitTextPx(
             static_cast<GLuint>(atlas.textureId())
         );
     }
+}
+
+enum class EllipsisMode {
+    End,
+    Middle,
+};
+
+inline std::string fitTextEllipsis(
+    const FontAtlas& font,
+    std::string_view text,
+    float maxWidthPx,
+    EllipsisMode mode = EllipsisMode::End,
+    std::string_view ellipsis = ".."
+) {
+    if (text.empty() || maxWidthPx <= 0.0f) return {};
+
+    std::string full(text);
+    if (!font.isValid()) return full;
+    if (font.measureTextWidth(full.c_str()) <= maxWidthPx) return full;
+
+    const std::string ell(ellipsis);
+    const float ellW = ell.empty() ? 0.0f : font.measureTextWidth(ell.c_str());
+    if (ellW > maxWidthPx) return {};
+
+    if (mode == EllipsisMode::End) {
+        std::size_t len = text.size();
+        std::string candidate;
+        while (len > 0) {
+            candidate.assign(text.substr(0, len));
+            candidate.append(ell);
+            if (font.measureTextWidth(candidate.c_str()) <= maxWidthPx) {
+                return candidate;
+            }
+            --len;
+        }
+        return ellW <= maxWidthPx ? ell : std::string{};
+    }
+
+    // Middle truncation: keep balanced prefix and suffix around the ellipsis
+    const std::size_t n = text.size();
+    std::string best = (ellW <= maxWidthPx) ? ell : std::string{};
+    std::size_t bestKept = 0;
+
+    for (std::size_t keep = 1; keep <= n; ++keep) {
+        // Slightly favor suffix on odd lengths so endings like "_01" or ".wav" stay clear
+        const std::size_t suffixLen = keep / 2;
+        const std::size_t prefixLen = keep - suffixLen;
+
+        std::string candidate;
+        candidate.reserve(prefixLen + ell.size() + suffixLen);
+        candidate.append(text.substr(0, prefixLen));
+        candidate.append(ell);
+        if (suffixLen > 0)
+            candidate.append(text.substr(n - suffixLen, suffixLen));
+
+        if (font.measureTextWidth(candidate.c_str()) <= maxWidthPx) {
+            if (keep > bestKept) {
+                bestKept = keep;
+                best = std::move(candidate);
+            }
+        }
+    }
+
+    return best;
 }
 
 } // namespace aura::ui

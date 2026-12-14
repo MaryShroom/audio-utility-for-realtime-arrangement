@@ -86,7 +86,6 @@ int main() {
     Transport transport;
     transport.setBpm(120.0);
     transport.setTimeSignature(4, 4);
-    transport.play();
 
     Mixer mixer;
     mixer.prepare(kPeriodFrames);

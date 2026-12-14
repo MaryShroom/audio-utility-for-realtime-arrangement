@@ -2,12 +2,15 @@
 #include "ui/QuadBatch.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/AuraTheme.hpp"
+#include "ui/TextDraw.hpp"
+
 #include "Mixer.hpp"
 #include "AudioEngine.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <string>
 
 namespace aura::ui {
 
@@ -44,7 +47,11 @@ void drawCenteredText(
     std::vector<GlyphQuadPx>& scratch
 ) noexcept {
     if (!text || text[0] == '\0' || box.w <= 0.0f || box.h <= 0.0f) return;
-    const float textW = font.measureTextWidth(text);
+    const float maxW = std::max(0.0f, box.w - 8.0f);
+    const std::string fitted = fitTextEllipsis(font, text, maxW, EllipsisMode::Middle);
+    if (fitted.empty()) return;
+
+    const float textW = font.measureTextWidth(fitted.c_str());
     const float lineH = font.ascent() - font.descent();
     const float x = (textW > box.w - 4.0f)
         ? box.x + 4.0f
@@ -53,7 +60,7 @@ void drawCenteredText(
     emitTextPx(
         batch,
         font,
-        text,
+        fitted.c_str(),
         x,
         top + font.ascent(),
         vw,
@@ -420,26 +427,30 @@ void drawClippedStrip(
     const RectPx headerBox{stripRect.x, stripRect.y, stripRect.w, 20.0f};
     const RectPx clippedHeader = clipRectToBox(headerBox, tracksClip);
     if (clippedHeader.w > 0.0f && clippedHeader.h > 0.0f) {
-        const float textW = font.measureTextWidth(trackTitle);
-        const float lineH = font.ascent() - font.descent();
-        const float x = (textW > headerBox.w - 4.0f)
-            ? headerBox.x + 4.0f
-            : std::floor(headerBox.x + (headerBox.w - textW) * 0.5f);
-        const float top = std::floor(headerBox.y + (headerBox.h - lineH) * 0.5f);
-        emitTextPx(
-            batch,
-            font,
-            trackTitle,
-            x,
-            top + font.ascent(),
-            vw,
-            vh,
-            theme::kInk.r,
-            theme::kInk.g,
-            theme::kInk.b,
-            scratch,
-            &clippedHeader
-        );
+        const float maxW = std::max(0.0f, headerBox.w - 8.0f);
+        const std::string fitted = fitTextEllipsis(font, trackTitle, maxW, EllipsisMode::Middle);
+        if (!fitted.empty()) {
+            const float textW = font.measureTextWidth(fitted.c_str());
+            const float lineH = font.ascent() - font.descent();
+            const float x = (textW > headerBox.w - 4.0f)
+                ? headerBox.x + 4.0f
+                : std::floor(headerBox.x + (headerBox.w - textW) * 0.5f);
+            const float top = std::floor(headerBox.y + (headerBox.h - lineH) * 0.5f);
+            emitTextPx(
+                batch,
+                font,
+                fitted.c_str(),
+                x,
+                top + font.ascent(),
+                vw,
+                vh,
+                theme::kInk.r,
+                theme::kInk.g,
+                theme::kInk.b,
+                scratch,
+                &clippedHeader
+            );
+        }
     }
 
     if (const RectPx divider = clipRectToBox(RectPx{stripRect.x, stripRect.y + 20.0f, stripRect.w, 1.0f}, tracksClip);

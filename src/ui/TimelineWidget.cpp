@@ -135,14 +135,14 @@ struct Painter {
         if (r.w <= 0.0f || r.h <= 0.0f) return;
 
         const float xLeft = std::floor(r.x);
-        const float xRight = std::floor(r.x + r.w - 1.0f);
+        const float xRight = std::max(xLeft, std::floor(r.x + r.w + 0.5f) - 1.0f);
         const float yTop = std::floor(r.y);
-        const float yBottom = std::floor(r.y + r.h - 1.0f);
+        const float yBottom = std::max(yTop, std::floor(r.y + r.h + 0.5f) - 1.0f);
 
         // Top and bottom 1px horizontal edges
-        fill(RectPx{xLeft, yTop, std::max(0.0f, xRight - xLeft + 1.0f), 1.0f}, clip, c);
+        fill(RectPx{xLeft, yTop, xRight - xLeft + 1.0f, 1.0f}, clip, c);
         if (yBottom > yTop) {
-            fill(RectPx{xLeft, yBottom, std::max(0.0f, xRight - xLeft + 1.0f), 1.0f}, clip, c);
+            fill(RectPx{xLeft, yBottom, xRight - xLeft + 1.0f, 1.0f}, clip, c);
         }
 
         // Left and right 1px vertical edges
@@ -390,8 +390,8 @@ void TimelineWidget::render(
                                 std::floor(std::max(box.x, view.x) + kClipTextPad),
                                 std::floor(header.y + 1.0f),
                                 textArea, theme::kInk
-                            );
-                        }
+                                );
+                            }
 
                         drawWaveform(paint, clip, x1, x2, header.y + header.h, box.y + box.h, framesPerPixel, view);
                     }
@@ -445,7 +445,18 @@ void TimelineWidget::render(
                 const float top = g.heads.y + static_cast<float>(i) * kLaneH - scrollY;
                 if (top + kLaneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
 
-                words.text(mixer->trackAt(i).track->name().c_str(), g.heads.x + 10.0f, top + 18.0f, g.heads, theme::kInk);
+                constexpr float kHeadPadLeft = 10.0f;
+                constexpr float kHeadPadRight = 8.0f;
+                const float textX = g.heads.x + kHeadPadLeft;
+                const float availW = std::max(0.0f, kHeadW - kHeadPadLeft - kHeadPadRight);
+                const std::string fittedTrackName = fitTextEllipsis(
+                    font,
+                    mixer->trackAt(i).track->name(),
+                    availW,
+                    EllipsisMode::End
+                );
+
+                words.text(fittedTrackName.c_str(), textX, top + 18.0f, g.heads, theme::kInk);
                 fillHairlineH(paint, g.heads.x, top + kLaneH, kHeadW, g.heads, theme::kSoft);
             }
 
