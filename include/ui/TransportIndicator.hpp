@@ -11,6 +11,7 @@ struct TransportButtonRects {
     RectPx play{};
     RectPx pause{};
     RectPx stop{};
+    RectPx metronome{};
 };
 
 class TransportIndicator {
@@ -24,6 +25,7 @@ public:
     void render(
         QuadBatch& batch,
         const UiSnapshot& snapshot,
+        bool metronomeEnabled,
         RectPx bounds,
         int viewportW,
         int viewportH

@@ -60,6 +60,8 @@ void populateSnapshot(
 } // namespace
 
 int main() {
+    bool metronomeEnabled = false;
+
     constexpr snd_pcm_uframes_t kPeriodFrames = 512;
     AudioConfig cfg{};
     AudioEngine engine(cfg, kPeriodFrames);
@@ -286,6 +288,8 @@ int main() {
                 transport.pause();
             } else if (aura::ui::pointInRect(transportButtons.stop, mouse.x, mouse.y)) {
                 transport.stop();
+            } else if (aura::ui::pointInRect(transportButtons.metronome, mouse.x, mouse.y)) {
+                metronomeEnabled = !metronomeEnabled;
             }
         }
 
@@ -340,8 +344,8 @@ int main() {
             panelState.resizing ||
             mouse.scrubbingTimeline;
 
-        renderer.render(window, snapshot, mouse, &timelineState, &mixer, &mixerState,
-                        &panelState, &rollState, &demoClip);
+        renderer.render(window, snapshot, metronomeEnabled, mouse, &timelineState, &mixer,
+                        &mixerState, &panelState, &rollState, &demoClip);
         window.endFrame();
 
         const bool overResizeHandle =

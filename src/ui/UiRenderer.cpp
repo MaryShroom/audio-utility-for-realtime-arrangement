@@ -141,6 +141,7 @@ void formatBarBeat(char* out, std::size_t n, int bar, double beatInBarQuarters, 
 void UiRenderer::render(
     const UiWindow& window,
     const UiSnapshot& snapshot,
+    bool metronomeEnabled,
     const MouseInputState& mouse,
     const TimelineState* timeline,
     const Mixer* mixer,
@@ -186,10 +187,12 @@ void UiRenderer::render(
         }
     }
 
-    // Top bar: TransportIndicator draws play/pause/stop slots & icons; we layer
+    // Top bar: TransportIndicator draws play/pause/stop/metronome slots & icons; we layer
     // AuraUi's time, BPM, bar/beat boxes, and right-aligned master meters.
     quadBatch_.begin();
-    transportIndicator_.render(quadBatch_, snapshot, layout.transport, w, h);
+    const TransportButtonRects buttons =
+        TransportIndicator::computeButtonRects(layout.transport, w, h);
+    transportIndicator_.render(quadBatch_, snapshot, metronomeEnabled, layout.transport, w, h);
 
     emitRectOutlinePx(
         quadBatch_,
@@ -204,8 +207,12 @@ void UiRenderer::render(
 
     const float rowY = layout.transport.y + 9.0f;
     constexpr float kSlotH = 30.0f;
-    // Starts after the 3 transport buttons + spacing (matches AuraUi's x progression).
-    float x = layout.transport.x + 10.0f + 36.0f + 36.0f + 44.0f;
+    const float buttonsEndX = (buttons.metronome.w > 0.0f)
+                            ? (buttons.metronome.x + buttons.metronome.w)
+                            : (buttons.stop.w > 0.0f
+                            ? (buttons.stop.x + buttons.stop.w)
+                            : (layout.transport.x + 10.0f + 36.0f + 36.0f + 32.0f));
+    float x = buttonsEndX + 12.0f;
 
     const double sr = snapshot.sampleRate > 0 ? static_cast<double>(snapshot.sampleRate) : 48000.0;
     const double bpm = std::max(20.0, snapshot.bpm);

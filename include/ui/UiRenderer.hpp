@@ -43,6 +43,7 @@ public:
     void render(
         const UiWindow& window,
         const UiSnapshot& snapshot,
+        bool metronomeEnabled = false,
         const MouseInputState& mouse = {},
         const TimelineState* timeline = nullptr,
         const Mixer* mixer = nullptr,
