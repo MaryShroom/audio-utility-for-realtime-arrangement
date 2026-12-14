@@ -3,6 +3,7 @@
 #include "Transport.hpp"
 #include "AudioClip.hpp"
 #include "AuraVersion.hpp"
+#include "MidiClip.hpp"
 
 #include "ui/Layout2D.hpp"
 #include "ui/UiRenderer.hpp"
@@ -10,6 +11,8 @@
 #include "ui/UiWindow.hpp"
 #include "ui/TransportIndicator.hpp"
 #include "ui/TimelineWidget.hpp"
+#include "ui/BottomPanel.hpp"
+#include "ui/PianoRollWidget.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -167,6 +170,22 @@ int main() {
 
     aura::ui::MixerState mixerState;
     aura::ui::TimelineState timelineState;
+    aura::ui::BottomPanelState panelState;
+    aura::ui::PianoRollState rollState;
+
+    // Demo clip for the piano roll (editor only, not played yet): a C major arpeggio over 4 bars.
+    MidiClip demoClip;
+    {
+        const std::uint8_t arp[4] = {60, 64, 67, 72};
+        for (int i = 0; i < 16; ++i) {
+            MidiNote n{};
+            n.pitch = arp[i % 4];
+            n.velocity = static_cast<std::uint8_t>(70 + (i % 4) * 15);
+            n.startBeat = i * 1.0;
+            n.durationBeats = 0.5;
+            demoClip.addNote(n);
+        }
+    }
     std::uint64_t prevFrameMs = SDL_GetTicks64();
     std::uint64_t activeHoldUntilMs = prevFrameMs + kInputHoldMs;
     int pollTimeoutMs = 0;
@@ -191,6 +210,7 @@ int main() {
         const bool anyInputEvent =
             mouse.leftDown || mouse.leftPressed || mouse.leftReleased ||
             (std::fabs(mouse.wheelX) > 0.0f) || (std::fabs(mouse.wheelY) > 0.0f) ||
+            mouse.rightPressed || mouse.deletePressed ||
             hadMouseDelta;
 
         if (anyInputEvent) activeHoldUntilMs = frameStartMs + kInputHoldMs;
@@ -222,7 +242,15 @@ int main() {
         aura::ui::TimelineWidget::update(
             timelineState, mouse, layout.timeline, transport, engine.sampleRate(), mixer.trackCount());
 
-        aura::ui::MixerWidget::update(mixerState, mouse, layout.mixer, mixer, engine);
+        aura::ui::BottomPanel::update(panelState, rollState, mouse, layout.mixer);
+        if (layout.mixerVisible) {
+            const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer);
+            if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
+                aura::ui::PianoRollWidget::update(rollState, mouse, content, demoClip);
+            } else {
+                aura::ui::MixerWidget::update(mixerState, mouse, content, mixer, engine);
+            }
+        }
 
         mouse.scrubbingTimeline = (timelineState.drag == aura::ui::TimelineState::Drag::Ruler);
 
@@ -248,9 +276,11 @@ int main() {
         const bool anyDragActive =
             (timelineState.drag != aura::ui::TimelineState::Drag::None) ||
             (mixerState.drag != aura::ui::MixerState::Drag::None) ||
+            (rollState.drag != aura::ui::PianoRollState::Drag::None) ||
             mouse.scrubbingTimeline;
 
-        renderer.render(window, snapshot, mouse, &timelineState, &mixer, &mixerState);
+        renderer.render(window, snapshot, mouse, &timelineState, &mixer, &mixerState,
+                        &panelState, &rollState, &demoClip);
         window.endFrame();
 
         const std::uint64_t nowAfterRenderMs = SDL_GetTicks64();

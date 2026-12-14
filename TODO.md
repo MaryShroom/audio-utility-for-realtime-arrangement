@@ -108,7 +108,7 @@
   - [x] Port `MixerWidget` to light-paper track/master strips with dual vertical peak meters, faders, pan indicators, `M`/`S` toggles, and `FontAtlas` labels (track names, `MASTER`, `M`, `S`) synced via `UiSnapshot` (`gain`, `pan`, `masterGain`, `name`) under ASan/TSan
   - [x] Add interactive mouse hit-testing and dragging in `MixerWidget` (`MixerState` + `MixerWidget::update`) for track faders, pan dials, M/S toggles, and master fader, plus multi-track test setup in `UiMain.cpp` (verified under ASan/TSan, including intentional long-name header clipping check)
   - [x] Render timeline arrangement view, audio waveforms, mixer faders, and per-track peak meters
-  - [ ] Piano roll editor (note grid, draw/move/resize notes, velocity lane) on top of `MidiClip`
+  - [x] Piano roll editor in a MIXER / PIANO ROLL bottom-panel tab (draw/move/resize/delete notes, velocity lane, scroll + ctrl-wheel zoom, 1/4 1/8 1/16 snap) on top of `MidiClip` (editor only, UI thread)
   - [x] Timeline scrolling (wheel, shift-wheel, both scrollbars), ruler scrubbing, and mixer horizontal scroll
 - [x] **Aux / Send Buses & Routing**
   - [x] Support pre/post-fader sends from tracks to shared return buses (reverb/delay) and submix groups
@@ -155,6 +155,9 @@
 - [ ] **Frame pacing**
   - [x] Idle-frame throttle (350 ms hold window, 33 ms idle wait)
   - [ ] App settings: max FPS and idle wait (replaces the fixed 33 ms idle wait)
+- [ ] **Piano roll follow-ups**
+  - [ ] Play the edited `MidiClip` live (needs a thread-safe note hand-off to the audio thread, then `MidiClipScheduler` -> `PolySynth`)
+  - [ ] Clip selection (the piano roll edits one demo clip made in `UiMain`), multi-select, note copy/paste
 - [ ] **Undecided**
   - [ ] Dear ImGui overlays/controls for debug or dev tools (removed from the build; decide whether to bring back, or drop this line)
 

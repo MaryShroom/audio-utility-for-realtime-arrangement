@@ -1,0 +1,532 @@
+#include "ui/PianoRollWidget.hpp"
+
+#include "MidiClip.hpp"
+#include "ui/PaintKit.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace aura::ui {
+namespace {
+
+using namespace paintkit;
+using Drag = PianoRollState::Drag;
+
+constexpr float kKeysW = PianoRollWidget::kKeysW;
+constexpr float kRowH = PianoRollWidget::kRowH;
+constexpr float kRulerH = PianoRollWidget::kRulerH;
+constexpr float kSb = PianoRollWidget::kScrollbarSize;
+constexpr int kMaxBeats = PianoRollWidget::kMaxBeats;
+constexpr float kTotalH = 128.0f * kRowH;
+
+constexpr ColorRgb kScrollTrack{0.98f, 0.98f, 0.98f};
+constexpr ColorRgb kScrollGrab{0.75f, 0.75f, 0.75f};
+constexpr ColorRgb kScrollGrabActive{0.49f, 0.49f, 0.49f};
+constexpr ColorRgb kBlackRow{0.925f, 0.925f, 0.918f};
+constexpr ColorRgb kSubLine{0.915f, 0.915f, 0.91f};
+
+// ---- Geometry shared by update() and render() ----
+
+struct Geo {
+    RectPx inner{};
+    RectPx ruler{};
+    RectPx keys{};
+    RectPx grid{};
+    RectPx vel{};
+    RectPx velKeys{};
+    RectPx vbar{};
+    RectPx hbar{};
+    float totalW{0.0f};
+    float maxScrollX{0.0f};
+    float maxScrollY{0.0f};
+};
+
+Geo computeGeo(RectPx b, float pxPerBeat) noexcept {
+    Geo g{};
+    g.inner = RectPx{b.x + 1.0f, b.y + 1.0f, std::max(0.0f, b.w - 2.0f), std::max(0.0f, b.h - 2.0f)};
+
+    const float gridW = std::max(0.0f, g.inner.w - kKeysW - kSb);
+    const float velH = std::clamp(g.inner.h * 0.25f, 24.0f, 48.0f);
+    const float gridH = std::max(0.0f, g.inner.h - kRulerH - velH - kSb);
+    const float gx = g.inner.x + kKeysW;
+
+    g.ruler = RectPx{gx, g.inner.y, gridW, kRulerH};
+    g.keys = RectPx{g.inner.x, g.inner.y + kRulerH, kKeysW, gridH};
+    g.grid = RectPx{gx, g.inner.y + kRulerH, gridW, gridH};
+    g.vel = RectPx{gx, g.grid.y + gridH, gridW, velH};
+    g.velKeys = RectPx{g.inner.x, g.grid.y + gridH, kKeysW, velH};
+    g.vbar = RectPx{gx + gridW, g.grid.y, kSb, gridH};
+    g.hbar = RectPx{gx, g.vel.y + velH, gridW, kSb};
+
+    g.totalW = static_cast<float>(kMaxBeats) * pxPerBeat;
+    g.maxScrollX = std::max(0.0f, g.totalW - gridW);
+    g.maxScrollY = std::max(0.0f, kTotalH - gridH);
+    return g;
+}
+
+struct Thumb {
+    float start;
+    float len;
+};
+
+Thumb thumbFor(float trackStart, float trackLen, float scroll, float maxScroll, float viewLen, float totalLen) noexcept {
+    if (trackLen <= 0.0f) return Thumb{trackStart, 0.0f};
+    if (maxScroll <= 0.0f || totalLen <= 0.0f) return Thumb{trackStart, trackLen};
+    const float len = std::clamp(trackLen * viewLen / totalLen, std::min(12.0f, trackLen), trackLen);
+    const float range = trackLen - len;
+    return Thumb{trackStart + (scroll / maxScroll) * range, len};
+}
+
+void clampScroll(PianoRollState& s, const Geo& g) noexcept {
+    s.scrollX = std::clamp(s.scrollX, 0.0f, g.maxScrollX);
+    s.scrollY = std::clamp(s.scrollY, 0.0f, g.maxScrollY);
+}
+
+// ---- Coordinate helpers ----
+
+double beatAtX(const PianoRollState& s, const Geo& g, float x) noexcept {
+    return static_cast<double>(x - g.grid.x + s.scrollX) / static_cast<double>(s.pxPerBeat);
+}
+float xAtBeat(const PianoRollState& s, const Geo& g, double beat) noexcept {
+    return g.grid.x + static_cast<float>(beat * static_cast<double>(s.pxPerBeat)) - s.scrollX;
+}
+int pitchAtY(const PianoRollState& s, const Geo& g, float y) noexcept {
+    const int row = static_cast<int>(std::floor((y - g.grid.y + s.scrollY) / kRowH));
+    return std::clamp(127 - row, 0, 127);
+}
+float rowTop(const PianoRollState& s, const Geo& g, int pitch) noexcept {
+    return g.grid.y + static_cast<float>(127 - pitch) * kRowH - s.scrollY;
+}
+
+double snapRound(double beat, double step) noexcept { return std::round(beat / step) * step; }
+double snapFloor(double beat, double step) noexcept { return std::floor(beat / step + 1e-9) * step; }
+
+RectPx noteRect(const PianoRollState& s, const Geo& g, const MidiNote& n) noexcept {
+    const float x0 = std::floor(xAtBeat(s, g, n.startBeat));
+    const float x1 = std::floor(xAtBeat(s, g, n.startBeat + n.durationBeats));
+    return RectPx{x0, rowTop(s, g, n.pitch) + 1.0f, std::max(3.0f, x1 - x0), kRowH - 2.0f};
+}
+
+int hitNote(const PianoRollState& s, const Geo& g, const MidiClip& clip, float mx, float my) noexcept {
+    const auto& notes = clip.notes();
+    // Selected note wins, then the last drawn (topmost).
+    if (s.selected >= 0 && static_cast<std::size_t>(s.selected) < notes.size() &&
+        pointInRect(noteRect(s, g, notes[static_cast<std::size_t>(s.selected)]), mx, my)) {
+        return s.selected;
+    }
+    for (std::size_t i = notes.size(); i-- > 0;) {
+        if (pointInRect(noteRect(s, g, notes[i]), mx, my)) return static_cast<int>(i);
+    }
+    return PianoRollState::kNoNote;
+}
+
+// Velocity bar x position (centre) and the usable height of the lane.
+constexpr float kVelPad = 2.0f;
+
+std::uint8_t velocityFromY(const Geo& g, float y) noexcept {
+    const float usable = std::max(1.0f, g.vel.h - 2.0f * kVelPad);
+    const float t = ((g.vel.y + g.vel.h - kVelPad) - y) / usable;
+    return static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(t * 127.0f)), 1, 127));
+}
+
+// Notes in a chord share a start beat, so their bars sit on top of each other. Among the bars under
+// the mouse, pick the one whose top edge is closest to the click height (ties: selected, then last).
+int hitVelocityBar(const PianoRollState& s, const Geo& g, const MidiClip& clip, float mx, float my) noexcept {
+    const auto& notes = clip.notes();
+    const float usable = std::max(1.0f, g.vel.h - 2.0f * kVelPad);
+    const float baseY = g.vel.y + g.vel.h - kVelPad;
+    int best = PianoRollState::kNoNote;
+    float bestDist = 1e9f;
+    for (std::size_t i = 0; i < notes.size(); ++i) {
+        if (std::fabs(mx - xAtBeat(s, g, notes[i].startBeat)) > 3.0f) continue;
+        const float top = baseY - usable * static_cast<float>(notes[i].velocity) / 127.0f;
+        const float dist = std::fabs(my - top) - (static_cast<int>(i) == s.selected ? 0.5f : 0.0f);
+        if (dist <= bestDist) {   // <= so later (topmost) notes win ties
+            bestDist = dist;
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+void deleteNote(PianoRollState& s, MidiClip& clip, int index) noexcept {
+    if (index < 0 || static_cast<std::size_t>(index) >= clip.notes().size()) return;
+    clip.removeNote(static_cast<std::size_t>(index));
+
+    // Removing shifts every later note down by one, so keep the selection on the same note.
+    if (s.selected == index) {
+        s.selected = PianoRollState::kNoNote;
+    } else if (s.selected > index) {
+        --s.selected;
+    }
+    // Nothing is dragged while deleting, but never leave a stale index behind.
+    s.drag = Drag::None;
+    s.dragNote = PianoRollState::kNoNote;
+}
+
+ColorRgb lerp(ColorRgb a, ColorRgb b, float t) noexcept {
+    return ColorRgb{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+
+bool isBlackKey(int pitch) noexcept {
+    switch (pitch % 12) {
+        case 1: case 3: case 6: case 8: case 10: return true;
+        default: return false;
+    }
+}
+
+} // namespace
+
+// =====================================================================================
+// update
+// =====================================================================================
+
+void PianoRollWidget::update(
+    PianoRollState& s,
+    const MouseInputState& m,
+    RectPx bounds,
+    MidiClip& clip
+) noexcept {
+    s.pxPerBeat = std::clamp(s.pxPerBeat, kMinPxPerBeat, kMaxPxPerBeat);
+    if (s.snapIndex > 2) s.snapIndex = 1;
+    Geo g = computeGeo(bounds, s.pxPerBeat);
+    clampScroll(s, g);
+
+    if (s.selected >= static_cast<int>(clip.notes().size())) s.selected = PianoRollState::kNoNote;
+    if (s.dragNote >= static_cast<int>(clip.notes().size())) {
+        s.drag = Drag::None;
+        s.dragNote = PianoRollState::kNoNote;
+    }
+
+    const double step = s.snapStep();
+    const bool overRoll = pointInRect(RectPx{g.inner.x, g.inner.y, g.inner.w, g.inner.h}, m.x, m.y);
+
+    // ---- Wheel: scroll, or zoom with ctrl ----
+    if (overRoll && (m.wheelX != 0.0f || m.wheelY != 0.0f)) {
+        if (m.ctrlHeld && m.wheelY != 0.0f) {
+            const float anchorX = std::clamp(m.x, g.grid.x, g.grid.x + g.grid.w);
+            const double anchorBeat = beatAtX(s, g, anchorX);
+            s.pxPerBeat = std::clamp(s.pxPerBeat * std::pow(1.15f, m.wheelY), kMinPxPerBeat, kMaxPxPerBeat);
+            g = computeGeo(bounds, s.pxPerBeat);
+            s.scrollX = static_cast<float>(anchorBeat * static_cast<double>(s.pxPerBeat)) - (anchorX - g.grid.x);
+        } else {
+            s.scrollY -= m.wheelY * kRowH * 3.0f;
+            s.scrollX += m.wheelX * 40.0f;
+        }
+        clampScroll(s, g);
+    }
+
+    // ---- Delete key ----
+    if (m.deletePressed && s.drag == Drag::None) deleteNote(s, clip, s.selected);
+
+    // ---- Right click: delete the note under the mouse ----
+    if (m.rightPressed && s.drag == Drag::None && pointInRect(g.grid, m.x, m.y)) {
+        deleteNote(s, clip, hitNote(s, g, clip, m.x, m.y));
+    }
+
+    // ---- Left press: decide what starts ----
+    if (m.leftPressed && s.drag == Drag::None) {
+        const Thumb ht = thumbFor(g.hbar.x, g.hbar.w, s.scrollX, g.maxScrollX, g.grid.w, g.totalW);
+        const Thumb vt = thumbFor(g.vbar.y, g.vbar.h, s.scrollY, g.maxScrollY, g.grid.h, kTotalH);
+
+        if (pointInRect(g.hbar, m.x, m.y) && g.maxScrollX > 0.0f) {
+            s.drag = Drag::HScroll;
+            const bool onThumb = m.x >= ht.start && m.x <= ht.start + ht.len;
+            s.grabOffsetPx = onThumb ? m.x - ht.start : ht.len * 0.5f;
+        } else if (pointInRect(g.vbar, m.x, m.y) && g.maxScrollY > 0.0f) {
+            s.drag = Drag::VScroll;
+            const bool onThumb = m.y >= vt.start && m.y <= vt.start + vt.len;
+            s.grabOffsetPx = onThumb ? m.y - vt.start : vt.len * 0.5f;
+        } else if (pointInRect(g.grid, m.x, m.y)) {
+            const int hit = hitNote(s, g, clip, m.x, m.y);
+            const double mouseBeat = beatAtX(s, g, m.x);
+            auto& notes = clip.notesMutable();
+            if (hit != PianoRollState::kNoNote) {
+                const MidiNote& n = notes[static_cast<std::size_t>(hit)];
+                const RectPx r = noteRect(s, g, n);
+                const float handle = std::min(7.0f, r.w * 0.4f);
+                s.selected = hit;
+                s.dragNote = hit;
+                s.lastVelocity = n.velocity;
+                if (m.x >= r.x + r.w - handle) {
+                    s.drag = Drag::Resize;
+                } else {
+                    s.drag = Drag::Move;
+                    s.grabOffsetBeats = mouseBeat - n.startBeat;
+                }
+            } else {
+                MidiNote n{};
+                n.pitch = static_cast<std::uint8_t>(pitchAtY(s, g, m.y));
+                n.velocity = std::clamp<std::uint8_t>(s.lastVelocity, 1, 127);
+                n.channel = 0;
+                n.startBeat = std::clamp(snapFloor(mouseBeat, step), 0.0, static_cast<double>(kMaxBeats) - step);
+                n.durationBeats = step;
+                notes.push_back(n);
+                s.selected = static_cast<int>(notes.size()) - 1;
+                s.dragNote = s.selected;
+                s.drag = Drag::Resize;
+            }
+        } else if (pointInRect(g.vel, m.x, m.y)) {
+            const int hit = hitVelocityBar(s, g, clip, m.x, m.y);
+            if (hit != PianoRollState::kNoNote) {
+                s.selected = hit;
+                s.dragNote = hit;
+                s.drag = Drag::Velocity;
+            } else {
+                s.selected = PianoRollState::kNoNote;   // click on empty lane space deselects
+            }
+        } else if (pointInRect(g.ruler, m.x, m.y) || pointInRect(g.keys, m.x, m.y)) {
+            s.selected = PianoRollState::kNoNote;       // click on ruler / keys deselects
+        }
+    }
+
+    // ---- Active drag ----
+    if (s.drag != Drag::None) {
+        if (!m.leftDown && !m.leftReleased && !m.leftPressed) {
+            // The button went up without us seeing it (focus loss etc).
+            s.drag = Drag::None;
+            s.dragNote = PianoRollState::kNoNote;
+        } else {
+            auto& notes = clip.notesMutable();
+            const bool noteOk = s.dragNote >= 0 && static_cast<std::size_t>(s.dragNote) < notes.size();
+
+            if (s.drag == Drag::Move && noteOk) {
+                MidiNote& n = notes[static_cast<std::size_t>(s.dragNote)];
+                const double raw = beatAtX(s, g, m.x) - s.grabOffsetBeats;
+                const double maxStart = std::max(0.0, static_cast<double>(kMaxBeats) - n.durationBeats);
+                n.startBeat = std::clamp(snapRound(raw, step), 0.0, maxStart);
+                n.pitch = static_cast<std::uint8_t>(pitchAtY(s, g, m.y));
+            } else if (s.drag == Drag::Resize && noteOk) {
+                MidiNote& n = notes[static_cast<std::size_t>(s.dragNote)];
+                const double end = snapRound(beatAtX(s, g, m.x), step);
+                const double maxDur = std::max(step, static_cast<double>(kMaxBeats) - n.startBeat);
+                n.durationBeats = std::clamp(end - n.startBeat, step, maxDur);
+            } else if (s.drag == Drag::Velocity && noteOk) {
+                MidiNote& n = notes[static_cast<std::size_t>(s.dragNote)];
+                n.velocity = velocityFromY(g, m.y);
+                s.lastVelocity = n.velocity;
+            } else if (s.drag == Drag::HScroll) {
+                const Thumb t = thumbFor(g.hbar.x, g.hbar.w, s.scrollX, g.maxScrollX, g.grid.w, g.totalW);
+                const float range = g.hbar.w - t.len;
+                if (range > 0.0f) {
+                    s.scrollX = (m.x - s.grabOffsetPx - g.hbar.x) / range * g.maxScrollX;
+                    clampScroll(s, g);
+                }
+            } else if (s.drag == Drag::VScroll) {
+                const Thumb t = thumbFor(g.vbar.y, g.vbar.h, s.scrollY, g.maxScrollY, g.grid.h, kTotalH);
+                const float range = g.vbar.h - t.len;
+                if (range > 0.0f) {
+                    s.scrollY = (m.y - s.grabOffsetPx - g.vbar.y) / range * g.maxScrollY;
+                    clampScroll(s, g);
+                }
+            }
+
+            // A quick click has press and release in the same frame (leftDown already false).
+            if (m.leftReleased || !m.leftDown) {
+                s.drag = Drag::None;
+                s.dragNote = PianoRollState::kNoNote;
+            }
+        }
+    }
+}
+
+// =====================================================================================
+// render
+// =====================================================================================
+
+void PianoRollWidget::render(
+    QuadBatch& batch,
+    const PianoRollState& s,
+    const MidiClip& clip,
+    double playheadBeats,
+    int beatsPerBar,
+    const FontAtlas& font,
+    std::vector<GlyphQuadPx>& glyphScratch,
+    RectPx bounds,
+    int viewportW,
+    int viewportH,
+    ScissorGuard::GlEnableFn glEnableFn,
+    ScissorGuard::GlDisableFn glDisableFn,
+    ScissorGuard::GlScissorFn glScissorFn
+) const noexcept {
+    if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 4.0f || bounds.h <= 4.0f) return;
+
+    drawClippedRegion(
+        batch, bounds, viewportW, viewportH, glEnableFn, glDisableFn, glScissorFn,
+        [&](QuadBatch& b) noexcept {
+            const Painter paint{b, viewportW, viewportH};
+            const TextPainter words{paint, font, glyphScratch};
+
+            const float ppb = std::clamp(s.pxPerBeat, kMinPxPerBeat, kMaxPxPerBeat);
+            const Geo g = computeGeo(bounds, ppb);
+            PianoRollState view = s;   // clamped copy, render never mutates
+            view.pxPerBeat = ppb;
+            clampScroll(view, g);
+
+            const int bpb = std::max(1, beatsPerBar);
+            const double step = view.snapStep();
+
+            paint.fill(bounds, bounds, theme::kPaper);
+
+            // ---- Grid: pitch rows ----
+            {
+                const RectPx clip2 = g.grid;
+                const int firstRow = static_cast<int>(std::floor(view.scrollY / kRowH));
+                const int lastRow = static_cast<int>(std::ceil((view.scrollY + g.grid.h) / kRowH));
+                for (int row = std::max(0, firstRow); row <= std::min(127, lastRow); ++row) {
+                    const int pitch = 127 - row;
+                    const float y = g.grid.y + static_cast<float>(row) * kRowH - view.scrollY;
+                    if (isBlackKey(pitch)) paint.fill(RectPx{g.grid.x, y, g.grid.w, kRowH}, clip2, kBlackRow);
+                    if (pitch % 12 == 0) paint.hLine(g.grid.x, y + kRowH - 1.0f, g.grid.w, clip2, theme::kGrid);
+                }
+
+                // Vertical lines. If the snap step is too tight for the zoom, use a coarser line step.
+                double lineStep = step;
+                while (lineStep * static_cast<double>(ppb) < 6.0) lineStep *= 2.0;
+                const long firstLine = static_cast<long>(std::floor(view.scrollX / (lineStep * ppb)));
+                for (long i = std::max(0L, firstLine);; ++i) {
+                    const double beat = static_cast<double>(i) * lineStep;
+                    if (beat > static_cast<double>(kMaxBeats)) break;
+                    const float x = std::floor(xAtBeat(view, g, beat));
+                    if (x >= g.grid.x + g.grid.w) break;
+                    const bool isBar = std::fmod(beat, static_cast<double>(bpb)) < 1e-6;
+                    const bool isBeat = std::fmod(beat, 1.0) < 1e-6;
+                    paint.vLine(x, g.grid.y, g.grid.h, clip2, isBar ? theme::kSoft : (isBeat ? theme::kGrid : kSubLine));
+                    // Same lines in the velocity lane so bars line up with the grid.
+                    paint.vLine(x, g.vel.y, g.vel.h, g.vel, isBar ? theme::kGrid : kSubLine);
+                }
+
+                // ---- Notes (selected one last so it sits on top) ----
+                const auto& notes = clip.notes();
+                auto drawNote = [&](std::size_t i, bool selected) {
+                    const MidiNote& n = notes[i];
+                    const RectPx r = noteRect(view, g, n);
+                    const float t = static_cast<float>(n.velocity - 1) / 126.0f;
+                    paint.fill(r, clip2, selected ? theme::kLoud : lerp(theme::kSoft, theme::kInk, t));
+                    paint.outline(r, clip2, theme::kInk);
+                };
+                for (std::size_t i = 0; i < notes.size(); ++i) {
+                    if (static_cast<int>(i) != view.selected) drawNote(i, false);
+                }
+                if (view.selected >= 0 && static_cast<std::size_t>(view.selected) < notes.size()) {
+                    drawNote(static_cast<std::size_t>(view.selected), true);
+                }
+
+                // ---- Playhead ----
+                const float px = std::floor(xAtBeat(view, g, playheadBeats));
+                paint.vLine(px, g.grid.y, g.grid.h, clip2, theme::kLoud);
+                paint.vLine(px, g.ruler.y, g.ruler.h, g.ruler, theme::kLoud);
+            }
+
+            // ---- Ruler ----
+            {
+                paint.fill(g.ruler, g.ruler, theme::kPaper);
+                const long firstBeat = static_cast<long>(std::floor(view.scrollX / ppb));
+                for (long beat = std::max(0L, firstBeat); beat <= kMaxBeats; ++beat) {
+                    const float x = std::floor(xAtBeat(view, g, static_cast<double>(beat)));
+                    if (x >= g.ruler.x + g.ruler.w) break;
+                    const bool isBar = (beat % bpb) == 0;
+                    if (isBar) {
+                        paint.vLine(x, g.ruler.y, g.ruler.h, g.ruler, theme::kSoft);
+                        char label[16];
+                        std::snprintf(label, sizeof(label), "%ld", beat / bpb + 1);
+                        words.text(label, x + 3.0f, g.ruler.y + 2.0f, g.ruler, theme::kInk);
+                    } else if (ppb >= 8.0f) {
+                        paint.vLine(x, g.ruler.y + g.ruler.h - 5.0f, 4.0f, g.ruler, theme::kSoft);
+                    }
+                }
+                const float px = std::floor(xAtBeat(view, g, playheadBeats));
+                paint.vLine(px, g.ruler.y, g.ruler.h, g.ruler, theme::kLoud);
+            }
+
+            // ---- Keys ----
+            {
+                paint.fill(g.keys, g.keys, theme::kPaper);
+                const int firstRow = static_cast<int>(std::floor(view.scrollY / kRowH));
+                const int lastRow = static_cast<int>(std::ceil((view.scrollY + g.grid.h) / kRowH));
+                const float lineH = font.ascent() - font.descent();
+                for (int row = std::max(0, firstRow); row <= std::min(127, lastRow); ++row) {
+                    const int pitch = 127 - row;
+                    const float y = g.keys.y + static_cast<float>(row) * kRowH - view.scrollY;
+                    paint.hLine(g.keys.x, y + kRowH - 1.0f, g.keys.w, g.keys, theme::kGrid);
+                    if (isBlackKey(pitch)) {
+                        paint.fill(RectPx{g.keys.x, y + 1.0f, std::floor(kKeysW * 0.62f), kRowH - 2.0f}, g.keys, theme::kInk);
+                    } else if (pitch % 12 == 0) {
+                        char label[8];
+                        std::snprintf(label, sizeof(label), "C%d", pitch / 12 - 1);
+                        words.text(label, g.keys.x + kKeysW - 4.0f - font.measureTextWidth(label),
+                                   std::floor(y + (kRowH - lineH) / 2.0f), g.keys, theme::kInk);
+                    }
+                }
+            }
+
+            // ---- Velocity lane ----
+            {
+                paint.fill(g.vel, g.vel, theme::kPaper);
+                // redraw the grid lines under the bars (they were drawn before the fill above, so repeat)
+                double lineStep = step;
+                while (lineStep * static_cast<double>(ppb) < 6.0) lineStep *= 2.0;
+                const long firstLine = static_cast<long>(std::floor(view.scrollX / (lineStep * ppb)));
+                for (long i = std::max(0L, firstLine);; ++i) {
+                    const double beat = static_cast<double>(i) * lineStep;
+                    if (beat > static_cast<double>(kMaxBeats)) break;
+                    const float x = std::floor(xAtBeat(view, g, beat));
+                    if (x >= g.vel.x + g.vel.w) break;
+                    const bool isBar = std::fmod(beat, static_cast<double>(bpb)) < 1e-6;
+                    paint.vLine(x, g.vel.y, g.vel.h, g.vel, isBar ? theme::kGrid : kSubLine);
+                }
+
+                const float usable = std::max(1.0f, g.vel.h - 2.0f * kVelPad);
+                const float baseY = g.vel.y + g.vel.h - kVelPad;
+                const auto& notes = clip.notes();
+                auto drawBar = [&](std::size_t i, bool selected) {
+                    const MidiNote& n = notes[i];
+                    const float x = std::floor(xAtBeat(view, g, n.startBeat));
+                    const float h = std::max(1.0f, std::floor(usable * static_cast<float>(n.velocity) / 127.0f));
+                    paint.fill(RectPx{x - 1.0f, baseY - h, 3.0f, h}, g.vel, selected ? theme::kLoud : theme::kInk);
+                };
+                for (std::size_t i = 0; i < notes.size(); ++i) {
+                    if (static_cast<int>(i) != view.selected) drawBar(i, false);
+                }
+                if (view.selected >= 0 && static_cast<std::size_t>(view.selected) < notes.size()) {
+                    drawBar(static_cast<std::size_t>(view.selected), true);
+                }
+
+                paint.fill(g.velKeys, g.velKeys, theme::kPaper);
+                words.centred("VEL", g.velKeys, g.velKeys, theme::kShade);
+            }
+
+            // ---- Scrollbars and corners ----
+            {
+                paint.fill(RectPx{g.vbar.x, g.ruler.y, kSb, kRulerH}, bounds, theme::kPaper);
+                paint.fill(RectPx{g.vbar.x, g.vel.y, kSb, g.vel.h}, bounds, theme::kPaper);
+                paint.fill(RectPx{g.inner.x, g.hbar.y, kKeysW, kSb}, bounds, theme::kPaper);
+                paint.fill(RectPx{g.vbar.x, g.hbar.y, kSb, kSb}, bounds, theme::kPaper);
+                paint.fill(RectPx{g.inner.x, g.inner.y, kKeysW, kRulerH}, bounds, theme::kPaper);
+
+                paint.fill(g.hbar, g.hbar, kScrollTrack);
+                paint.fill(g.vbar, g.vbar, kScrollTrack);
+                if (g.hbar.w > 0.0f) {
+                    const Thumb t = thumbFor(g.hbar.x, g.hbar.w, view.scrollX, g.maxScrollX, g.grid.w, g.totalW);
+                    const bool active = view.drag == Drag::HScroll;
+                    paint.fill(RectPx{t.start + 1.0f, g.hbar.y + 2.0f, std::max(1.0f, t.len - 2.0f), kSb - 4.0f},
+                               g.hbar, active ? kScrollGrabActive : kScrollGrab);
+                }
+                if (g.vbar.h > 0.0f) {
+                    const Thumb t = thumbFor(g.vbar.y, g.vbar.h, view.scrollY, g.maxScrollY, g.grid.h, kTotalH);
+                    const bool active = view.drag == Drag::VScroll;
+                    paint.fill(RectPx{g.vbar.x + 2.0f, t.start + 1.0f, kSb - 4.0f, std::max(1.0f, t.len - 2.0f)},
+                               g.vbar, active ? kScrollGrabActive : kScrollGrab);
+                }
+            }
+
+            // ---- Dividers and outline ----
+            paint.hLine(g.inner.x, g.ruler.y + kRulerH - 1.0f, g.inner.w, bounds, theme::kInk);
+            paint.hLine(g.inner.x, g.vel.y - 1.0f, g.inner.w, bounds, theme::kInk);
+            paint.vLine(g.grid.x - 1.0f, g.inner.y, g.hbar.y - g.inner.y, bounds, theme::kInk);
+            paint.outline(bounds, bounds, theme::kInk);
+        });
+}
+
+} // namespace aura::ui

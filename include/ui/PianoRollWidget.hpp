@@ -1,0 +1,66 @@
+#pragma once
+
+#include "ui/Layout2D.hpp"
+#include "ui/FontAtlas.hpp"
+#include "ui/TextDraw.hpp"
+#include "ui/PianoRollState.hpp"
+
+#include <vector>
+
+class MidiClip;
+
+namespace aura::ui {
+
+class QuadBatch;
+
+// Note editor: pitch rows on the left keyboard, time to the right, velocity lane at the bottom.
+//
+//   +------+----------------------------+-+
+//   |      | ruler (bars / beats)       | |
+//   +------+----------------------------+-+
+//   | keys | note grid                  |^| <- vertical scrollbar
+//   +------+----------------------------+-+
+//   | VEL  | velocity bars              | |
+//   +------+----------------------------+-+
+//   |      | horizontal scrollbar       | |
+//   +------+----------------------------+-+
+//
+// Left click empty grid: new note (drag to set its length). Left click a note: select and move it,
+// drag its right edge to resize. Right click or Delete: remove. Wheel: scroll. Ctrl+wheel: zoom.
+// Edits the clip directly, so this is UI thread only (the clip is not played live yet).
+class PianoRollWidget {
+public:
+    static constexpr float kRulerH = 18.0f;
+    static constexpr float kKeysW = 44.0f;
+    static constexpr float kRowH = 14.0f;
+    static constexpr float kScrollbarSize = 13.0f;
+    static constexpr int kMaxBeats = 128;
+    static constexpr float kMinPxPerBeat = 12.0f;
+    static constexpr float kMaxPxPerBeat = 240.0f;
+
+    static void update(
+        PianoRollState& state,
+        const MouseInputState& mouse,
+        RectPx bounds,
+        MidiClip& clip
+    ) noexcept;
+
+    // playheadBeats is relative to the start of the clip.
+    void render(
+        QuadBatch& batch,
+        const PianoRollState& state,
+        const MidiClip& clip,
+        double playheadBeats,
+        int beatsPerBar,
+        const FontAtlas& font,
+        std::vector<GlyphQuadPx>& glyphScratch,
+        RectPx bounds,
+        int viewportW,
+        int viewportH,
+        ScissorGuard::GlEnableFn glEnableFn,
+        ScissorGuard::GlDisableFn glDisableFn,
+        ScissorGuard::GlScissorFn glScissorFn
+    ) const noexcept;
+};
+
+} // namespace aura::ui

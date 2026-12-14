@@ -175,8 +175,8 @@ inline void addRectPx(
     constexpr float kGap = 6.0f;
     constexpr float kTransportH = 48.0f;
     constexpr float kMinTimelineH = 120.0f;
-    constexpr float kPreferredMixerH = 220.0f;
-    constexpr float kMinMixerH = 130.0f;
+    constexpr float kPreferredMixerH = 242.0f;
+    constexpr float kMinMixerH = 152.0f;
     constexpr float kMixerShare = 0.34f;
 
     const float innerW = std::max(0.0f, w - 2.0f * kPad);
@@ -664,6 +664,9 @@ struct MouseInputState {
     float wheelX{0.0f};   // > 0 means scroll right
     float wheelY{0.0f};   // > 0 means scroll up
     bool scrubbingTimeline{false};
+    bool rightPressed{false};   // right button went down this frame
+    bool deletePressed{false};  // Delete/Backspace went down this frame
+    bool ctrlHeld{false};       // Ctrl currently held
 };
 
 // Converts a mouse X inside `scrubRect` into a beat position clamped to [0, maxBeats].

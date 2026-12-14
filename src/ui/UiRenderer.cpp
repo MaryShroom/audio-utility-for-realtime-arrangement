@@ -4,6 +4,7 @@
 #include "ui/FontAtlas.hpp"
 #include "ui/TextDraw.hpp"
 #include "ui/AuraTheme.hpp"
+#include "MidiClip.hpp"
 
 #include <SDL2/SDL_opengl.h>
 #include <SDL2/SDL.h>
@@ -143,7 +144,10 @@ void UiRenderer::render(
     const MouseInputState& mouse,
     const TimelineState* timeline,
     const Mixer* mixer,
-    const MixerState* mixerState
+    const MixerState* mixerState,
+    const BottomPanelState* panelState,
+    const PianoRollState* rollState,
+    const MidiClip* rollClip
 ) noexcept {
     if (!window.isValid()) return;
     (void)mouse;   // the timeline now gets its input through TimelineState
@@ -266,22 +270,30 @@ void UiRenderer::render(
         scissorFn
     );
 
-    // Bottom Mixer
+    // Bottom panel: tab strip, then either the mixer or the piano roll
     if (layout.mixerVisible) {
-        const float mixerScrollPx = (mixerState != nullptr) ? mixerState->scrollPx : 0.0f;
-        mixerWidget_.render(
-            quadBatch_,
-            snapshot,
-            fontAtlas_,
-            glyphScratch_,
-            layout.mixer,
-            w,
-            h,
-            enableFn,
-            disableFn,
-            scissorFn,
-            mixerScrollPx
-        );
+        static const BottomPanelState kDefaultPanel{};
+        static const PianoRollState kDefaultRoll{};
+        const BottomPanelState& panel = (panelState != nullptr) ? *panelState : kDefaultPanel;
+        const PianoRollState& roll = (rollState != nullptr) ? *rollState : kDefaultRoll;
+        const RectPx content = BottomPanel::contentRect(layout.mixer);
+
+        bottomPanel_.renderTabBar(
+            quadBatch_, panel, roll, fontAtlas_, glyphScratch_, layout.mixer, w, h,
+            enableFn, disableFn, scissorFn);
+
+        if (panel.tab == BottomPanelState::Tab::PianoRoll && rollClip != nullptr) {
+            const double playheadBeats =
+                snapshot.songPosBeats - rollClip->clipStartBeat() + rollClip->clipOffsetBeats();
+            pianoRollWidget_.render(
+                quadBatch_, roll, *rollClip, playheadBeats, snapshot.beatsPerBar,
+                fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
+        } else {
+            const float mixerScrollPx = (mixerState != nullptr) ? mixerState->scrollPx : 0.0f;
+            mixerWidget_.render(
+                quadBatch_, snapshot, fontAtlas_, glyphScratch_, content, w, h,
+                enableFn, disableFn, scissorFn, mixerScrollPx);
+        }
     }
 
     // Track visible track/meter bounds from snapshot without allocating.

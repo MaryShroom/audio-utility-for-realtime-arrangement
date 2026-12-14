@@ -8,9 +8,13 @@
 #include "ui/TimelineWidget.hpp"
 #include "ui/FontAtlas.hpp"
 #include "ui/TimelineState.hpp"
+#include "ui/BottomPanel.hpp"
+#include "ui/PianoRollWidget.hpp"
 
 #include <cstdint>
 #include <vector>
+
+class MidiClip;
 
 namespace aura::ui {
 
@@ -42,7 +46,10 @@ public:
         const MouseInputState& mouse = {},
         const TimelineState* timeline = nullptr,
         const Mixer* mixer = nullptr,
-        const MixerState* mixerState = nullptr
+        const MixerState* mixerState = nullptr,
+        const BottomPanelState* panelState = nullptr,
+        const PianoRollState* rollState = nullptr,
+        const MidiClip* rollClip = nullptr
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }
@@ -54,6 +61,8 @@ private: // Draw UI
     TransportIndicator transportIndicator_{};
     TimelineWidget timelineWidget_{};
     MixerWidget mixerWidget_{};
+    BottomPanel bottomPanel_{};
+    PianoRollWidget pianoRollWidget_{};
 
     FontAtlas fontAtlas_{};
     bool fontBakeAttempted_{false};

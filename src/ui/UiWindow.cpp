@@ -77,6 +77,8 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.leftReleased = false;
     mouse_.wheelX = 0.0f;
     mouse_.wheelY = 0.0f;
+    mouse_.rightPressed = false;
+    mouse_.deletePressed = false;
 
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
@@ -103,7 +105,17 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                         mouse_.wheelY += static_cast<float>(ev.wheel.y);
                     }
                     break;
+                case SDL_KEYDOWN:
+                    if (ev.key.repeat == 0 &&
+                        (ev.key.keysym.sym == SDLK_DELETE || ev.key.keysym.sym == SDLK_BACKSPACE)) {
+                        mouse_.deletePressed = true;
+                    }
+                    break;
                 case SDL_MOUSEBUTTONDOWN:
+                    if (ev.button.button == SDL_BUTTON_RIGHT) {
+                        updateMousePos(ev.button.x, ev.button.y);
+                        mouse_.rightPressed = true;
+                    }
                     if (ev.button.button == SDL_BUTTON_LEFT) {
                         updateMousePos(ev.button.x, ev.button.y);
                         if (!mouse_.leftDown) {
@@ -127,6 +139,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
             }
         } while (SDL_PollEvent(&ev) != 0);
     }
+    mouse_.ctrlHeld = (SDL_GetModState() & KMOD_CTRL) != 0;
 
     return !shouldClose_;
 }

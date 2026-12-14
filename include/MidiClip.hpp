@@ -38,6 +38,16 @@ public:
     [[nodiscard]] double clipOffsetBeats() const noexcept { return clipOffsetBeats_; }
     [[nodiscard]] const std::vector<MidiNote>& notes() const noexcept { return notes_; }
 
+    // Editing access for the piano roll. UI thread only: do NOT call while the
+    // audio thread is reading this clip (live playback needs a safe hand-off first).
+    [[nodiscard]] std::vector<MidiNote>& notesMutable() noexcept { return notes_; }
+
+    void removeNote(std::size_t index) noexcept {
+        if (index < notes_.size()) {
+            notes_.erase(notes_.begin() + static_cast<std::ptrdiff_t>(index));
+        }
+    }
+
 private:
     std::vector<MidiNote> notes_;
     double clipStartBeat_{0.0};

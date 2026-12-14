@@ -132,6 +132,8 @@ if(AURA_ENABLE_UI)
 
     target_sources(aura PRIVATE
         src/ui/MixerWidget.cpp
+        src/ui/BottomPanel.cpp
+        src/ui/PianoRollWidget.cpp
         src/ui/QuadBatch.cpp
         src/ui/TimelineWidget.cpp
         src/ui/TransportIndicator.cpp
