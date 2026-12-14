@@ -63,8 +63,8 @@ private: // Draw UI
     QuadBatch quadBatch_{};
 
     TransportIndicator transportIndicator_{};
-    SidePanel leftPanel_{};
-    SidePanel rightPanel_{};
+    SidePanel leftPanel_{SidePanel::Side::Left};
+    SidePanel rightPanel_{SidePanel::Side::Right};
     TimelineWidget timelineWidget_{};
     MixerWidget mixerWidget_{};
     BottomPanel bottomPanel_{};

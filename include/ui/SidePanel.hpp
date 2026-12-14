@@ -5,6 +5,7 @@
 #include "ui/TextDraw.hpp"
 
 #include <vector>
+#include <cstdint>
 
 namespace aura::ui {
 
@@ -22,6 +23,11 @@ struct SidePanelState {
 class SidePanel {
 public:
     static constexpr float kHeaderH = 22.0f;
+
+    // Which edge of the window the panel is docked to; decides the chevron direction.
+    enum class Side : std::uint8_t { Left, Right };
+
+    constexpr explicit SidePanel(Side side = Side::Left) noexcept : side_(side) {}
 
     [[nodiscard]] static RectPx contentRect(RectPx panel, bool collapsed = false) noexcept {
         if (collapsed || panel.h <= kHeaderH) {
@@ -52,6 +58,10 @@ public:
         ScissorGuard::GlDisableFn glDisableFn,
         ScissorGuard::GlScissorFn glScissorFn
     ) const noexcept;
+
+private:
+    Side side_{Side::Left};
+
 };
 
 } // namespace aura::ui

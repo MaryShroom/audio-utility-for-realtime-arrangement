@@ -1,5 +1,5 @@
 #include "ui/SidePanel.hpp"
-
+#include "ui/Icons.hpp"
 #include "ui/PaintKit.hpp"
 
 #include <algorithm>
@@ -100,7 +100,11 @@ void SidePanel::render(
             const RectPx tr = toggleButton(panel);
             paint.fill(tr, header, state.collapsed ? kHeaderIdle : theme::kPaper);
             paint.outline(tr, header, theme::kInk);
-            words.centred(state.collapsed ? "+" : "-", tr, header, theme::kInk);
+            // The arrow points where the panel goes: toward its own edge to tuck it away, back
+            // toward the middle to bring it out again.
+            const bool tuckLeft = (side_ == Side::Left) != state.collapsed;
+            drawChevronIcon(b, tr, viewportW, viewportH,
+                            tuckLeft ? ChevronDir::Left : ChevronDir::Right, theme::kInk);
         }
 
         const float titleRightLimit = toggleFits(panel)
