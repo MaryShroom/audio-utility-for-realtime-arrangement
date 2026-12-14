@@ -4,6 +4,7 @@
 #include "AudioClip.hpp"
 #include "AuraVersion.hpp"
 #include "MidiClip.hpp"
+#include "PolySynth.hpp"
 
 #include "ui/Layout2D.hpp"
 #include "ui/UiRenderer.hpp"
@@ -118,28 +119,80 @@ int main() {
 
     engine.setMasterGain(1.25f);
 
+    MidiClip demoClip;
+    {
+        const std::uint8_t arp[4] = {60, 64, 67, 72};
+        for (int i = 0; i < 16; ++i) {
+            MidiNote n{};
+            n.pitch = arp[i % 4];
+            n.velocity = static_cast<std::uint8_t>(70 + (i % 4) * 15);
+            n.startBeat = i * 1.0;
+            n.durationBeats = 0.5;
+            demoClip.addNote(n);
+        }
+    }
+
+    MidiClipBridge demoClipBridge(demoClip);
+
+    PolySynth<16> pianoSynth;
+    pianoSynth.prepare(static_cast<double>(engine.sampleRate()));
+    pianoSynth.setWaveform(SynthWaveform::Triangle);
+    pianoSynth.setAdsr(0.005f, 0.08f, 0.65f, 0.12f);
+    pianoSynth.setMasterGain(0.35f);
+
+    std::array<MidiEvent, 256> midiBlockEvents{};
+    std::vector<float> synthScratch(kPeriodFrames, 0.0f);
+    const double sampleRateHz = static_cast<double>(engine.sampleRate());
+
+    bool wasPlaying = false;
+
     engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
         std::fill(interleavedSamples.begin(), interleavedSamples.end(), 0.0f);
-        if (!transport.isPlaying()) return;
+        const bool isPlaying = transport.isPlaying();
+        if (!isPlaying) {
+            if (wasPlaying) pianoSynth.reset();
+
+            wasPlaying = false;
+            return;
+        }
+        wasPlaying = true;
 
         const std::size_t n = std::min<std::size_t>(
             frames,
-            std::min(scratchL.size(), scratchR.size())
+            std::min({scratchL.size(), scratchR.size(), synthScratch.size()})
         );
         const std::size_t startFrame = transport.advance(n);
+
         mixer.renderMaster(
             startFrame,
             n,
             std::span<float>(scratchL.data(), n),
-            std::span<float>(scratchR.data(), n)
+                           std::span<float>(scratchR.data(), n)
+        );
+
+        const auto& clipSnap = demoClipBridge.read();
+        const std::size_t eventCount = MidiClipScheduler::collectBlockEventsFromSnapshot(
+            clipSnap,
+            transport,
+            startFrame,
+            n,
+            sampleRateHz,
+            std::span<MidiEvent>(midiBlockEvents.data(), midiBlockEvents.size())
+        );
+
+        std::span<float> synthMono(synthScratch.data(), n);
+        pianoSynth.renderBlock(
+            synthMono,
+            n,
+            std::span<const MidiEvent>(midiBlockEvents.data(), eventCount)
         );
 
         for (std::size_t i = 0; i < n; ++i) {
             const std::size_t base = i * channels;
-            interleavedSamples[base] = scratchL[i];
-            if (channels > 1) {
-                interleavedSamples[base + 1] = scratchR[i];
-            }
+            const float l = scratchL[i] + synthMono[i];
+            const float r = ((channels > 1) ? scratchR[i] : scratchL[i]) + synthMono[i];
+            interleavedSamples[base] = l;
+            if (channels > 1) interleavedSamples[base + 1] = r;
         }
     });
 
@@ -173,19 +226,6 @@ int main() {
     aura::ui::BottomPanelState panelState;
     aura::ui::PianoRollState rollState;
 
-    // Demo clip for the piano roll (editor only, not played yet): a C major arpeggio over 4 bars.
-    MidiClip demoClip;
-    {
-        const std::uint8_t arp[4] = {60, 64, 67, 72};
-        for (int i = 0; i < 16; ++i) {
-            MidiNote n{};
-            n.pitch = arp[i % 4];
-            n.velocity = static_cast<std::uint8_t>(70 + (i % 4) * 15);
-            n.startBeat = i * 1.0;
-            n.durationBeats = 0.5;
-            demoClip.addNote(n);
-        }
-    }
     std::uint64_t prevFrameMs = SDL_GetTicks64();
     std::uint64_t activeHoldUntilMs = prevFrameMs + kInputHoldMs;
     int pollTimeoutMs = 0;
@@ -245,8 +285,13 @@ int main() {
         aura::ui::BottomPanel::update(panelState, rollState, mouse, layout.mixer);
         if (layout.mixerVisible) {
             const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer);
+            const std::size_t notesBefore = demoClip.notes().size();
             if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
                 aura::ui::PianoRollWidget::update(rollState, mouse, content, demoClip);
+                if (demoClip.notes().size() != notesBefore ||
+                    rollState.drag != aura::ui::PianoRollState::Drag::None) {
+                    demoClipBridge.publish(demoClip);
+                    }
             } else {
                 aura::ui::MixerWidget::update(mixerState, mouse, content, mixer, engine);
             }

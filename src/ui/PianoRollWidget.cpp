@@ -429,7 +429,7 @@ void PianoRollWidget::render(
                     const bool isBar = (beat % bpb) == 0;
                     if (isBar) {
                         paint.vLine(x, g.ruler.y, g.ruler.h, g.ruler, theme::kSoft);
-                        char label[16];
+                        char label[24];
                         std::snprintf(label, sizeof(label), "%ld", beat / bpb + 1);
                         words.text(label, x + 3.0f, g.ruler.y + 2.0f, g.ruler, theme::kInk);
                     } else if (ppb >= 8.0f) {
@@ -453,7 +453,7 @@ void PianoRollWidget::render(
                     if (isBlackKey(pitch)) {
                         paint.fill(RectPx{g.keys.x, y + 1.0f, std::floor(kKeysW * 0.62f), kRowH - 2.0f}, g.keys, theme::kInk);
                     } else if (pitch % 12 == 0) {
-                        char label[8];
+                        char label[16];
                         std::snprintf(label, sizeof(label), "C%d", pitch / 12 - 1);
                         words.text(label, g.keys.x + kKeysW - 4.0f - font.measureTextWidth(label),
                                    std::floor(y + (kRowH - lineH) / 2.0f), g.keys, theme::kInk);

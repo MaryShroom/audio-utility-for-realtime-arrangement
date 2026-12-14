@@ -7,6 +7,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include <array>
+#include <atomic>
+#include <span>
+#include <utility>
 
 struct MidiNote {
     std::uint8_t pitch{60};       // 0..127
@@ -59,13 +63,59 @@ struct ScheduledMidiEvent {
     double timelineBeat{0.0};
 };
 
+struct MidiClipSnapshot {
+    std::vector<MidiNote> notes;
+    double clipStartBeat{0.0};
+    double clipOffsetBeats{0.0};
+};
+
 class MidiClipScheduler {
 public:
-    // Collects NoteOn and NoteOff events falling within [blockStartFrame, blockStartFrame + blockFrames).
-    // Writes into pre-allocated `outEvents` (no heap allocations on the audio thread).
-    // Returns the number of events written.
     [[nodiscard]] static std::size_t collectBlockEvents(
         const MidiClip& clip,
+        const Transport& transport,
+        std::size_t blockStartFrame,
+        std::size_t blockFrames,
+        double sampleRate,
+        std::span<MidiEvent> outEvents
+    ) noexcept {
+        return collectFromNotes(
+            clip.notes(),
+            clip.clipStartBeat(),
+            clip.clipOffsetBeats(),
+            transport,
+            blockStartFrame,
+            blockFrames,
+            sampleRate,
+            outEvents
+        );
+    }
+
+    [[nodiscard]] static std::size_t collectBlockEventsFromSnapshot(
+        const MidiClipSnapshot& clip,
+        const Transport& transport,
+        std::size_t blockStartFrame,
+        std::size_t blockFrames,
+        double sampleRate,
+        std::span<MidiEvent> outEvents
+    ) noexcept {
+        return collectFromNotes(
+            clip.notes,
+            clip.clipStartBeat,
+            clip.clipOffsetBeats,
+            transport,
+            blockStartFrame,
+            blockFrames,
+            sampleRate,
+            outEvents
+        );
+    }
+
+private:
+    [[nodiscard]] static std::size_t collectFromNotes(
+        std::span<const MidiNote> notes,
+        double clipStart,
+        double clipOffset,
         const Transport& transport,
         std::size_t blockStartFrame,
         std::size_t blockFrames,
@@ -78,21 +128,15 @@ public:
 
         const double blockStartBeat = transport.framesToBeats(blockStartFrame, sampleRate);
         const double blockEndBeat = transport.framesToBeats(blockStartFrame + blockFrames, sampleRate);
-        if (blockEndBeat <= blockStartBeat) {
-            return 0;
-        }
+        if (blockEndBeat <= blockStartBeat) return 0;
 
-        const double clipStart = clip.clipStartBeat();
-        const double clipOffset = clip.clipOffsetBeats();
         std::size_t written = 0;
 
         auto emitAtBeat = [&](double beat, MidiEventType type, std::uint8_t pitch, std::uint8_t vel, std::uint8_t ch) noexcept {
-            if (written >= outEvents.size()) {
-                return;
-            }
-            if (beat < blockStartBeat || beat >= blockEndBeat) {
-                return;
-            }
+            if (written >= outEvents.size()) return;
+
+            if (beat < blockStartBeat || beat >= blockEndBeat) return;
+
 
             const std::size_t eventFrame = transport.beatsToFrames(beat, sampleRate);
             const std::size_t offset = (eventFrame > blockStartFrame) ? (eventFrame - blockStartFrame) : 0;
@@ -107,24 +151,19 @@ public:
             };
         };
 
-        for (const MidiNote& note : clip.notes()) {
-            if (note.durationBeats <= 0.0) {
-                continue;
-            }
+        for (const MidiNote& note : notes) {
+            if (note.durationBeats <= 0.0) continue;
 
-            // Skip notes trimmed out before the visible clip offset
             const double noteEndLocal = note.startBeat + note.durationBeats;
-            if (noteEndLocal <= clipOffset) {
-                continue;
-            }
+            if (noteEndLocal <= clipOffset) continue;
 
             const double effectiveLocalStart = std::max(note.startBeat, clipOffset);
             const double noteOnBeat = clipStart + (effectiveLocalStart - clipOffset);
             const double noteOffBeat = clipStart + (noteEndLocal - clipOffset);
 
             const std::uint8_t safeVel = (note.velocity == 0)
-                ? 1u
-                : static_cast<std::uint8_t>(std::min<std::uint8_t>(note.velocity, 127u));
+            ? 1u
+            : static_cast<std::uint8_t>(std::min<std::uint8_t>(note.velocity, 127u));
             const std::uint8_t safePitch = static_cast<std::uint8_t>(note.pitch & 0x7Fu);
             const std::uint8_t safeCh = static_cast<std::uint8_t>(note.channel & 0x0Fu);
 
@@ -134,4 +173,38 @@ public:
 
         return written;
     }
+};
+
+// Double-buffered UI-to-audio handoff; publish() happens on the UI thread,
+// read() happens on the audio thread without locking or heap allocation.
+class MidiClipBridge {
+public:
+    MidiClipBridge() = default;
+
+    explicit MidiClipBridge(const MidiClip& initial) {
+        MidiClipSnapshot snap{
+            .notes = initial.notes(),
+            .clipStartBeat = initial.clipStartBeat(),
+            .clipOffsetBeats = initial.clipOffsetBeats()
+        };
+        buffers_[0] = snap;
+        buffers_[1] = std::move(snap);
+    }
+
+    void publish(const MidiClip& clip) {
+        const std::size_t writeIdx = 1u - activeIndex_.load(std::memory_order_acquire);
+        buffers_[writeIdx].notes = clip.notes();
+        buffers_[writeIdx].clipStartBeat = clip.clipStartBeat();
+        buffers_[writeIdx].clipOffsetBeats = clip.clipOffsetBeats();
+        activeIndex_.store(writeIdx, std::memory_order_release);
+    }
+
+    [[nodiscard]] const MidiClipSnapshot& read() const noexcept {
+        const std::size_t readIdx = activeIndex_.load(std::memory_order_acquire);
+        return buffers_[readIdx];
+    }
+
+private:
+    std::array<MidiClipSnapshot, 2> buffers_{};
+    std::atomic<std::size_t> activeIndex_{0};
 };

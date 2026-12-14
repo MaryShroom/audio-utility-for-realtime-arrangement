@@ -234,6 +234,28 @@ public:
         }
     }
 
+    void allNotesOff() noexcept {
+        for (auto& voice : voices_) {
+            if (voice.active && voice.env.stage() != AdsrEnvelope::Stage::Release) {
+                voice.env.noteOff();
+            }
+        }
+    }
+
+    void reset() noexcept {
+        for (auto& voice : voices_) {
+            voice.env.reset();
+            voice.active = false;
+            voice.note = 0;
+            voice.channel = 0;
+            voice.velocityGain = 0.0f;
+            voice.phase = 0.0f;
+            voice.phaseDelta = 0.0f;
+            voice.age = 0;
+        }
+        ageCounter_ = 0;
+    }
+
     // Renders mono samples into `outMono` for `numFrames`.
     // Optional `events` are dispatched at their `sampleOffset` within `[0, numFrames)`.
     void renderBlock(
