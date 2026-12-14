@@ -225,16 +225,20 @@ inline void addRectPx(
     const float belowTransportY = kPad + transportH + kGap;
     const float remainingH = std::max(0.0f, (h - kPad) - belowTransportY);
 
-    out.collapsed = panelCollapsed;
+    // A bottom panel that does not fit folds into its tab strip instead of vanishing, so there
+    // is always a button to bring it back. `collapsed` reports what is actually shown.
+    const bool panelFits = remainingH >= (kMinTimelineH + kGap + kMinExpandedPanelH);
+    const bool panelFolded = panelCollapsed || !panelFits;
+    out.collapsed = panelFolded;
     float middleY = belowTransportY;
     float middleH = remainingH;
 
-    if (allowMixer && panelCollapsed && remainingH >= (kMinTimelineH + kGap + kCollapsedH)) {
+    if (allowMixer && panelFolded && remainingH >= (kMinTimelineH + kGap + kCollapsedH)) {
         const float panelH = kCollapsedH;
         middleH = std::max(0.0f, remainingH - panelH - kGap);
         out.mixer = snapRectPx(RectPx{kPad, belowTransportY + middleH + kGap, innerW, panelH}, viewportW, viewportH);
         out.mixerVisible = true;
-    } else if (allowMixer && remainingH >= (kMinTimelineH + kGap + kMinExpandedPanelH)) {
+    } else if (allowMixer && !panelFolded) {
         const float maxAllowedPanelH = std::max(kMinExpandedPanelH, remainingH - kMinTimelineH - kGap);
         const float desiredH = (preferredPanelH > 0.0f)
             ? preferredPanelH
@@ -253,8 +257,19 @@ inline void addRectPx(
         out.mixerVisible = false;
     }
 
-    out.leftCollapsed = leftCollapsed;
-    out.rightCollapsed = rightCollapsed;
+    // Not enough width: the right panel (inspector) folds into its strip first, then the left
+    // one (browser). Widening the window brings them back; the user's own choice is untouched.
+    bool leftFolded = leftCollapsed;
+    bool rightFolded = rightCollapsed;
+    auto widthNeeded = [&]() noexcept {
+        return kMinTimelineW
+            + (leftFolded ? kSideCollapsedW : kMinExpandedSideW + kGap)
+            + (rightFolded ? kSideCollapsedW : kMinExpandedSideW + kGap);
+    };
+    if (widthNeeded() > innerW) rightFolded = true;
+    if (widthNeeded() > innerW) leftFolded = true;
+    out.leftCollapsed = leftFolded;
+    out.rightCollapsed = rightFolded;
 
     float curX = kPad;
     float availW = innerW;
@@ -263,39 +278,39 @@ inline void addRectPx(
     float rightW = 0.0f;
 
     if (allowSidePanels && middleH > 0.0f) {
-        const float reserveForRight = rightCollapsed ? kSideCollapsedW : (kMinExpandedSideW + kGap);
-        if (!leftCollapsed && innerW >= (kMinTimelineW + kMinExpandedSideW + kGap + reserveForRight)) {
+        const float reserveForRight = rightFolded ? kSideCollapsedW : (kMinExpandedSideW + kGap);
+        if (!leftFolded && innerW >= (kMinTimelineW + kMinExpandedSideW + kGap + reserveForRight)) {
             const float maxLeft = std::max(kMinExpandedSideW, innerW - kMinTimelineW - kGap - reserveForRight);
             const float desiredL = (preferredLeftW > 0.0f)
                 ? preferredLeftW
                 : std::min(kPreferredSideDefaultW, std::max(kMinExpandedSideW, innerW * kSideShare));
             lw = std::clamp(desiredL, kMinExpandedSideW, maxLeft);
-        } else if (leftCollapsed && innerW >= (kMinTimelineW + kSideCollapsedW)) {
+        } else if (leftFolded && innerW >= (kMinTimelineW + kSideCollapsedW)) {
             lw = std::min(kSideCollapsedW, innerW - kMinTimelineW);
         }
 
-        const float usedLeftAndGap = (lw > 0.0f) ? (lw + (!leftCollapsed ? kGap : 0.0f)) : 0.0f;
+        const float usedLeftAndGap = (lw > 0.0f) ? (lw + (!leftFolded ? kGap : 0.0f)) : 0.0f;
         const float availForRightAndTimeline = std::max(0.0f, innerW - usedLeftAndGap);
 
-        if (!rightCollapsed && availForRightAndTimeline >= (kMinTimelineW + kMinExpandedSideW + kGap)) {
+        if (!rightFolded && availForRightAndTimeline >= (kMinTimelineW + kMinExpandedSideW + kGap)) {
             const float maxRight = std::max(kMinExpandedSideW, availForRightAndTimeline - kMinTimelineW - kGap);
             const float desiredR = (preferredRightW > 0.0f)
                 ? preferredRightW
                 : std::min(kPreferredSideDefaultW, std::max(kMinExpandedSideW, innerW * kSideShare));
             rightW = std::clamp(desiredR, kMinExpandedSideW, maxRight);
-        } else if (rightCollapsed && availForRightAndTimeline >= (kMinTimelineW + kSideCollapsedW)) {
+        } else if (rightFolded && availForRightAndTimeline >= (kMinTimelineW + kSideCollapsedW)) {
             rightW = std::min(kSideCollapsedW, availForRightAndTimeline - kMinTimelineW);
         }
 
         out.leftPanelMinW = kMinExpandedSideW;
         out.leftPanelMaxW = std::max(
             kMinExpandedSideW,
-            innerW - kMinTimelineW - kGap - rightW - ((rightW > 0.0f && !rightCollapsed) ? kGap : 0.0f)
+            innerW - kMinTimelineW - kGap - rightW - ((rightW > 0.0f && !rightFolded) ? kGap : 0.0f)
         );
         out.rightPanelMinW = kMinExpandedSideW;
         out.rightPanelMaxW = std::max(
             kMinExpandedSideW,
-            innerW - kMinTimelineW - kGap - lw - ((lw > 0.0f && !leftCollapsed) ? kGap : 0.0f)
+            innerW - kMinTimelineW - kGap - lw - ((lw > 0.0f && !leftFolded) ? kGap : 0.0f)
         );
     }
 
@@ -304,7 +319,7 @@ inline void addRectPx(
         out.leftPanelVisible = true;
         curX += lw;
         availW = std::max(0.0f, availW - lw);
-        if (!leftCollapsed && availW >= kGap) {
+        if (!leftFolded && availW >= kGap) {
             out.leftResizeHandle = snapRectPx(RectPx{curX, middleY, kGap, middleH}, viewportW, viewportH);
             curX += kGap;
             availW = std::max(0.0f, availW - kGap);
@@ -316,7 +331,7 @@ inline void addRectPx(
         const float rightX = kPad + innerW - rightW;
         out.rightPanel = snapRectPx(RectPx{rightX, middleY, rightW, middleH}, viewportW, viewportH);
         out.rightPanelVisible = true;
-        if (!rightCollapsed) {
+        if (!rightFolded) {
             const float handleX = rightX - kGap;
             out.rightResizeHandle = snapRectPx(RectPx{handleX, middleY, kGap, middleH}, viewportW, viewportH);
             rightEdgeLimit = handleX;

@@ -9,6 +9,10 @@
 
 namespace aura::ui {
 
+namespace {
+    constexpr float kRowH = 30.0f;   // height of every control in the transport bar
+}
+
 TransportButtonRects TransportIndicator::computeButtonRects(
     RectPx bounds,
     int viewportW,
@@ -21,13 +25,15 @@ TransportButtonRects TransportIndicator::computeButtonRects(
 
     const float pad = std::min(6.0f, bounds.h * 0.15f);
     const float innerX = bounds.x + pad;
-    const float innerY = bounds.y + pad;
     const float innerW = std::max(0.0f, bounds.w - 2.0f * pad);
     const float innerH = std::max(0.0f, bounds.h - 2.0f * pad);
     if (innerW <= 0.0f || innerH <= 0.0f) {
         return out;
     }
 
+    // Same row as the time boxes and the view toggles: 30 px tall, centred in the bar.
+    const float rowH = std::min(kRowH, innerH);
+    const float rowY = bounds.y + (bounds.h - rowH) * 0.5f;
     const float btnW = std::clamp(innerH, 20.0f, 32.0f);
     const float btnGap = 5.0f;
     float cursorX = innerX + 4.0f;
@@ -35,7 +41,7 @@ TransportButtonRects TransportIndicator::computeButtonRects(
 
     auto takeSlot = [&](float& x) noexcept -> RectPx {
         if (x + btnW > rightLimit) return RectPx{};
-        const RectPx r{x, innerY, btnW, innerH};
+        const RectPx r{x, rowY, btnW, rowH};
         x += btnW + btnGap;
         return r;
     };
@@ -44,6 +50,20 @@ TransportButtonRects TransportIndicator::computeButtonRects(
     out.pause = takeSlot(cursorX);
     out.stop = takeSlot(cursorX);
     out.metronome = takeSlot(cursorX);
+
+    // View toggles: right-aligned, on the same row as the time boxes. Skipped on a narrow bar.
+    constexpr float kViewW = 24.0f;
+    constexpr float kViewGap = 3.0f;
+    constexpr float kViewMargin = 10.0f;
+    constexpr float kMinBarW = 520.0f;
+    if (bounds.w >= kMinBarW && bounds.h >= kRowH + 4.0f) {
+        const float viewY = bounds.y + (bounds.h - kRowH) * 0.5f;
+        const float total = 3.0f * kViewW + 2.0f * kViewGap;
+        const float startX = bounds.x + bounds.w - kViewMargin - total;
+        out.viewLeft = RectPx{startX, viewY, kViewW, kRowH};
+        out.viewBottom = RectPx{startX + (kViewW + kViewGap), viewY, kViewW, kRowH};
+        out.viewRight = RectPx{startX + 2.0f * (kViewW + kViewGap), viewY, kViewW, kRowH};
+    }
     return out;
 }
 
@@ -53,7 +73,9 @@ void TransportIndicator::render(
     bool metronomeEnabled,
     RectPx bounds,
     int viewportW,
-    int viewportH
+    int viewportH,
+    const MouseInputState& mouse,
+    PanelVisibility views
 ) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) return;
 
@@ -66,33 +88,49 @@ void TransportIndicator::render(
     // AuraUi-inspired light-paper top bar background
     addRectPx(batch, bounds, viewportW, viewportH, 0.97f, 0.97f, 0.96f);
 
-    // Paper button with an ink outline. "Active" inverts it (ink fill, paper icon), the same
-    // language as the SNAP buttons. Returns the colour the icon should use.
-    auto drawButton = [&](RectPx rect, ColorRgb fill, ColorRgb icon) noexcept -> IconStyle {
-        if (rect.w > 0.0f && rect.h > 0.0f) {
-            addRectPx(batch, rect, viewportW, viewportH, fill.r, fill.g, fill.b);
-            emitRectOutlinePx(batch, rect, viewportW, viewportH, 1.0f,
-                              theme::kInk.r, theme::kInk.g, theme::kInk.b);
-        }
-        return IconStyle{icon};
-    };
-    auto buttonFor = [&](RectPx rect, bool active) noexcept -> IconStyle {
-        return active ? drawButton(rect, theme::kInk, theme::kPaper)
-                      : drawButton(rect, theme::kPaper, theme::kInk);
+    auto mix = [](ColorRgb a, ColorRgb b, float t) noexcept {
+        return ColorRgb{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
     };
 
-    drawPlayIcon(batch, buttons.play, viewportW, viewportH, buttonFor(buttons.play, snapshot.playing));
-    drawPauseIcon(batch, buttons.pause, viewportW, viewportH, buttonFor(buttons.pause, snapshot.paused));
+    // Paper button with an ink outline. "Active" inverts it (ink fill, paper icon), the same
+    // language as the SNAP buttons. Hovering tints it, pressing tints it more. Returns the
+    // colour the icon should use.
+    auto drawButton = [&](RectPx rect, bool active, ColorRgb idleFill) noexcept -> IconStyle {
+        if (rect.w <= 0.0f || rect.h <= 0.0f) return IconStyle{theme::kInk};
+
+        const bool hot = pointInRect(rect, mouse.x, mouse.y);
+        const bool pressed = hot && mouse.leftDown;
+        ColorRgb fill = active ? theme::kInk : idleFill;
+        if (hot) {
+            fill = mix(fill, active ? theme::kShade : theme::kSoft, pressed ? 0.35f : 0.18f);
+        }
+
+        addRectPx(batch, rect, viewportW, viewportH, fill.r, fill.g, fill.b);
+        emitRectOutlinePx(batch, rect, viewportW, viewportH, 1.0f,
+                          theme::kInk.r, theme::kInk.g, theme::kInk.b);
+        return IconStyle{active ? theme::kPaper : theme::kInk};
+    };
+
+    drawPlayIcon(batch, buttons.play, viewportW, viewportH,
+                 drawButton(buttons.play, snapshot.playing, theme::kPaper));
+    drawPauseIcon(batch, buttons.pause, viewportW, viewportH,
+                  drawButton(buttons.pause, snapshot.paused, theme::kPaper));
 
     // Stop is "lit" while idle. A solid black square at rest would be too heavy, so it sinks
     // into a soft grey instead.
     const bool stopped = !snapshot.playing && !snapshot.paused;
     drawStopIcon(batch, buttons.stop, viewportW, viewportH,
-                 stopped ? drawButton(buttons.stop, theme::kGrid, theme::kInk)
-                         : drawButton(buttons.stop, theme::kPaper, theme::kInk));
+                 drawButton(buttons.stop, false, stopped ? theme::kGrid : theme::kPaper));
 
     drawMetronomeIcon(batch, buttons.metronome, viewportW, viewportH, metronomeEnabled,
-                      buttonFor(buttons.metronome, metronomeEnabled));
+                      drawButton(buttons.metronome, metronomeEnabled, theme::kPaper));
+
+    drawPanelToggleIcon(batch, buttons.viewLeft, viewportW, viewportH, PanelEdge::Left, views.left,
+                        drawButton(buttons.viewLeft, false, theme::kPaper));
+    drawPanelToggleIcon(batch, buttons.viewBottom, viewportW, viewportH, PanelEdge::Bottom, views.bottom,
+                        drawButton(buttons.viewBottom, false, theme::kPaper));
+    drawPanelToggleIcon(batch, buttons.viewRight, viewportW, viewportH, PanelEdge::Right, views.right,
+                        drawButton(buttons.viewRight, false, theme::kPaper));
 }
 
 } // namespace aura::ui

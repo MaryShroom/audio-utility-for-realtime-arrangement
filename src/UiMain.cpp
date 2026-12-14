@@ -320,6 +320,12 @@ int main() {
                 transport.stop();
             } else if (aura::ui::pointInRect(transportButtons.metronome, mouse.x, mouse.y)) {
                 metronome.setEnabled(!metronome.isEnabled());
+            } else if (aura::ui::pointInRect(transportButtons.viewLeft, mouse.x, mouse.y)) {
+                leftPanelState.collapsed = !leftPanelState.collapsed;
+            } else if (aura::ui::pointInRect(transportButtons.viewBottom, mouse.x, mouse.y)) {
+                panelState.collapsed = !panelState.collapsed;
+            } else if (aura::ui::pointInRect(transportButtons.viewRight, mouse.x, mouse.y)) {
+                rightPanelState.collapsed = !rightPanelState.collapsed;
             }
         }
 

@@ -131,21 +131,21 @@
   - [x] Sync reported CLAP plugin latency with `LatencyCompensator` (`syncClapPluginLatency`)
   - [x] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
   - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
-- [ ] **UI Polish & Additional Widgets**
+- [x] **UI Polish & Additional Widgets**
   - [x] Route live audio/track levels through `Mixer` tracks so per-track and master peak meters animate dynamically in the UI
   - [x] Add UV / textured quad support and four-rectangle box outlines to `QuadBatch` / `Layout2D` for glyph rendering and widget borders
   - [x] Add bar:beat.ticks, BPM, playhead time, and track/strip labels using `FontAtlas`
   - [x] Mouse hit-testing for transport buttons, timeline (ruler scrub, scrollbars, wheel) and mixer (faders, pan dials, M/S, master)
   - [x] Transport play / pause / stop / seek interaction
   - [x] Mixer auto-collapses when the window is too short (`computeMainLayout` + `mixerVisible`)
-  - [ ] Manual panel collapse/toggle (button or key for mixer / browser / inspector)
+  - [x] Manual panel collapse/toggle (button or key for mixer / browser / inspector)
   - [x] Implement fragment-shader / edge-AA + premultiplied alpha blending for `QuadBatch` (smooth anti-aliased circles, pointers, and edges while preserving crisp 1px borders, text, and `ScissorGuard` draw order)
 - [ ] **Timeline track controls (corner under track list)**
   - [ ] Add `+ Track` button and menu (Add audio track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu *(Remove needs "Safe track removal" in Misc)*
   - [ ] Horizontal zoom slider next to it
 - [ ] **Panel layout**
-  - [ ] Resizable splitters (browser | timeline | inspector, timeline / bottom panel); double-click grip = collapse
-  - [ ] Chevron collapse in each panel header + 3 view toggles in the transport bar (merges with "Manual panel collapse/toggle")
+  - [x] Resizable splitters (browser | timeline | inspector, timeline / bottom panel); double-click grip = collapse
+  - [x] Chevron collapse in each panel header + 3 view toggles in the transport bar (merges with "Manual panel collapse/toggle")
   - [ ] Auto-collapse order on small windows: inspector, browser, bottom
 - [ ] **Patterns and MIDI tracks**
   - [ ] Split `MidiClip` into `MidiPattern` (notes) and clip instances (track, start, length, offset)

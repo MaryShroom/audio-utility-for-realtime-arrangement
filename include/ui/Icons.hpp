@@ -20,6 +20,7 @@ namespace aura::ui {
     };
 
     enum class ChevronDir { Up, Down, Left, Right };
+    enum class PanelEdge { Left, Bottom, Right };
 
     void drawPlayIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                       IconStyle style = {}) noexcept;
@@ -37,5 +38,10 @@ namespace aura::ui {
     // Open "V"-shaped arrow. Down = the panel will tuck away downward, Up = it will come back.
     void drawChevronIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                          ChevronDir dir, IconStyle style = {}) noexcept;
+
+    // Tiny window-layout glyph for the view toggles: a frame with one edge strip.
+    // `open` fills the strip (panel shown); closed leaves it hollow (panel folded away).
+    void drawPanelToggleIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                             PanelEdge edge, bool open, IconStyle style = {}) noexcept;
 
 } // namespace aura::ui

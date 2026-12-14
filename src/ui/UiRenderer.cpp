@@ -204,7 +204,9 @@ void UiRenderer::render(
     quadBatch_.begin();
     const TransportButtonRects buttons =
         TransportIndicator::computeButtonRects(layout.transport, w, h);
-    transportIndicator_.render(quadBatch_, snapshot, metronomeEnabled, layout.transport, w, h);
+    transportIndicator_.render(
+        quadBatch_, snapshot, metronomeEnabled, layout.transport, w, h, mouse,
+        PanelVisibility{!layout.leftCollapsed, !layout.collapsed, !layout.rightCollapsed});
 
     emitRectOutlinePx(
         quadBatch_,
@@ -253,7 +255,10 @@ void UiRenderer::render(
     drawCenteredTextInBox(quadBatch_, fontAtlas_, posBuf, posBox, w, h, theme::kInk, glyphScratch_);
     x += 122.0f;
 
-    const float right = layout.transport.x + layout.transport.w - 10.0f;
+    // Meters stop short of the view toggles when the bar has them.
+    const float right = (buttons.viewLeft.w > 0.0f)
+                      ? (buttons.viewLeft.x - 12.0f)
+                      : (layout.transport.x + layout.transport.w - 10.0f);
     const float left = std::max(x, right - 170.0f);
     if (right - left > 30.0f) {
         drawHorizontalMeter(
@@ -299,8 +304,12 @@ void UiRenderer::render(
     );
 
     static const SidePanelState kDefaultSidePanel{};
-    const SidePanelState& leftState = (leftPanelState != nullptr) ? *leftPanelState : kDefaultSidePanel;
-    const SidePanelState& rightState = (rightPanelState != nullptr) ? *rightPanelState : kDefaultSidePanel;
+    // Draw what the layout actually shows: a panel can be folded by lack of space even when
+    // the user has not collapsed it, and its chevron must match.
+    SidePanelState leftState = (leftPanelState != nullptr) ? *leftPanelState : kDefaultSidePanel;
+    SidePanelState rightState = (rightPanelState != nullptr) ? *rightPanelState : kDefaultSidePanel;
+    leftState.collapsed = layout.leftCollapsed;
+    rightState.collapsed = layout.rightCollapsed;
 
     if (layout.leftPanelVisible) {
         leftPanel_.render(
@@ -358,7 +367,8 @@ void UiRenderer::render(
     if (layout.mixerVisible) {
         static const BottomPanelState kDefaultPanel{};
         static const PianoRollState kDefaultRoll{};
-        const BottomPanelState& panel = (panelState != nullptr) ? *panelState : kDefaultPanel;
+        BottomPanelState panel = (panelState != nullptr) ? *panelState : kDefaultPanel;
+        panel.collapsed = layout.collapsed;   // what is shown, not only what the user asked for
         const PianoRollState& roll = (rollState != nullptr) ? *rollState : kDefaultRoll;
         const RectPx content = BottomPanel::contentRect(layout.mixer, panel.collapsed);
 

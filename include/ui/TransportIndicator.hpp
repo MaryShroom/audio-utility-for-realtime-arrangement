@@ -12,6 +12,19 @@ struct TransportButtonRects {
     RectPx pause{};
     RectPx stop{};
     RectPx metronome{};
+
+    // View toggles at the right end of the bar: left panel, bottom panel, right panel.
+    // Empty when the bar is too narrow for them.
+    RectPx viewLeft{};
+    RectPx viewBottom{};
+    RectPx viewRight{};
+};
+
+// Which panels are currently shown (after auto-folding), for the view toggle icons.
+struct PanelVisibility {
+    bool left{true};
+    bool bottom{true};
+    bool right{true};
 };
 
 class TransportIndicator {
@@ -28,7 +41,9 @@ public:
         bool metronomeEnabled,
         RectPx bounds,
         int viewportW,
-        int viewportH
+        int viewportH,
+        const MouseInputState& mouse = {},
+        PanelVisibility views = {}
     ) const noexcept;
 };
 

@@ -188,8 +188,8 @@ namespace aura::ui {
         const float topW = std::max(2.0f, std::round(baseW * 0.50f));
 
         // +0.5 puts 1-2 px strokes on pixel centres so they do not smear over two rows/columns.
-        const float cx = std::round(slot.x + slot.w * 0.5f) + 0.5f;
-        const float top = std::round(slot.y + (slot.h - h) * 0.5f) + 1.5f;
+        const float cx = std::round(slot.x + slot.w * 0.5f) - 0.5f;
+        const float top = std::round(slot.y + (slot.h - h) * 0.5f) - 0.5f;
         const float bottom = top + h;
 
         const RectPx clip{slot.x + 1.0f, slot.y + 1.0f, slot.w - 2.0f, slot.h - 2.0f};
@@ -254,6 +254,42 @@ namespace aura::ui {
         const float ext = thick * 0.5f;   // overlap the arms at the tip into a clean point
         strokePx(batch, w1, tip, thick, 0.0f, ext, clip, viewportW, viewportH, style);
         strokePx(batch, w2, tip, thick, 0.0f, ext, clip, viewportW, viewportH, style);
+    }
+
+    void drawPanelToggleIcon(
+        QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+        PanelEdge edge, bool open, IconStyle style
+    ) noexcept {
+        if (!isValidSlot(slot, viewportW, viewportH)) return;
+
+        constexpr float kW = 14.0f;
+        constexpr float kH = 12.0f;
+        constexpr float kStrip = 5.0f;   // thickness of the edge strip
+
+        const float x = std::round(slot.x + (slot.w - kW) * 0.5f);
+        const float y = std::round(slot.y + (slot.h - kH) * 0.5f);
+
+        emitRectOutlinePx(batch, RectPx{x, y, kW, kH}, viewportW, viewportH, 1.0f,
+                          style.r, style.g, style.b);
+
+        // The strip lies inside the frame's 1 px border.
+        RectPx strip{};
+        RectPx divider{};
+        switch (edge) {
+            case PanelEdge::Left:
+                strip = RectPx{x + 1.0f, y + 1.0f, kStrip - 1.0f, kH - 2.0f};
+                divider = RectPx{x + kStrip, y + 1.0f, 1.0f, kH - 2.0f};
+                break;
+            case PanelEdge::Right:
+                strip = RectPx{x + kW - kStrip, y + 1.0f, kStrip - 1.0f, kH - 2.0f};
+                divider = RectPx{x + kW - kStrip - 1.0f, y + 1.0f, 1.0f, kH - 2.0f};
+                break;
+            case PanelEdge::Bottom:
+                strip = RectPx{x + 1.0f, y + kH - kStrip + 1.0f, kW - 2.0f, kStrip - 2.0f};
+                divider = RectPx{x + 1.0f, y + kH - kStrip, kW - 2.0f, 1.0f};
+                break;
+        }
+        addRectPx(batch, open ? strip : divider, viewportW, viewportH, style.r, style.g, style.b);
     }
 
 } // namespace aura::ui
