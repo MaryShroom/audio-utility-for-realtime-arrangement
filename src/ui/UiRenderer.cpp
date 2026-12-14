@@ -192,7 +192,8 @@ void UiRenderer::render(
             "/usr/share/fonts/TTF/DejaVuSans.ttf"
         };
         for (const char* path : candidates) {
-            if (fontAtlas_.bakeFromFile(path, 15.0f, 512, 512)) {
+            if (fontAtlas_.bakeFromFile(path, 14.0f, 512, 512)) {
+                smallFontAtlas_.bakeFromFile(path, 10.0f, 512, 512);
                 break;
             }
         }
@@ -287,6 +288,7 @@ void UiRenderer::render(
         timeline != nullptr ? *timeline : kIdleTimeline,
         mixer,
         fontAtlas_,
+        smallFontAtlas_,
         glyphScratch_,
         layout.timeline,
         w,

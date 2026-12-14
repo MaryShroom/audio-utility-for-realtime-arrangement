@@ -9,7 +9,22 @@
 #include <iostream>
 #include <thread>
 #include <vector>
+#include <exception>
+#include <string>
 
+namespace {
+
+// Returns an empty clip instead of throwing, so a missing file does not end the program.
+AudioClipData loadClipOrEmpty(const std::string& path) {
+    try {
+        return AudioClipData::loadFromWavFile(path);
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return {};
+    }
+}
+
+} // namespace
 int main() {
     constexpr snd_pcm_uframes_t kPeriodFrames = 512;
     AudioConfig cfg{};

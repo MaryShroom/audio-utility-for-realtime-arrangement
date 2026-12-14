@@ -5,6 +5,7 @@
 #include <limits>
 #include <stdexcept>
 #include <iostream>
+#include <filesystem>
 
 AudioClipData AudioClipData::loadFromWavFile(
     const std::string& path,
@@ -38,6 +39,7 @@ AudioClipData AudioClipData::loadFromWavFile(
     }
 
     AudioClipData clip;
+    clip.name_ = std::filesystem::path(path).filename().string();
     clip.sampleRate_ = sampleRate;
     clip.channels_ = channels;
     clip.frameCount_ = static_cast<std::size_t>(totalFrames);

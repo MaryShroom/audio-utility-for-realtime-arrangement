@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 namespace aura::ui {
 namespace {
@@ -30,6 +31,10 @@ namespace {
 constexpr ColorRgb kScrollTrack{0.98f, 0.98f, 0.98f};
 constexpr ColorRgb kScrollGrab{0.75f, 0.75f, 0.75f};
 constexpr ColorRgb kScrollGrabActive{0.49f, 0.49f, 0.49f};
+
+constexpr float kClipInsetY = 2.0f;     // gap between a clip and its lane edges
+constexpr float kClipHeaderH = 12.0f;   // title bar at the top of a clip
+constexpr float kClipTextPad = 5.0f;
 
 using Drag = TimelineState::Drag;
 
@@ -294,6 +299,7 @@ void TimelineWidget::render(
     const TimelineState& state,
     const Mixer* mixer,
     const FontAtlas& font,
+    const FontAtlas& smallFont,
     std::vector<GlyphQuadPx>& glyphScratch,
     RectPx bounds,
     int viewportW,
@@ -309,6 +315,7 @@ void TimelineWidget::render(
         [&](QuadBatch& clippedBatch) noexcept {
             const Painter paint{clippedBatch, viewportW, viewportH};
             const TextPainter words{paint, font, glyphScratch};
+            const TextPainter smallWords{paint, smallFont, glyphScratch};
 
             const std::size_t tracks = (mixer != nullptr) ? mixer->trackCount() : 0;
             const Geo g = computeGeo(bounds, tracks);
@@ -364,10 +371,29 @@ void TimelineWidget::render(
                             static_cast<double>(clip.timelineEndFrame()) / framesPerBeat) * kBeatPx;
                         if (x2 < view.x || x1 > view.x + view.w) continue;       // off screen
 
-                        const RectPx box{x1, top + 4.0f, x2 - x1, kLaneH - 8.0f};
+                        const RectPx box{x1, top + kClipInsetY, x2 - x1, kLaneH - 2.0f * kClipInsetY};
+                        const RectPx header{box.x, box.y, box.w, kClipHeaderH};
                         paint.fill(box, view, theme::kPaper);
+                        paint.fill(header, view, theme::kGrid);
                         paint.outline(box, view, theme::kInk);
-                        drawWaveform(paint, clip, x1, x2, box.y, box.y + box.h, framesPerPixel, view);
+
+                        // Name: cut off at the clip's edges, and kept in view while the clip
+                        // is partly scrolled off to the left.
+                        RectPx textArea{};
+                        if (clip.data != nullptr &&
+                            intersect(RectPx{header.x + 1.0f, header.y, header.w - 2.0f, header.h}, view, textArea)) {
+                            const std::string& name = clip.data->name().empty()
+                                ? mixer->trackAt(i).track->name()
+                                : clip.data->name();
+                            smallWords.text(
+                                name.c_str(),
+                                std::floor(std::max(box.x, view.x) + kClipTextPad),
+                                std::floor(header.y + 1.0f),
+                                textArea, theme::kInk
+                            );
+                        }
+
+                        drawWaveform(paint, clip, x1, x2, header.y + header.h, box.y + box.h, framesPerPixel, view);
                     }
                 }
 

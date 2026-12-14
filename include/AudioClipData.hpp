@@ -20,6 +20,8 @@ public:
     AudioClipData(AudioClipData&&) noexcept = default;
     AudioClipData& operator=(AudioClipData&&) noexcept = default;
 
+    // File name with extension, without the folder. Empty if the audio did not come from a file.
+    [[nodiscard]] const std::string& name() const noexcept { return name_; }
     [[nodiscard]] bool empty() const noexcept { return samples_.empty() || channels_ == 0; }
     [[nodiscard]] std::uint32_t sampleRate() const noexcept { return sampleRate_; }
     [[nodiscard]] std::uint32_t channels() const noexcept { return channels_; }
@@ -53,6 +55,7 @@ public:
     }
 
 private:
+    std::string name_;
     std::vector<float> samples_;
     std::uint32_t sampleRate_{0};
     std::uint32_t channels_{0};

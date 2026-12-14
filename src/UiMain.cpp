@@ -26,6 +26,8 @@
 #include <vector>
 #include <array>
 #include <span>
+#include <exception>
+#include <string>
 
 namespace {
 
@@ -58,6 +60,16 @@ void populateSnapshot(
         } else {
             dstTrack.name[0] = '\0';
         }
+    }
+}
+
+// Returns an empty clip instead of throwing, so a missing file does not end the program.
+AudioClipData loadClipOrEmpty(const std::string& path) {
+    try {
+        return AudioClipData::loadFromWavFile(path);
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return {};
     }
 }
 
@@ -100,7 +112,7 @@ int main() {
     std::vector<float> scratchL(kPeriodFrames, 0.0f);
     std::vector<float> scratchR(kPeriodFrames, 0.0f);
 
-    const AudioClipData clipDataA = AudioClipData::loadFromWavFile("test_a.wav");
+    const AudioClipData clipDataA = loadClipOrEmpty("test_a.wav");
     if (clipDataA.empty()) {
         std::cerr << "Failed to load test_a.wav or file is empty\n";
     } else {
@@ -112,7 +124,7 @@ int main() {
         });
     }
 
-    const AudioClipData clipDataB = AudioClipData::loadFromWavFile("test_b.wav");
+    const AudioClipData clipDataB = loadClipOrEmpty("test_b.wav");
     if (clipDataB.empty()) {
         std::cerr << "Failed to load test_b.wav or file is empty\n";
     } else {

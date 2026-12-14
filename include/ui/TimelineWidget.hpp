@@ -24,7 +24,7 @@ public:
     static constexpr float kLaneH = 54.0f;       // height of one track
     static constexpr float kHeadW = 156.0f;      // width of the track names column
     static constexpr float kBeatPx = 20.0f;      // width of one beat
-    static constexpr int kBeats = 128;           // length of the timeline
+    static constexpr int   kBeats = 128;           // length of the timeline
     static constexpr float kScrollbarSize = 13.0f;
     static constexpr float kWheelStepX = 60.0f;
     static constexpr float kWheelStepY = 54.0f;
@@ -45,6 +45,7 @@ public:
         const TimelineState& state,
         const Mixer* mixer,
         const FontAtlas& font,
+        const FontAtlas& smallFont,
         std::vector<GlyphQuadPx>& glyphScratch,
         RectPx bounds,
         int viewportW,

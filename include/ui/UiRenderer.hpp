@@ -71,6 +71,7 @@ private: // Draw UI
     PianoRollWidget pianoRollWidget_{};
 
     FontAtlas fontAtlas_{};
+    FontAtlas smallFontAtlas_{};
     bool fontBakeAttempted_{false};
     std::vector<GlyphQuadPx> glyphScratch_{};
 };
