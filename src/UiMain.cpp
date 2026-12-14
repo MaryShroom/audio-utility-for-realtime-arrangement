@@ -145,6 +145,7 @@ int main() {
     const double sampleRateHz = static_cast<double>(engine.sampleRate());
 
     bool wasPlaying = false;
+    std::size_t expectedNextFrame = 0;
 
     engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
         std::fill(interleavedSamples.begin(), interleavedSamples.end(), 0.0f);
@@ -162,6 +163,10 @@ int main() {
             std::min({scratchL.size(), scratchR.size(), synthScratch.size()})
         );
         const std::size_t startFrame = transport.advance(n);
+
+        // the playhead jumped (scrub/seek), so old NoteOffs will never arrive
+        if (startFrame != expectedNextFrame) pianoSynth.allNotesOff();
+        expectedNextFrame = startFrame + n;
 
         mixer.renderMaster(
             startFrame,
@@ -286,12 +291,14 @@ int main() {
         if (layout.mixerVisible) {
             const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer);
             const std::size_t notesBefore = demoClip.notes().size();
+            const bool draggingBefore = (rollState.drag != aura::ui::PianoRollState::Drag::None);
             if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
                 aura::ui::PianoRollWidget::update(rollState, mouse, content, demoClip);
                 if (demoClip.notes().size() != notesBefore ||
+                    draggingBefore ||
                     rollState.drag != aura::ui::PianoRollState::Drag::None) {
                     demoClipBridge.publish(demoClip);
-                    }
+                }
             } else {
                 aura::ui::MixerWidget::update(mixerState, mouse, content, mixer, engine);
             }

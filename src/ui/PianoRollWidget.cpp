@@ -255,7 +255,7 @@ void PianoRollWidget::update(
                     s.drag = Drag::Move;
                     s.grabOffsetBeats = mouseBeat - n.startBeat;
                 }
-            } else {
+            } else if (notes.size() < kMaxSnapshotNotes) {
                 MidiNote n{};
                 n.pitch = static_cast<std::uint8_t>(pitchAtY(s, g, m.y));
                 n.velocity = std::clamp<std::uint8_t>(s.lastVelocity, 1, 127);

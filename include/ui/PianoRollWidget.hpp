@@ -27,7 +27,7 @@ class QuadBatch;
 //
 // Left click empty grid: new note (drag to set its length). Left click a note: select and move it,
 // drag its right edge to resize. Right click or Delete: remove. Wheel: scroll. Ctrl+wheel: zoom.
-// Edits the clip directly, so this is UI thread only (the clip is not played live yet).
+// Edits the clip directly, so this is UI thread only.
 class PianoRollWidget {
 public:
     static constexpr float kRulerH = 18.0f;

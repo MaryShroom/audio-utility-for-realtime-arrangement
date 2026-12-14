@@ -156,7 +156,7 @@
   - [x] Idle-frame throttle (350 ms hold window, 33 ms idle wait)
   - [ ] App settings: max FPS and idle wait (replaces the fixed 33 ms idle wait)
 - [ ] **Piano roll follow-ups**
-  - [ ] Play the edited `MidiClip` live (needs a thread-safe note hand-off to the audio thread, then `MidiClipScheduler` -> `PolySynth`)
+  - [x] Play the edited `MidiClip` live (needs a thread-safe note hand-off to the audio thread, then `MidiClipScheduler` -> `PolySynth`)
   - [ ] Clip selection (the piano roll edits one demo clip made in `UiMain`), multi-select, note copy/paste
 - [ ] **Undecided**
   - [ ] Dear ImGui overlays/controls for debug or dev tools (removed from the build; decide whether to bring back, or drop this line)

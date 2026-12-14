@@ -42,8 +42,8 @@ public:
     [[nodiscard]] double clipOffsetBeats() const noexcept { return clipOffsetBeats_; }
     [[nodiscard]] const std::vector<MidiNote>& notes() const noexcept { return notes_; }
 
-    // Editing access for the piano roll. UI thread only: do NOT call while the
-    // audio thread is reading this clip (live playback needs a safe hand-off first).
+    // Editing access for the piano roll. UI thread only. The audio thread plays a snapshot
+    // (MidiClipBridge), so call publish() after editing for the change to be heard.
     [[nodiscard]] std::vector<MidiNote>& notesMutable() noexcept { return notes_; }
 
     void removeNote(std::size_t index) noexcept {
@@ -68,6 +68,8 @@ struct MidiClipSnapshot {
     double clipStartBeat{0.0};
     double clipOffsetBeats{0.0};
 };
+
+inline constexpr std::size_t kMaxSnapshotNotes = 4096;
 
 class MidiClipScheduler {
 public:
@@ -135,8 +137,7 @@ private:
         auto emitAtBeat = [&](double beat, MidiEventType type, std::uint8_t pitch, std::uint8_t vel, std::uint8_t ch) noexcept {
             if (written >= outEvents.size()) return;
 
-            if (beat < blockStartBeat || beat >= blockEndBeat) return;
-
+            if (beat + 1e-9 < blockStartBeat || beat + 1e-9 >= blockEndBeat) return;
 
             const std::size_t eventFrame = transport.beatsToFrames(beat, sampleRate);
             const std::size_t offset = (eventFrame > blockStartFrame) ? (eventFrame - blockStartFrame) : 0;
@@ -171,40 +172,68 @@ private:
             emitAtBeat(noteOffBeat, MidiEventType::NoteOff, safePitch, 0u, safeCh);
         }
 
+        sortEvents(outEvents.first(written));
         return written;
+    }
+
+    // The synth consumes events in order of sampleOffset, but notes can be stored in any order
+    // (the piano roll appends new notes at the end). At the same sample NoteOff goes first, so a
+    // note starting exactly where another note of the same pitch ends is not cut by that NoteOff.
+    static void sortEvents(std::span<MidiEvent> ev) noexcept {
+        auto before = [](const MidiEvent& a, const MidiEvent& b) noexcept {
+            if (a.sampleOffset != b.sampleOffset) return a.sampleOffset < b.sampleOffset;
+            return a.type == MidiEventType::NoteOff && b.type != MidiEventType::NoteOff;
+        };
+        for (std::size_t i = 1; i < ev.size(); ++i) {   // insertion sort: no allocation
+            const MidiEvent e = ev[i];
+            std::size_t j = i;
+            while (j > 0 && before(e, ev[j - 1])) { ev[j] = ev[j - 1]; --j; }
+            ev[j] = e;
+        }
     }
 };
 
-// Double-buffered UI-to-audio handoff; publish() happens on the UI thread,
-// read() happens on the audio thread without locking or heap allocation.
+// Lock-free triple buffer: publish() on the UI thread, read() on the audio thread. No locks, no allocation.
 class MidiClipBridge {
 public:
-    MidiClipBridge() = default;
+    MidiClipBridge() { init(); }
 
     explicit MidiClipBridge(const MidiClip& initial) {
-        MidiClipSnapshot snap{
-            .notes = initial.notes(),
-            .clipStartBeat = initial.clipStartBeat(),
-            .clipOffsetBeats = initial.clipOffsetBeats()
-        };
-        buffers_[0] = snap;
-        buffers_[1] = std::move(snap);
+        init();
+        for (auto& b : buffers_) fill(b, initial);
     }
 
     void publish(const MidiClip& clip) {
-        const std::size_t writeIdx = 1u - activeIndex_.load(std::memory_order_acquire);
-        buffers_[writeIdx].notes = clip.notes();
-        buffers_[writeIdx].clipStartBeat = clip.clipStartBeat();
-        buffers_[writeIdx].clipOffsetBeats = clip.clipOffsetBeats();
-        activeIndex_.store(writeIdx, std::memory_order_release);
+        fill(buffers_[back_], clip);
+        const unsigned old = middle_.exchange(back_ | kDirty, std::memory_order_acq_rel);
+        back_ = old & kIndexMask;
     }
 
-    [[nodiscard]] const MidiClipSnapshot& read() const noexcept {
-        const std::size_t readIdx = activeIndex_.load(std::memory_order_acquire);
-        return buffers_[readIdx];
+    // Audio thread only.
+    [[nodiscard]] const MidiClipSnapshot& read() noexcept {
+        if ((middle_.load(std::memory_order_relaxed) & kDirty) != 0) {
+            const unsigned old = middle_.exchange(front_, std::memory_order_acq_rel);
+            front_ = old & kIndexMask;
+        }
+        return buffers_[front_];
     }
 
 private:
-    std::array<MidiClipSnapshot, 2> buffers_{};
-    std::atomic<std::size_t> activeIndex_{0};
+    static constexpr unsigned kDirty = 4u;
+    static constexpr unsigned kIndexMask = 3u;
+
+    void init() { for (auto& b : buffers_) b.notes.reserve(kMaxSnapshotNotes); }
+
+    static void fill(MidiClipSnapshot& dst, const MidiClip& src) {
+        const auto& n = src.notes();
+        const std::size_t count = std::min(n.size(), kMaxSnapshotNotes);
+        dst.notes.assign(n.begin(), n.begin() + static_cast<std::ptrdiff_t>(count)); // no allocation
+        dst.clipStartBeat = src.clipStartBeat();
+        dst.clipOffsetBeats = src.clipOffsetBeats();
+    }
+
+    std::array<MidiClipSnapshot, 3> buffers_{};
+    unsigned back_{0};                 // UI thread's private slot
+    unsigned front_{1};                // audio thread's private slot
+    std::atomic<unsigned> middle_{2};  // slot in transit (+ kDirty when new)
 };
