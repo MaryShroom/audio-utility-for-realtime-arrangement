@@ -33,6 +33,8 @@ struct MainLayout {
     bool mixerVisible{true};
     RectPx resizeHandle{};
     bool collapsed{false};
+    float panelMinH{0.0f};   // limits for the user-resized panel (0 = not resizable now)
+    float panelMaxH{0.0f};
 };
 
 [[nodiscard]] inline RectPx sanitizeRectPx(RectPx r, int viewportW, int viewportH) noexcept {
@@ -177,7 +179,6 @@ inline void addRectPx(
 
     constexpr float kPad = 8.0f;
     constexpr float kGap = 6.0f;
-    constexpr float kHandleH = 6.0f;
     constexpr float kCollapsedH = 22.0f;
     constexpr float kTransportH = 48.0f;
     constexpr float kMinTimelineH = 88.0f;
@@ -205,23 +206,23 @@ inline void addRectPx(
         return out;
     }
 
-    const float minNeededForExpanded = kMinTimelineH + kGap + kHandleH + kMinExpandedPanelH;
+    const float minNeededForExpanded = kMinTimelineH + kGap + kMinExpandedPanelH;
     if (allowMixer && remainingH >= minNeededForExpanded) {
-        const float maxAllowedPanelH = std::max(
-            kMinExpandedPanelH,
-            remainingH - kMinTimelineH - kGap - kHandleH
-        );
+        const float maxAllowedPanelH = std::max(kMinExpandedPanelH, remainingH - kMinTimelineH - kGap);
         const float desiredH = (preferredPanelH > 0.0f)
-            ? preferredPanelH
-            : std::min(kPreferredPanelDefaultH, std::max(kMinExpandedPanelH, remainingH * kPanelShare));
+        ? preferredPanelH
+        : std::min(kPreferredPanelDefaultH, std::max(kMinExpandedPanelH, remainingH * kPanelShare));
         const float panelH = std::clamp(desiredH, kMinExpandedPanelH, maxAllowedPanelH);
-        const float timelineH = std::max(0.0f, remainingH - panelH - kHandleH - kGap);
+        const float timelineH = std::max(0.0f, remainingH - panelH - kGap);
 
         out.timeline = snapRectPx(RectPx{kPad, belowTransportY, innerW, timelineH}, viewportW, viewportH);
-        const float handleY = belowTransportY + timelineH + kGap;
-        out.resizeHandle = snapRectPx(RectPx{kPad, handleY, innerW, kHandleH}, viewportW, viewportH);
-        const float panelY = handleY + kHandleH;
+        // The normal gap between timeline and panel is the handle, so it costs no extra space.
+        const float handleY = belowTransportY + timelineH;
+        out.resizeHandle = snapRectPx(RectPx{kPad, handleY, innerW, kGap}, viewportW, viewportH);
+        const float panelY = handleY + kGap;
         out.mixer = snapRectPx(RectPx{kPad, panelY, innerW, panelH}, viewportW, viewportH);
+        out.panelMinH = kMinExpandedPanelH;
+        out.panelMaxH = maxAllowedPanelH;
         out.mixerVisible = true;
         return out;
     }

@@ -289,29 +289,16 @@ void UiRenderer::render(
         const bool isResizing = (panelState != nullptr) && panelState->resizing;
         const bool isHovered = pointInRect(layout.resizeHandle, mouse.x, mouse.y);
         const bool activeHandle = isResizing || isHovered;
+        const RectPx& hr = layout.resizeHandle;
+        const float gripW = activeHandle ? 64.0f : 36.0f;
+        const ColorRgb gripCol = activeHandle ? theme::kInk : theme::kSoft;
 
         quadBatch_.begin();
-        const ColorRgb fillCol = activeHandle ? theme::kInk : theme::kPaper;
-        const ColorRgb lineCol = activeHandle ? theme::kPaper : theme::kShade;
         addRectPx(
             quadBatch_,
-            layout.resizeHandle,
-            w,
-            h,
-            fillCol.r,
-            fillCol.g,
-            fillCol.b
-        );
-        const float cy = std::floor(layout.resizeHandle.y + layout.resizeHandle.h * 0.5f);
-        addRectPx(
-            quadBatch_,
-            RectPx{layout.resizeHandle.x, cy, layout.resizeHandle.w, 1.0f},
-            w,
-            h,
-            lineCol.r,
-            lineCol.g,
-            lineCol.b
-        );
+            RectPx{std::floor(hr.x + (hr.w - gripW) * 0.5f),
+                std::floor(hr.y + (hr.h - 2.0f) * 0.5f) + 1.0f, gripW, 2.0f},
+                w, h, gripCol.r, gripCol.g, gripCol.b);
         quadBatch_.flush();
     }
 

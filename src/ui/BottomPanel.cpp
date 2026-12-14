@@ -69,7 +69,9 @@ void BottomPanel::update(
     PianoRollState& roll,
     const MouseInputState& mouse,
     RectPx panel,
-    RectPx resizeHandle
+    RectPx resizeHandle,
+    float minPanelH,
+    float maxPanelH
 ) noexcept {
     if (state.resizing) {
         if (!mouse.leftDown || mouse.leftReleased) {
@@ -77,7 +79,9 @@ void BottomPanel::update(
         } else {
             // Dragging the handle upward decreases mouse.y and increases panel height.
             const float deltaY = state.resizeStartY - mouse.y;
-            state.customHeightPx = std::max(kTabH, state.resizeStartHeight + deltaY);
+            const float lo = (minPanelH > 0.0f) ? minPanelH : kTabH;
+            const float hi = (maxPanelH >= lo) ? maxPanelH : 100000.0f;
+            state.customHeightPx = std::clamp(state.resizeStartHeight + deltaY, lo, hi);
         }
         return;
     }
@@ -90,7 +94,7 @@ void BottomPanel::update(
 
         state.resizing = true;
         state.resizeStartY = mouse.y;
-        state.resizeStartHeight = (state.customHeightPx > 0.0f) ? state.customHeightPx : panel.h;
+        state.resizeStartHeight = panel.h;
         return;
     }
 

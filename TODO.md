@@ -143,6 +143,19 @@
 - [ ] **Timeline track controls (corner under track list)**
   - [ ] Add `+ Track` button and menu (Add audio track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu *(Remove needs "Safe track removal" in Misc)*
   - [ ] Horizontal zoom slider next to it
+- [ ] **Panel layout**
+  - [ ] Resizable splitters (browser | timeline | inspector, timeline / bottom panel); double-click grip = collapse
+  - [ ] Chevron collapse in each panel header + 3 view toggles in the transport bar (merges with "Manual panel collapse/toggle")
+  - [ ] Auto-collapse order on small windows: inspector, browser, bottom
+- [ ] **Patterns and MIDI tracks**
+  - [ ] Split `MidiClip` into `MidiPattern` (notes) and clip instances (track, start, length, offset)
+  - [ ] MIDI track type + pattern instances on the timeline; double-click opens the piano roll
+  - [ ] CLIPS browser tab: list, drag onto a lane, "Make unique"
+- [ ] **Theme**
+  - [ ] Runtime `Theme` struct replacing the `AuraTheme.hpp` constants and inline colours
+  - [ ] Settings: Paper / Dark / Blueprint
+- [ ] **Window detach**
+  - [ ] Floating in-app panels, then real OS windows (2nd SDL window + shared GL context)
 
 ---
 

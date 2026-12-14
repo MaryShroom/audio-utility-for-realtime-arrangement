@@ -40,7 +40,9 @@ public:
         PianoRollState& roll,
         const MouseInputState& mouse,
         RectPx panel,
-        RectPx resizeHandle = RectPx{}
+        RectPx resizeHandle = RectPx{},
+        float minPanelH = 0.0f,
+        float maxPanelH = 0.0f
     ) noexcept;
 
     void renderTabBar(

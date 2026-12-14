@@ -5,6 +5,7 @@
 #include "AuraVersion.hpp"
 #include "MidiClip.hpp"
 #include "PolySynth.hpp"
+#include "Metronome.hpp"
 
 #include "ui/Layout2D.hpp"
 #include "ui/UiRenderer.hpp"
@@ -22,6 +23,8 @@
 #include <cstdint>
 #include <iostream>
 #include <vector>
+#include <array>
+#include <span>
 
 namespace {
 
@@ -60,7 +63,8 @@ void populateSnapshot(
 } // namespace
 
 int main() {
-    bool metronomeEnabled = false;
+    Metronome metronome;
+    metronome.setEnabled(false);
 
     constexpr snd_pcm_uframes_t kPeriodFrames = 512;
     AudioConfig cfg{};
@@ -119,6 +123,9 @@ int main() {
         });
     }
 
+    metronome.prepare(static_cast<double>(engine.sampleRate()));
+    std::vector<float> clickScratch(kPeriodFrames, 0.0f);
+
     engine.setMasterGain(1.25f);
 
     MidiClip demoClip;
@@ -162,7 +169,7 @@ int main() {
 
         const std::size_t n = std::min<std::size_t>(
             frames,
-            std::min({scratchL.size(), scratchR.size(), synthScratch.size()})
+            std::min({scratchL.size(), scratchR.size(), synthScratch.size(), clickScratch.size()})
         );
         const std::size_t startFrame = transport.advance(n);
 
@@ -194,10 +201,13 @@ int main() {
             std::span<const MidiEvent>(midiBlockEvents.data(), eventCount)
         );
 
+        metronome.renderBlock(std::span<float>(clickScratch.data(), n), transport, startFrame, n);
+
         for (std::size_t i = 0; i < n; ++i) {
             const std::size_t base = i * channels;
-            const float l = scratchL[i] + synthMono[i];
-            const float r = ((channels > 1) ? scratchR[i] : scratchL[i]) + synthMono[i];
+            const float click = clickScratch[i];
+            const float l = scratchL[i] + synthMono[i] + click;
+            const float r = ((channels > 1) ? scratchR[i] : scratchL[i]) + synthMono[i] + click;
             interleavedSamples[base] = l;
             if (channels > 1) interleavedSamples[base + 1] = r;
         }
@@ -289,7 +299,7 @@ int main() {
             } else if (aura::ui::pointInRect(transportButtons.stop, mouse.x, mouse.y)) {
                 transport.stop();
             } else if (aura::ui::pointInRect(transportButtons.metronome, mouse.x, mouse.y)) {
-                metronomeEnabled = !metronomeEnabled;
+                metronome.setEnabled(!metronome.isEnabled());
             }
         }
 
@@ -297,7 +307,8 @@ int main() {
         aura::ui::TimelineWidget::update(
             timelineState, mouse, layout.timeline, transport, engine.sampleRate(), mixer.trackCount());
 
-        aura::ui::BottomPanel::update(panelState, rollState, mouse, layout.mixer, layout.resizeHandle);
+        aura::ui::BottomPanel::update(panelState, rollState, mouse, layout.mixer, layout.resizeHandle,
+                                      layout.panelMinH, layout.panelMaxH);
         if (layout.mixerVisible) {
             const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer, panelState.collapsed);
             const std::size_t notesBefore = demoClip.notes().size();
@@ -344,7 +355,7 @@ int main() {
             panelState.resizing ||
             mouse.scrubbingTimeline;
 
-        renderer.render(window, snapshot, metronomeEnabled, mouse, &timelineState, &mixer,
+        renderer.render(window, snapshot, metronome.isEnabled(), mouse, &timelineState, &mixer,
                         &mixerState, &panelState, &rollState, &demoClip);
         window.endFrame();
 
