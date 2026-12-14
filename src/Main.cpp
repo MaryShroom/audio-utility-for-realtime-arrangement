@@ -46,7 +46,7 @@ int main() {
     std::vector<float> scratchL(kPeriodFrames, 0.0f);
     std::vector<float> scratchR(kPeriodFrames, 0.0f);
 
-    const AudioClipData clipDataA = AudioClipData::loadFromWavFile("test_a.wav");
+    const AudioClipData clipDataA = loadClipOrEmpty("test_a.wav");
     if (clipDataA.empty()) {
         std::cerr << "Failed to load test_a.wav or file is empty\n";
     } else {
