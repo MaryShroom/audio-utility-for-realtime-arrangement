@@ -1,5 +1,5 @@
 #include "ui/BottomPanel.hpp"
-
+#include "ui/Icons.hpp"
 #include "ui/PaintKit.hpp"
 
 #include <algorithm>
@@ -189,7 +189,9 @@ void BottomPanel::renderTabBar(
                 const RectPx tr = toggleButton(panel);
                 paint.fill(tr, strip, state.collapsed ? kTabIdle : theme::kPaper);
                 paint.outline(tr, strip, theme::kInk);
-                words.centred(state.collapsed ? "+" : "-", tr, strip, theme::kInk);
+                // Arrow points where the panel goes: down to tuck it away, up to bring it back.
+                drawChevronIcon(b, tr, viewportW, viewportH,
+                                state.collapsed ? ChevronDir::Up : ChevronDir::Down, theme::kInk);
             }
         });
 }

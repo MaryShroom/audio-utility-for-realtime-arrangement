@@ -9,84 +9,6 @@
 
 namespace aura::ui {
 
-namespace {
-
-void drawMetronomeIcon(
-    QuadBatch& batch,
-    RectPx slot,
-    bool active,
-    int viewportW,
-    int viewportH
-) noexcept {
-    if (slot.w <= 4.0f || slot.h <= 4.0f) return;
-
-    const float padX = std::max(4.0f, slot.w * 0.22f);
-    const float padY = std::max(5.0f, slot.h * 0.22f);
-    const RectPx clip{
-        slot.x + padX,
-        slot.y + padY,
-        std::max(1.0f, slot.w - 2.0f * padX),
-        std::max(1.0f, slot.h - 2.0f * padY)
-    };
-
-    const float cx = clip.x + clip.w * 0.5f;
-    const float bottomY = clip.y + clip.h;
-    const float topY = clip.y;
-
-    // Tapered metronome body (trapezoid clipped to slot inner box)
-    const float halfBase = std::max(4.0f, clip.w * 0.44f);
-    const float halfTop = std::max(2.0f, clip.w * 0.22f);
-    emitClippedTrianglePx(
-        batch,
-        cx - halfTop, topY,
-        cx + halfTop, topY,
-        cx + halfBase, bottomY,
-        clip,
-        viewportW, viewportH,
-        theme::kInk.r, theme::kInk.g, theme::kInk.b
-    );
-    emitClippedTrianglePx(
-        batch,
-        cx - halfTop, topY,
-        cx + halfBase, bottomY,
-        cx - halfBase, bottomY,
-        clip,
-        viewportW, viewportH,
-        theme::kInk.r, theme::kInk.g, theme::kInk.b
-    );
-
-    // Pendulum arm & bob in contrast color so it reads clearly against the body
-    const float armAngle = active ? -0.42f : 0.0f;
-    const float pivotX = cx;
-    const float pivotY = bottomY - 2.0f;
-    const float armLen = std::max(5.0f, clip.h * 0.85f);
-    const float tipX = pivotX + std::sin(armAngle) * armLen;
-    const float tipY = pivotY - std::cos(armAngle) * armLen;
-
-    const float fgR = active ? theme::kPaper.r : theme::kPaper.r;
-    const float fgG = active ? theme::kPaper.g : theme::kPaper.g;
-    const float fgB = active ? theme::kPaper.b : theme::kPaper.b;
-
-    emitClippedLinePx(
-        batch,
-        pivotX, pivotY,
-        tipX, tipY,
-        1.5f,
-        clip,
-        viewportW, viewportH,
-        fgR, fgG, fgB
-    );
-    addCirclePx(
-        batch,
-        tipX, tipY,
-        1.8f,
-        viewportW, viewportH,
-        fgR, fgG, fgB
-    );
-}
-
-} // namespace
-
 TransportButtonRects TransportIndicator::computeButtonRects(
     RectPx bounds,
     int viewportW,
@@ -141,41 +63,36 @@ void TransportIndicator::render(
     const float innerH = std::max(0.0f, bounds.h - 2.0f * pad);
     if (innerW <= 0.0f || innerH <= 0.0f) return;
 
-    // AuraUi-inspired light-paper top bar background and slot tones
+    // AuraUi-inspired light-paper top bar background
     addRectPx(batch, bounds, viewportW, viewportH, 0.97f, 0.97f, 0.96f);
 
-    // Play / Pause / Stop indicator blocks (matching drawTopBar order)
-    auto drawSlot = [&](RectPx rect, bool active, float ar, float ag, float ab) noexcept {
-        if (rect.w <= 0.0f || rect.h <= 0.0f) return;
-        if (active) {
-            addRectPx(batch, rect, viewportW, viewportH, ar, ag, ab);
-        } else {
-            addRectPx(batch, rect, viewportW, viewportH, 0.84f, 0.84f, 0.83f);
+    // Paper button with an ink outline. "Active" inverts it (ink fill, paper icon), the same
+    // language as the SNAP buttons. Returns the colour the icon should use.
+    auto drawButton = [&](RectPx rect, ColorRgb fill, ColorRgb icon) noexcept -> IconStyle {
+        if (rect.w > 0.0f && rect.h > 0.0f) {
+            addRectPx(batch, rect, viewportW, viewportH, fill.r, fill.g, fill.b);
+            emitRectOutlinePx(batch, rect, viewportW, viewportH, 1.0f,
+                              theme::kInk.r, theme::kInk.g, theme::kInk.b);
         }
-
-        emitRectOutlinePx(
-            batch,
-            rect,
-            viewportW,
-            viewportH,
-            1.0f,
-            theme::kInk.r,
-            theme::kInk.g,
-            theme::kInk.b
-        );
+        return IconStyle{icon};
+    };
+    auto buttonFor = [&](RectPx rect, bool active) noexcept -> IconStyle {
+        return active ? drawButton(rect, theme::kInk, theme::kPaper)
+                      : drawButton(rect, theme::kPaper, theme::kInk);
     };
 
-    drawSlot(buttons.play, snapshot.playing, 0.25f, 0.68f, 0.42f);
-    drawPlayIcon(batch, buttons.play, viewportW, viewportH);
-    drawSlot(buttons.pause, snapshot.paused, 0.82f, 0.68f, 0.24f);
-    drawPauseIcon(batch, buttons.pause, viewportW, viewportH);
+    drawPlayIcon(batch, buttons.play, viewportW, viewportH, buttonFor(buttons.play, snapshot.playing));
+    drawPauseIcon(batch, buttons.pause, viewportW, viewportH, buttonFor(buttons.pause, snapshot.paused));
 
+    // Stop is "lit" while idle. A solid black square at rest would be too heavy, so it sinks
+    // into a soft grey instead.
     const bool stopped = !snapshot.playing && !snapshot.paused;
-    drawSlot(buttons.stop, stopped, 0.62f, 0.62f, 0.60f);
-    drawStopIcon(batch, buttons.stop, viewportW, viewportH);
+    drawStopIcon(batch, buttons.stop, viewportW, viewportH,
+                 stopped ? drawButton(buttons.stop, theme::kGrid, theme::kInk)
+                         : drawButton(buttons.stop, theme::kPaper, theme::kInk));
 
-    drawSlot(buttons.metronome, metronomeEnabled, 0.28f, 0.56f, 0.84f);
-    drawMetronomeIcon(batch, buttons.metronome, metronomeEnabled, viewportW, viewportH);
+    drawMetronomeIcon(batch, buttons.metronome, viewportW, viewportH, metronomeEnabled,
+                      buttonFor(buttons.metronome, metronomeEnabled));
 }
 
 } // namespace aura::ui

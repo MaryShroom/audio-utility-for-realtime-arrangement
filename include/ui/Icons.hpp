@@ -1,39 +1,41 @@
 #pragma once
 
+#include "ui/AuraTheme.hpp"
 #include "ui/Layout2D.hpp"
 
 namespace aura::ui {
 
     class QuadBatch;
 
+    // Icons are drawn in one flat colour, centred in `slot`. The caller picks the colour so the
+    // same icon works on a paper button (ink icon) and on an active button (paper icon).
     struct IconStyle {
-        float r{0.12f};
-        float g{0.14f};
-        float b{0.16f};
+        float r{theme::kInk.r};
+        float g{theme::kInk.g};
+        float b{theme::kInk.b};
+
+        constexpr IconStyle() = default;
+        constexpr IconStyle(float r_, float g_, float b_) : r(r_), g(g_), b(b_) {}
+        constexpr IconStyle(ColorRgb c) : r(c.r), g(c.g), b(c.b) {}
     };
 
-    void drawPlayIcon(
-        QuadBatch& batch,
-        RectPx slot,
-        int viewportW,
-        int viewportH,
-        IconStyle style = {}
-    ) noexcept;
+    enum class ChevronDir { Up, Down, Left, Right };
 
-    void drawPauseIcon(
-        QuadBatch& batch,
-        RectPx slot,
-        int viewportW,
-        int viewportH,
-        IconStyle style = {}
-    ) noexcept;
+    void drawPlayIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                      IconStyle style = {}) noexcept;
 
-    void drawStopIcon(
-        QuadBatch& batch,
-        RectPx slot,
-        int viewportW,
-        int viewportH,
-        IconStyle style = {}
-    ) noexcept;
+    void drawPauseIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                       IconStyle style = {}) noexcept;
+
+    void drawStopIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                      IconStyle style = {}) noexcept;
+
+    // Line-art metronome. `swing` tilts the pendulum (used for the "on" state).
+    void drawMetronomeIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                           bool swing, IconStyle style = {}) noexcept;
+
+    // Open "V"-shaped arrow. Down = the panel will tuck away downward, Up = it will come back.
+    void drawChevronIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                         ChevronDir dir, IconStyle style = {}) noexcept;
 
 } // namespace aura::ui

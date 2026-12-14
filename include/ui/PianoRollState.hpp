@@ -15,6 +15,8 @@ struct PianoRollState {
 
     float scrollX{0.0f};      // pixels, 0 = beat 0 at the left edge
     float scrollY{770.0f};    // pixels from the top (pitch 127). 770 = (127-72)*14, so C5 is near the top
+    float targetScrollX{0.0f};      // must match scrollX
+    float targetScrollY{770.0f};    // must match scrollY
     float pxPerBeat{48.0f};   // zoom
     std::uint8_t snapIndex{1};
 

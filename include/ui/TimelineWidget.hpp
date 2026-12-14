@@ -35,6 +35,7 @@ public:
     static void update(
         TimelineState& state,
         const MouseInputState& mouse,
+        float dtSec,
         RectPx bounds,
         Transport& transport,
         unsigned int sampleRate,

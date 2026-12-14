@@ -1,7 +1,8 @@
 #include "ui/PianoRollWidget.hpp"
+#include "ui/PaintKit.hpp"
+#include "ui/SmoothScroll.hpp"
 
 #include "MidiClip.hpp"
-#include "ui/PaintKit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -185,6 +186,7 @@ bool isBlackKey(int pitch) noexcept {
 void PianoRollWidget::update(
     PianoRollState& s,
     const MouseInputState& m,
+    float dtSec,
     RectPx bounds,
     MidiClip& clip
 ) noexcept {
@@ -210,12 +212,19 @@ void PianoRollWidget::update(
             s.pxPerBeat = std::clamp(s.pxPerBeat * std::pow(1.15f, m.wheelY), kMinPxPerBeat, kMaxPxPerBeat);
             g = computeGeo(bounds, s.pxPerBeat);
             s.scrollX = static_cast<float>(anchorBeat * static_cast<double>(s.pxPerBeat)) - (anchorX - g.grid.x);
+            clampScroll(s, g);
+            s.targetScrollX = s.scrollX;   // zoom is instant, so the beat under the mouse stays put
         } else {
-            s.scrollY -= m.wheelY * kRowH * 3.0f;
-            s.scrollX += m.wheelX * 40.0f;
+            s.targetScrollY -= m.wheelY * scrollStep(kRowH * 3.0f, g.grid.h);
+            s.targetScrollX += m.wheelX * scrollStep(40.0f, g.grid.w);
         }
-        clampScroll(s, g);
     }
+
+    // Glide before the clicks below, so they hit what is about to be drawn.
+    s.targetScrollX = std::clamp(s.targetScrollX, 0.0f, g.maxScrollX);
+    s.targetScrollY = std::clamp(s.targetScrollY, 0.0f, g.maxScrollY);
+    glideTo(s.scrollX, s.targetScrollX, dtSec);
+    glideTo(s.scrollY, s.targetScrollY, dtSec);
 
     // ---- Delete key ----
     if (m.deletePressed && s.drag == Drag::None) deleteNote(s, clip, s.selected);
@@ -312,6 +321,7 @@ void PianoRollWidget::update(
                 if (range > 0.0f) {
                     s.scrollX = (m.x - s.grabOffsetPx - g.hbar.x) / range * g.maxScrollX;
                     clampScroll(s, g);
+                    s.targetScrollX = s.scrollX;
                 }
             } else if (s.drag == Drag::VScroll) {
                 const Thumb t = thumbFor(g.vbar.y, g.vbar.h, s.scrollY, g.maxScrollY, g.grid.h, kTotalH);
@@ -319,6 +329,7 @@ void PianoRollWidget::update(
                 if (range > 0.0f) {
                     s.scrollY = (m.y - s.grabOffsetPx - g.vbar.y) / range * g.maxScrollY;
                     clampScroll(s, g);
+                    s.targetScrollY = s.scrollY;
                 }
             }
 

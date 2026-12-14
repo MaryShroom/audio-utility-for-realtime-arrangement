@@ -30,6 +30,7 @@ struct MixerState {
     float dragStartY{0.0f};
     float dragStartVal{0.0f};
     float scrollPx{0.0f};
+    float targetScrollPx{0.0f};
     float scrollGrabOffset{0.0f};
     bool prevLeftDown{false};
 };
@@ -53,6 +54,7 @@ public:
     static void update(
         MixerState& state,
         const MouseInputState& mouse,
+        float dtSec,
         RectPx bounds,
         Mixer& mixer,
         AudioEngine& engine

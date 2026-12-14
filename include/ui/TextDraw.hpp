@@ -10,6 +10,8 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <unordered_map>
+#include <functional>
 
 namespace aura::ui {
 
@@ -134,6 +136,65 @@ inline std::string fitTextEllipsis(
     }
 
     return best;
+}
+
+inline const std::string& fitTextCached(
+    const FontAtlas& font,
+    std::string_view text,
+    float maxWidthPx,
+    EllipsisMode mode = EllipsisMode::End
+) {
+    struct Key {
+        const FontAtlas* font;
+        float fontPx;
+        float maxWidth;
+        EllipsisMode mode;
+        std::string text;
+    };
+    // Looks like Key, but borrows the text, so looking something up copies nothing.
+    struct KeyView {
+        const FontAtlas* font;
+        float fontPx;
+        float maxWidth;
+        EllipsisMode mode;
+        std::string_view text;
+    };
+    struct Hash {
+        using is_transparent = void;
+        std::size_t operator()(const KeyView& k) const noexcept {
+            std::size_t h = std::hash<std::string_view>{}(k.text);
+            h = h * 31 + std::hash<const FontAtlas*>{}(k.font);
+            h = h * 31 + std::hash<float>{}(k.fontPx);
+            h = h * 31 + std::hash<float>{}(k.maxWidth);
+            return h * 31 + static_cast<std::size_t>(k.mode);
+        }
+        std::size_t operator()(const Key& k) const noexcept {
+            return (*this)(KeyView{k.font, k.fontPx, k.maxWidth, k.mode, k.text});
+        }
+    };
+    struct Equal {
+        using is_transparent = void;
+        static bool same(const KeyView& x, const KeyView& y) noexcept {
+            return x.font == y.font && x.fontPx == y.fontPx && x.maxWidth == y.maxWidth &&
+            x.mode == y.mode && x.text == y.text;
+        }
+        static KeyView view(const Key& k) noexcept { return {k.font, k.fontPx, k.maxWidth, k.mode, k.text}; }
+        bool operator()(const Key& a, const Key& b) const noexcept { return same(view(a), view(b)); }
+        bool operator()(const KeyView& a, const Key& b) const noexcept { return same(a, view(b)); }
+        bool operator()(const Key& a, const KeyView& b) const noexcept { return same(view(a), b); }
+    };
+
+    constexpr std::size_t kMaxEntries = 512;
+    static std::unordered_map<Key, std::string, Hash, Equal> cache;
+
+    const KeyView wanted{&font, font.pixelHeight(), maxWidthPx, mode, text};
+    if (const auto it = cache.find(wanted); it != cache.end()) return it->second;
+
+    if (cache.size() >= kMaxEntries) cache.clear();   // old names and widths pile up otherwise
+    const auto added = cache.emplace(
+        Key{&font, font.pixelHeight(), maxWidthPx, mode, std::string(text)},
+                                     fitTextEllipsis(font, text, maxWidthPx, mode));
+    return added.first->second;
 }
 
 } // namespace aura::ui

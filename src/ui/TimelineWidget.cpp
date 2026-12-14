@@ -19,6 +19,7 @@
 #include "ui/QuadBatch.hpp"
 #include "ui/TextDraw.hpp"
 #include "ui/AuraTheme.hpp"
+#include "ui/SmoothScroll.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -234,19 +235,23 @@ void drawWaveform(
 void TimelineWidget::update(
     TimelineState& s,
     const MouseInputState& m,
+    float dtSec,
     RectPx bounds,
     Transport& transport,
     unsigned int sampleRate,
     std::size_t trackCount
 ) noexcept {
     const Geo g = computeGeo(bounds, trackCount);
-    s.scrollX = std::clamp(s.scrollX, 0.0f, g.maxScrollX);
-    s.scrollY = std::clamp(s.scrollY, 0.0f, g.maxScrollY);
+    s.targetScrollX = std::clamp(s.targetScrollX, 0.0f, g.maxScrollX);
+    s.targetScrollY = std::clamp(s.targetScrollY, 0.0f, g.maxScrollY);
 
     // Mouse wheel over the lanes: wheel scrolls up/down, shift + wheel scrolls left/right
     if (pointInRect(g.outer, m.x, m.y)) {
-        s.scrollY = std::clamp(s.scrollY - m.wheelY * kWheelStepY, 0.0f, g.maxScrollY);
-        s.scrollX = std::clamp(s.scrollX + m.wheelX * kWheelStepX, 0.0f, g.maxScrollX);
+        // A notch moves at most a quarter of what is visible, so small windows don't jump.
+        const float stepX = scrollStep(kWheelStepX, g.lanes.w);
+        const float stepY = scrollStep(kWheelStepY, g.lanes.h);
+        s.targetScrollY = std::clamp(s.targetScrollY - m.wheelY * stepY, 0.0f, g.maxScrollY);
+        s.targetScrollX = std::clamp(s.targetScrollX + m.wheelX * stepX, 0.0f, g.maxScrollX);
     }
 
     // What did the click land on?
@@ -278,17 +283,22 @@ void TimelineWidget::update(
             const float range = g.vbar.h - t.len;
             if (range > 0.0f) {
                 s.scrollY = std::clamp((m.y - g.vbar.y - s.grabOffset) / range * g.maxScrollY, 0.0f, g.maxScrollY);
+                s.targetScrollY = s.scrollY;
             }
         } else if (s.drag == Drag::HScroll && g.maxScrollX > 0.0f) {
             const Thumb t = thumbFor(g.hbar.x, g.hbar.w, s.scrollX, g.maxScrollX, g.lanes.w, g.totalW);
             const float range = g.hbar.w - t.len;
             if (range > 0.0f) {
                 s.scrollX = std::clamp((m.x - g.hbar.x - s.grabOffset) / range * g.maxScrollX, 0.0f, g.maxScrollX);
+                s.targetScrollX = s.scrollX;
             }
         }
     }
 
     if (!m.leftDown) s.drag = Drag::None;
+
+    glideTo(s.scrollX, s.targetScrollX, dtSec);
+    glideTo(s.scrollY, s.targetScrollY, dtSec);
 }
 
 // ---- Drawing ----
@@ -449,7 +459,7 @@ void TimelineWidget::render(
                 constexpr float kHeadPadRight = 8.0f;
                 const float textX = g.heads.x + kHeadPadLeft;
                 const float availW = std::max(0.0f, kHeadW - kHeadPadLeft - kHeadPadRight);
-                const std::string fittedTrackName = fitTextEllipsis(
+                const std::string fittedTrackName = fitTextCached(
                     font,
                     mixer->trackAt(i).track->name(),
                     availW,

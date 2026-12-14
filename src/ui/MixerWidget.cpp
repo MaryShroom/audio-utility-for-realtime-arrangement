@@ -3,6 +3,7 @@
 #include "ui/Layout2D.hpp"
 #include "ui/AuraTheme.hpp"
 #include "ui/TextDraw.hpp"
+#include "ui/SmoothScroll.hpp"
 
 #include "Mixer.hpp"
 #include "AudioEngine.hpp"
@@ -48,7 +49,7 @@ void drawCenteredText(
 ) noexcept {
     if (!text || text[0] == '\0' || box.w <= 0.0f || box.h <= 0.0f) return;
     const float maxW = std::max(0.0f, box.w - 8.0f);
-    const std::string fitted = fitTextEllipsis(font, text, maxW, EllipsisMode::Middle);
+    const std::string fitted = fitTextCached(font, text, maxW, EllipsisMode::Middle);
     if (fitted.empty()) return;
 
     const float textW = font.measureTextWidth(fitted.c_str());
@@ -714,6 +715,7 @@ void MixerWidget::render(
 void MixerWidget::update(
     MixerState& state,
     const MouseInputState& mouse,
+    float dtSec,
     RectPx bounds,
     Mixer& mixer,
     AudioEngine& engine
@@ -738,18 +740,21 @@ void MixerWidget::update(
     MixerScrollLayout scroll = computeMixerScrollLayout(bounds, tracksW, visibleTracks, state.scrollPx);
     state.scrollPx = std::clamp(state.scrollPx, 0.0f, scroll.maxScrollPx);
 
+    state.targetScrollPx = std::clamp(state.targetScrollPx, 0.0f, scroll.maxScrollPx);
+
     // Wheel scrolling when hovering over the mixer region
     if (scroll.visible && state.drag == MixerState::Drag::None && pointInRect(bounds, mouse.x, mouse.y)) {
         const float wheelSteps = (std::fabs(mouse.wheelX) > 0.0f) ? -mouse.wheelX : -mouse.wheelY;
         if (std::fabs(wheelSteps) > 0.0f) {
-            state.scrollPx = std::clamp(
-                state.scrollPx + wheelSteps * (theme::kStripW * 0.5f),
-                0.0f,
-                scroll.maxScrollPx
-            );
-            scroll = computeMixerScrollLayout(bounds, tracksW, visibleTracks, state.scrollPx);
+            state.targetScrollPx = std::clamp(
+                state.targetScrollPx + wheelSteps * scrollStep(theme::kStripW * 0.5f, tracksW),
+                                              0.0f, scroll.maxScrollPx);
         }
     }
+
+    // Glide here, before the hit tests below, several of which return early.
+    glideTo(state.scrollPx, state.targetScrollPx, dtSec);
+    scroll = computeMixerScrollLayout(bounds, tracksW, visibleTracks, state.scrollPx);
 
     const float stripBottomLimit = scroll.visible
         ? std::max(bounds.y, scroll.barRect.y - 3.0f)
@@ -841,6 +846,7 @@ void MixerWidget::update(
             const float desiredThumbX = mouse.x - scroll.barRect.x - state.scrollGrabOffset;
             const float ratio = std::clamp(desiredThumbX / travelW, 0.0f, 1.0f);
             state.scrollPx = ratio * scroll.maxScrollPx;
+            state.targetScrollPx = state.scrollPx;
         }
     }
     else if (state.drag == MixerState::Drag::TrackFader && hasFader && state.activeTrack < mixer.trackCount()) {

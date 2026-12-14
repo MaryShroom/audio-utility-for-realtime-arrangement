@@ -325,7 +325,7 @@ int main() {
 
         // Ruler scrubbing, scrollbars and mouse wheel
         aura::ui::TimelineWidget::update(
-            timelineState, mouse, layout.timeline, transport, engine.sampleRate(), mixer.trackCount());
+            timelineState, mouse, dtSec, layout.timeline, transport, engine.sampleRate(), mixer.trackCount());
 
         aura::ui::SidePanel::update(
             leftPanelState, mouse, layout.leftPanel, layout.leftResizeHandle,
@@ -342,14 +342,14 @@ int main() {
             const bool draggingBefore = (rollState.drag != aura::ui::PianoRollState::Drag::None);
             if (!panelState.collapsed && content.h > 0.0f) {
                 if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
-                    aura::ui::PianoRollWidget::update(rollState, mouse, content, demoClip);
+                    aura::ui::PianoRollWidget::update(rollState, mouse, dtSec, content, demoClip);
                     if (demoClip.notes().size() != notesBefore ||
                         draggingBefore ||
                         rollState.drag != aura::ui::PianoRollState::Drag::None) {
                         demoClipBridge.publish(demoClip);
                     }
                 } else {
-                    aura::ui::MixerWidget::update(mixerState, mouse, content, mixer, engine);
+                    aura::ui::MixerWidget::update(mixerState, mouse, dtSec, content, mixer, engine);
                 }
             }
         }

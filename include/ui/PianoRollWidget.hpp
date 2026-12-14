@@ -41,6 +41,7 @@ public:
     static void update(
         PianoRollState& state,
         const MouseInputState& mouse,
+        float dtSec,
         RectPx bounds,
         MidiClip& clip
     ) noexcept;
