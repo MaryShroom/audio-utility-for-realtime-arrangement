@@ -31,6 +31,8 @@ struct MainLayout {
     RectPx timeline{};
     RectPx mixer{};
     bool mixerVisible{true};
+    RectPx resizeHandle{};
+    bool collapsed{false};
 };
 
 [[nodiscard]] inline RectPx sanitizeRectPx(RectPx r, int viewportW, int viewportH) noexcept {
@@ -158,12 +160,14 @@ inline void addRectPx(
     batch.addQuad(ndc.left, ndc.bottom, ndc.right, ndc.top, r, g, b);
 }
 
-// Computes non-overlapping top transport, flexible timeline, and bottom mixer regions.
-// Collapses the mixer strip automatically when viewport height is too tight.
+// Computes non-overlapping top transport, flexible timeline, resize handle, and bottom panel regions.
+// Supports user-resized panel height and collapsing down to the tab bar strip.
 [[nodiscard]] inline MainLayout computeMainLayout(
     int viewportW,
     int viewportH,
-    bool allowMixer = true
+    bool allowMixer = true,
+    float preferredPanelH = 0.0f,
+    bool panelCollapsed = false
 ) noexcept {
     MainLayout out{};
     if (viewportW <= 0 || viewportH <= 0) return out;
@@ -173,11 +177,13 @@ inline void addRectPx(
 
     constexpr float kPad = 8.0f;
     constexpr float kGap = 6.0f;
+    constexpr float kHandleH = 6.0f;
+    constexpr float kCollapsedH = 22.0f;
     constexpr float kTransportH = 48.0f;
-    constexpr float kMinTimelineH = 120.0f;
-    constexpr float kPreferredMixerH = 242.0f;
-    constexpr float kMinMixerH = 152.0f;
-    constexpr float kMixerShare = 0.34f;
+    constexpr float kMinTimelineH = 88.0f;
+    constexpr float kPreferredPanelDefaultH = 242.0f;
+    constexpr float kMinExpandedPanelH = 156.0f;
+    constexpr float kPanelShare = 0.34f;
 
     const float innerW = std::max(0.0f, w - 2.0f * kPad);
     const float maxContentH = std::max(0.0f, h - 2.0f * kPad);
@@ -188,26 +194,40 @@ inline void addRectPx(
     const float belowTransportY = kPad + transportH + kGap;
     const float remainingH = std::max(0.0f, (h - kPad) - belowTransportY);
 
-    float mixerH = 0.0f;
-    if (allowMixer && remainingH >= (kMinTimelineH + kGap + kMinMixerH)) {
-        const float maxAllowedMixerH = std::min(kPreferredMixerH, remainingH - kMinTimelineH - kGap);
-        mixerH = std::clamp(remainingH * kMixerShare, kMinMixerH, maxAllowedMixerH);
+    out.collapsed = panelCollapsed;
+
+    if (allowMixer && panelCollapsed && remainingH >= (kMinTimelineH + kGap + kCollapsedH)) {
+        const float panelH = kCollapsedH;
+        const float timelineH = std::max(0.0f, remainingH - panelH - kGap);
+        out.timeline = snapRectPx(RectPx{kPad, belowTransportY, innerW, timelineH}, viewportW, viewportH);
+        out.mixer = snapRectPx(RectPx{kPad, belowTransportY + timelineH + kGap, innerW, panelH}, viewportW, viewportH);
         out.mixerVisible = true;
-    } else {
-        out.mixerVisible = false;
+        return out;
     }
 
-    const float timelineH = out.mixerVisible
-    ? std::max(0.0f, remainingH - mixerH - kGap)
-    : remainingH;
+    const float minNeededForExpanded = kMinTimelineH + kGap + kHandleH + kMinExpandedPanelH;
+    if (allowMixer && remainingH >= minNeededForExpanded) {
+        const float maxAllowedPanelH = std::max(
+            kMinExpandedPanelH,
+            remainingH - kMinTimelineH - kGap - kHandleH
+        );
+        const float desiredH = (preferredPanelH > 0.0f)
+            ? preferredPanelH
+            : std::min(kPreferredPanelDefaultH, std::max(kMinExpandedPanelH, remainingH * kPanelShare));
+        const float panelH = std::clamp(desiredH, kMinExpandedPanelH, maxAllowedPanelH);
+        const float timelineH = std::max(0.0f, remainingH - panelH - kHandleH - kGap);
 
-    out.timeline = snapRectPx(RectPx{kPad, belowTransportY, innerW, timelineH}, viewportW, viewportH);
-
-    if (out.mixerVisible) {
-        const float mixerY = belowTransportY + timelineH + kGap;
-        out.mixer = snapRectPx(RectPx{kPad, mixerY, innerW, mixerH}, viewportW, viewportH);
+        out.timeline = snapRectPx(RectPx{kPad, belowTransportY, innerW, timelineH}, viewportW, viewportH);
+        const float handleY = belowTransportY + timelineH + kGap;
+        out.resizeHandle = snapRectPx(RectPx{kPad, handleY, innerW, kHandleH}, viewportW, viewportH);
+        const float panelY = handleY + kHandleH;
+        out.mixer = snapRectPx(RectPx{kPad, panelY, innerW, panelH}, viewportW, viewportH);
+        out.mixerVisible = true;
+        return out;
     }
 
+    out.timeline = snapRectPx(RectPx{kPad, belowTransportY, innerW, remainingH}, viewportW, viewportH);
+    out.mixerVisible = false;
     return out;
 }
 

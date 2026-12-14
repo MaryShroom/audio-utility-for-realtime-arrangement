@@ -161,7 +161,15 @@ void UiRenderer::render(
     glViewport(0, 0, w, h);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    const MainLayout layout = computeMainLayout(w, h, /*allowMixer=*/true);
+    const float preferredPanelH = (panelState != nullptr) ? panelState->customHeightPx : 0.0f;
+    const bool panelCollapsed = (panelState != nullptr) ? panelState->collapsed : false;
+    const MainLayout layout = computeMainLayout(
+        w,
+        h,
+        /*allowMixer=*/true,
+        preferredPanelH,
+        panelCollapsed
+    );
 
     if (!fontBakeAttempted_) {
         fontBakeAttempted_ = true;
@@ -270,29 +278,61 @@ void UiRenderer::render(
         scissorFn
     );
 
+    if (layout.resizeHandle.w > 0.0f && layout.resizeHandle.h > 0.0f) {
+        const bool isResizing = (panelState != nullptr) && panelState->resizing;
+        const bool isHovered = pointInRect(layout.resizeHandle, mouse.x, mouse.y);
+        const bool activeHandle = isResizing || isHovered;
+
+        quadBatch_.begin();
+        const ColorRgb fillCol = activeHandle ? theme::kInk : theme::kPaper;
+        const ColorRgb lineCol = activeHandle ? theme::kPaper : theme::kShade;
+        addRectPx(
+            quadBatch_,
+            layout.resizeHandle,
+            w,
+            h,
+            fillCol.r,
+            fillCol.g,
+            fillCol.b
+        );
+        const float cy = std::floor(layout.resizeHandle.y + layout.resizeHandle.h * 0.5f);
+        addRectPx(
+            quadBatch_,
+            RectPx{layout.resizeHandle.x, cy, layout.resizeHandle.w, 1.0f},
+            w,
+            h,
+            lineCol.r,
+            lineCol.g,
+            lineCol.b
+        );
+        quadBatch_.flush();
+    }
+
     // Bottom panel: tab strip, then either the mixer or the piano roll
     if (layout.mixerVisible) {
         static const BottomPanelState kDefaultPanel{};
         static const PianoRollState kDefaultRoll{};
         const BottomPanelState& panel = (panelState != nullptr) ? *panelState : kDefaultPanel;
         const PianoRollState& roll = (rollState != nullptr) ? *rollState : kDefaultRoll;
-        const RectPx content = BottomPanel::contentRect(layout.mixer);
+        const RectPx content = BottomPanel::contentRect(layout.mixer, panel.collapsed);
 
         bottomPanel_.renderTabBar(
             quadBatch_, panel, roll, fontAtlas_, glyphScratch_, layout.mixer, w, h,
             enableFn, disableFn, scissorFn);
 
-        if (panel.tab == BottomPanelState::Tab::PianoRoll && rollClip != nullptr) {
-            const double playheadBeats =
+        if (!panel.collapsed && content.h > 0.0f) {
+            if (panel.tab == BottomPanelState::Tab::PianoRoll && rollClip != nullptr) {
+                const double playheadBeats =
                 snapshot.songPosBeats - rollClip->clipStartBeat() + rollClip->clipOffsetBeats();
-            pianoRollWidget_.render(
-                quadBatch_, roll, *rollClip, playheadBeats, snapshot.beatsPerBar,
-                fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
-        } else {
-            const float mixerScrollPx = (mixerState != nullptr) ? mixerState->scrollPx : 0.0f;
-            mixerWidget_.render(
-                quadBatch_, snapshot, fontAtlas_, glyphScratch_, content, w, h,
-                enableFn, disableFn, scissorFn, mixerScrollPx);
+                pianoRollWidget_.render(
+                    quadBatch_, roll, *rollClip, playheadBeats, snapshot.beatsPerBar,
+                    fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
+            } else {
+                const float mixerScrollPx = (mixerState != nullptr) ? mixerState->scrollPx : 0.0f;
+                mixerWidget_.render(
+                    quadBatch_, snapshot, fontAtlas_, glyphScratch_, content, w, h,
+                    enableFn, disableFn, scissorFn, mixerScrollPx);
+            }
         }
     }
 

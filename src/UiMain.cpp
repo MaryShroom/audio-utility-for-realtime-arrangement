@@ -223,6 +223,10 @@ int main() {
         return 1;
     }
 
+    SDL_Cursor* const defaultCursor = SDL_GetCursor();
+    SDL_Cursor* const resizeCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZENS);
+    bool usingResizeCursor = false;
+
     constexpr std::uint64_t kInputHoldMs = 350u;
     constexpr int kIdlePollTimeoutMs = 33;
 
@@ -263,7 +267,9 @@ int main() {
         const aura::ui::MainLayout layout = aura::ui::computeMainLayout(
             std::max(1, window.drawableWidth()),
             std::max(1, window.drawableHeight()),
-            true
+            true,
+            panelState.customHeightPx,
+            panelState.collapsed
         );
 
         const aura::ui::TransportButtonRects transportButtons =
@@ -287,20 +293,22 @@ int main() {
         aura::ui::TimelineWidget::update(
             timelineState, mouse, layout.timeline, transport, engine.sampleRate(), mixer.trackCount());
 
-        aura::ui::BottomPanel::update(panelState, rollState, mouse, layout.mixer);
+        aura::ui::BottomPanel::update(panelState, rollState, mouse, layout.mixer, layout.resizeHandle);
         if (layout.mixerVisible) {
-            const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer);
+            const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer, panelState.collapsed);
             const std::size_t notesBefore = demoClip.notes().size();
             const bool draggingBefore = (rollState.drag != aura::ui::PianoRollState::Drag::None);
-            if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
-                aura::ui::PianoRollWidget::update(rollState, mouse, content, demoClip);
-                if (demoClip.notes().size() != notesBefore ||
-                    draggingBefore ||
-                    rollState.drag != aura::ui::PianoRollState::Drag::None) {
-                    demoClipBridge.publish(demoClip);
+            if (!panelState.collapsed && content.h > 0.0f) {
+                if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
+                    aura::ui::PianoRollWidget::update(rollState, mouse, content, demoClip);
+                    if (demoClip.notes().size() != notesBefore ||
+                        draggingBefore ||
+                        rollState.drag != aura::ui::PianoRollState::Drag::None) {
+                        demoClipBridge.publish(demoClip);
+                    }
+                } else {
+                    aura::ui::MixerWidget::update(mixerState, mouse, content, mixer, engine);
                 }
-            } else {
-                aura::ui::MixerWidget::update(mixerState, mouse, content, mixer, engine);
             }
         }
 
@@ -329,11 +337,23 @@ int main() {
             (timelineState.drag != aura::ui::TimelineState::Drag::None) ||
             (mixerState.drag != aura::ui::MixerState::Drag::None) ||
             (rollState.drag != aura::ui::PianoRollState::Drag::None) ||
+            panelState.resizing ||
             mouse.scrubbingTimeline;
 
         renderer.render(window, snapshot, mouse, &timelineState, &mixer, &mixerState,
                         &panelState, &rollState, &demoClip);
         window.endFrame();
+
+        const bool overResizeHandle =
+        (layout.resizeHandle.w > 0.0f) &&
+        (layout.resizeHandle.h > 0.0f) &&
+        aura::ui::pointInRect(layout.resizeHandle, mouse.x, mouse.y);
+        const bool wantResizeCursor = panelState.resizing || overResizeHandle;
+
+        if (resizeCursor != nullptr && wantResizeCursor != usingResizeCursor) {
+            SDL_SetCursor(wantResizeCursor ? resizeCursor : defaultCursor);
+            usingResizeCursor = wantResizeCursor;
+        }
 
         const std::uint64_t nowAfterRenderMs = SDL_GetTicks64();
         const bool keepHighFps =
@@ -353,5 +373,9 @@ int main() {
     engine.stop();
     engine.setMixer(nullptr);
     engine.setTransport(nullptr);
+
+    if (usingResizeCursor && defaultCursor != nullptr) SDL_SetCursor(defaultCursor);
+    if (resizeCursor != nullptr) SDL_FreeCursor(resizeCursor);
+
     return 0;
 }

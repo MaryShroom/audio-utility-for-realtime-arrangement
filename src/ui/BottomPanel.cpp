@@ -2,6 +2,9 @@
 
 #include "ui/PaintKit.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 namespace aura::ui {
 namespace {
 
@@ -9,6 +12,7 @@ using namespace paintkit;
 
 constexpr float kMixerTabW = 96.0f;
 constexpr float kRollTabW = 120.0f;
+constexpr float kToggleBtnW = 24.0f;
 constexpr float kSnapBtnW = 40.0f;
 constexpr float kSnapGap = 4.0f;
 constexpr float kRightPad = 6.0f;
@@ -22,15 +26,31 @@ RectPx tabRect(RectPx panel, int index) noexcept {
     return RectPx{x, panel.y, w, BottomPanel::kTabH};
 }
 
-// Snap buttons exist only if the strip is wide enough for tabs + buttons.
-bool snapFits(RectPx panel) noexcept {
-    const float need = kMixerTabW + kRollTabW + 3.0f * kSnapBtnW + 2.0f * kSnapGap + kRightPad + 70.0f;
+bool toggleFits(RectPx panel) noexcept {
+    return panel.w >= (kMixerTabW + kRollTabW + kToggleBtnW + kRightPad + 16.0f);
+}
+
+RectPx toggleButton(RectPx panel) noexcept {
+    return RectPx{
+        panel.x + panel.w - kRightPad - kToggleBtnW,
+        panel.y + 2.0f,
+        kToggleBtnW,
+        BottomPanel::kTabH - 4.0f
+    };
+}
+
+// Snap buttons exist only if the strip is wide enough for tabs, toggle, and buttons.
+bool snapFits(RectPx panel, bool collapsed) noexcept {
+    if (collapsed) return false;
+    const float reservedToggle = toggleFits(panel) ? (kToggleBtnW + kSnapGap) : 0.0f;
+    const float need = kMixerTabW + kRollTabW + 3.0f * kSnapBtnW + 2.0f * kSnapGap + reservedToggle + kRightPad + 70.0f;
     return panel.w >= need;
 }
 
 RectPx snapButton(RectPx panel, int i) noexcept {
+    const float reservedToggle = toggleFits(panel) ? (kToggleBtnW + kSnapGap) : 0.0f;
     const float total = 3.0f * kSnapBtnW + 2.0f * kSnapGap;
-    const float startX = panel.x + panel.w - kRightPad - total;
+    const float startX = panel.x + panel.w - kRightPad - reservedToggle - total;
     return RectPx{startX + static_cast<float>(i) * (kSnapBtnW + kSnapGap), panel.y + 2.0f, kSnapBtnW, BottomPanel::kTabH - 4.0f};
 }
 
@@ -48,19 +68,50 @@ void BottomPanel::update(
     BottomPanelState& state,
     PianoRollState& roll,
     const MouseInputState& mouse,
-    RectPx panel
+    RectPx panel,
+    RectPx resizeHandle
 ) noexcept {
+    if (state.resizing) {
+        if (!mouse.leftDown || mouse.leftReleased) {
+            state.resizing = false;
+        } else {
+            // Dragging the handle upward decreases mouse.y and increases panel height.
+            const float deltaY = state.resizeStartY - mouse.y;
+            state.customHeightPx = std::max(kTabH, state.resizeStartHeight + deltaY);
+        }
+        return;
+    }
+
     if (!mouse.leftPressed) return;
+
+    if (resizeHandle.w > 0.0f && resizeHandle.h > 0.0f &&
+        pointInRect(resizeHandle, mouse.x, mouse.y)) {
+        if (state.collapsed) state.collapsed = false;
+
+        state.resizing = true;
+        state.resizeStartY = mouse.y;
+        state.resizeStartHeight = (state.customHeightPx > 0.0f) ? state.customHeightPx : panel.h;
+        return;
+    }
+
+    if (toggleFits(panel) && pointInRect(toggleButton(panel), mouse.x, mouse.y)) {
+        state.collapsed = !state.collapsed;
+        return;
+    }
 
     if (pointInRect(tabRect(panel, 0), mouse.x, mouse.y)) {
         state.tab = BottomPanelState::Tab::Mixer;
+        state.collapsed = false;
         return;
     }
+
     if (pointInRect(tabRect(panel, 1), mouse.x, mouse.y)) {
         state.tab = BottomPanelState::Tab::PianoRoll;
+        state.collapsed = false;
         return;
     }
-    if (state.tab == BottomPanelState::Tab::PianoRoll && snapFits(panel)) {
+
+    if (state.tab == BottomPanelState::Tab::PianoRoll && snapFits(panel, state.collapsed)) {
         for (int i = 0; i < 3; ++i) {
             if (pointInRect(snapButton(panel, i), mouse.x, mouse.y)) {
                 roll.snapIndex = static_cast<std::uint8_t>(i);
@@ -97,7 +148,7 @@ void BottomPanel::renderTabBar(
             const bool rollActive = (state.tab == BottomPanelState::Tab::PianoRoll);
             const char* names[2] = {"MIXER", "PIANO ROLL"};
             for (int i = 0; i < 2; ++i) {
-                const bool active = (i == 0) != rollActive;
+                const bool active = !state.collapsed && ((i == 0) != rollActive);
                 const RectPx r = tabRect(panel, i);
                 paint.fill(r, strip, active ? theme::kPaper : kTabIdle);
                 paint.outline(r, strip, theme::kInk);
@@ -106,11 +157,14 @@ void BottomPanel::renderTabBar(
 
             // The line under the strip belongs to the content panel's outline, except under the
             // active tab where we open a gap so the tab looks joined to the panel.
-            const RectPx act = tabRect(panel, rollActive ? 1 : 0);
             paint.hLine(strip.x, strip.y + kTabH - 1.0f, strip.w, strip, theme::kInk);
-            paint.fill(RectPx{act.x + 1.0f, strip.y + kTabH - 1.0f, act.w - 2.0f, 1.0f}, strip, theme::kPaper);
 
-            if (rollActive && snapFits(panel)) {
+            if (!state.collapsed) {
+                const RectPx act = tabRect(panel, rollActive ? 1 : 0);
+                paint.fill(RectPx{act.x + 1.0f, strip.y + kTabH - 1.0f, act.w - 2.0f, 1.0f}, strip, theme::kPaper);
+            }
+
+            if (snapFits(panel, state.collapsed) && rollActive) {
                 const RectPx first = snapButton(panel, 0);
                 const float labelW = font.measureTextWidth("SNAP");
                 words.text(
@@ -124,6 +178,14 @@ void BottomPanel::renderTabBar(
                     paint.outline(r, strip, theme::kInk);
                     words.centred(snapLabel(i), r, strip, on ? theme::kPaper : theme::kInk);
                 }
+            }
+
+
+            if (toggleFits(panel)) {
+                const RectPx tr = toggleButton(panel);
+                paint.fill(tr, strip, state.collapsed ? kTabIdle : theme::kPaper);
+                paint.outline(tr, strip, theme::kInk);
+                words.centred(state.collapsed ? "+" : "-", tr, strip, theme::kInk);
             }
         });
 }
