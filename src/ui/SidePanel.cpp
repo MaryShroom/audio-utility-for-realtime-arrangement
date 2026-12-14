@@ -58,7 +58,13 @@ void SidePanel::update(
 
     if (resizeHandle.w > 0.0f && resizeHandle.h > 0.0f &&
         pointInRect(resizeHandle, mouse.x, mouse.y)) {
+        if (mouse.leftDoubleClicked) {
+            state.collapsed = true;
+            return;
+        }
+
         if (state.collapsed) state.collapsed = false;
+
         state.resizing = true;
         state.resizeStartX = mouse.x;
         state.resizeStartWidth = panel.w;

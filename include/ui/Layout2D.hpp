@@ -214,7 +214,7 @@ inline void addRectPx(
     constexpr float kMinExpandedSideW = 120.0f;
     constexpr float kPreferredSideDefaultW = 170.0f;
     constexpr float kSideShare = 0.18f;
-    constexpr float kMinTimelineW = 200.0f;
+    constexpr float kMinTimelineW = 400.0f;
 
     const float innerW = std::max(0.0f, w - 2.0f * kPad);
     const float maxContentH = std::max(0.0f, h - 2.0f * kPad);
@@ -802,6 +802,7 @@ struct MouseInputState {
     bool rightPressed{false};   // right button went down this frame
     bool deletePressed{false};  // Delete/Backspace went down this frame
     bool ctrlHeld{false};       // Ctrl currently held
+    bool leftDoubleClicked{false};
 };
 
 // Converts a mouse X inside `scrubRect` into a beat position clamped to [0, maxBeats].

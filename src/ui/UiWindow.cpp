@@ -79,6 +79,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.wheelY = 0.0f;
     mouse_.rightPressed = false;
     mouse_.deletePressed = false;
+    mouse_.leftDoubleClicked = false;
 
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
@@ -118,18 +119,16 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     }
                     if (ev.button.button == SDL_BUTTON_LEFT) {
                         updateMousePos(ev.button.x, ev.button.y);
-                        if (!mouse_.leftDown) {
-                            mouse_.leftPressed = true;
-                        }
+                        if (!mouse_.leftDown) mouse_.leftPressed = true;
+                        if (ev.button.clicks == 2) mouse_.leftDoubleClicked = true;
                         mouse_.leftDown = true;
                     }
                     break;
                 case SDL_MOUSEBUTTONUP:
                     if (ev.button.button == SDL_BUTTON_LEFT) {
                         updateMousePos(ev.button.x, ev.button.y);
-                        if (mouse_.leftDown) {
-                            mouse_.leftReleased = true;
-                        }
+                        if (mouse_.leftDown) mouse_.leftReleased = true;
+
                         mouse_.leftDown = false;
                         mouse_.scrubbingTimeline = false;
                     }

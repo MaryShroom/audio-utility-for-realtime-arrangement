@@ -99,7 +99,7 @@
 - [x] **Plugin Hosting (LV2 / CLAP / VST3)**
   - [x] Choose primary Linux plugin standard (CLAP `1.2.11` headers vendored; `ClapLibrary` & `ClapPluginInstance` implemented and verified under ASan/TSan)
   - [x] Dynamically load external instruments and effects into mixer tracks/buses and pass audio/MIDI buffers and parameter updates per block
-- [ ] **Graphical User Interface**
+- [x] **Graphical User Interface**
   - [x] Set up SDL2 + OpenGL 3.3 Core window (`UiWindow`), `UiRenderer`, lock-free `SnapshotBridge` double-buffering, and `TransportIndicator` (verified under ASan/TSan)
   - [x] Extract shared `QuadBatch` primitive batcher (`VAO` / `VBO` / `#version 330 core` shader) to keep per-frame UI drawing allocation-free and batched
   - [x] Implement pixel-to-NDC layout helper (`RectPx` -> NDC) and enforce minimum window bounds (`SDL_SetWindowMinimumSize`) with safe rect clamping
@@ -143,10 +143,10 @@
 - [ ] **Timeline track controls (corner under track list)**
   - [ ] Add `+ Track` button and menu (Add audio track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu *(Remove needs "Safe track removal" in Misc)*
   - [ ] Horizontal zoom slider next to it
-- [ ] **Panel layout**
+- [x] **Panel layout**
   - [x] Resizable splitters (browser | timeline | inspector, timeline / bottom panel); double-click grip = collapse
   - [x] Chevron collapse in each panel header + 3 view toggles in the transport bar (merges with "Manual panel collapse/toggle")
-  - [ ] Auto-collapse order on small windows: inspector, browser, bottom
+  - [x] Auto-collapse order on small windows: inspector, browser, bottom
 - [ ] **Patterns and MIDI tracks**
   - [ ] Split `MidiClip` into `MidiPattern` (notes) and clip instances (track, start, length, offset)
   - [ ] MIDI track type + pattern instances on the timeline; double-click opens the piano roll
@@ -171,8 +171,6 @@
 - [ ] **Piano roll follow-ups**
   - [x] Play the edited `MidiClip` live (needs a thread-safe note hand-off to the audio thread, then `MidiClipScheduler` -> `PolySynth`)
   - [ ] Clip selection (the piano roll edits one demo clip made in `UiMain`), multi-select, note copy/paste
-- [ ] **Undecided**
-  - [ ] Dear ImGui overlays/controls for debug or dev tools (removed from the build; decide whether to bring back, or drop this line)
 
 ---
 

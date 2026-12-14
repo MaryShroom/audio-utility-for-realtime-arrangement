@@ -304,6 +304,11 @@ int main() {
             rightPanelState.collapsed
         );
 
+        // Folded by lack of space, not by the user.
+        const bool leftAutoFolded = layout.leftCollapsed && !leftPanelState.collapsed;
+        const bool rightAutoFolded = layout.rightCollapsed && !rightPanelState.collapsed;
+        const bool bottomAutoFolded = layout.collapsed && !panelState.collapsed;
+
         const aura::ui::TransportButtonRects transportButtons =
             aura::ui::TransportIndicator::computeButtonRects(
                 layout.transport,
@@ -320,11 +325,11 @@ int main() {
                 transport.stop();
             } else if (aura::ui::pointInRect(transportButtons.metronome, mouse.x, mouse.y)) {
                 metronome.setEnabled(!metronome.isEnabled());
-            } else if (aura::ui::pointInRect(transportButtons.viewLeft, mouse.x, mouse.y)) {
+            } else if (!leftAutoFolded && aura::ui::pointInRect(transportButtons.viewLeft, mouse.x, mouse.y)) {
                 leftPanelState.collapsed = !leftPanelState.collapsed;
-            } else if (aura::ui::pointInRect(transportButtons.viewBottom, mouse.x, mouse.y)) {
+            } else if (!bottomAutoFolded && aura::ui::pointInRect(transportButtons.viewBottom, mouse.x, mouse.y)) {
                 panelState.collapsed = !panelState.collapsed;
-            } else if (aura::ui::pointInRect(transportButtons.viewRight, mouse.x, mouse.y)) {
+            } else if (!rightAutoFolded && aura::ui::pointInRect(transportButtons.viewRight, mouse.x, mouse.y)) {
                 rightPanelState.collapsed = !rightPanelState.collapsed;
             }
         }
@@ -342,6 +347,11 @@ int main() {
 
         aura::ui::BottomPanel::update(panelState, rollState, mouse, layout.mixer, layout.resizeHandle,
                                       layout.panelMinH, layout.panelMaxH);
+
+        if (leftAutoFolded) leftPanelState.collapsed = false;
+        if (rightAutoFolded) rightPanelState.collapsed = false;
+        if (bottomAutoFolded) panelState.collapsed = false;
+
         if (layout.mixerVisible) {
             const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer, panelState.collapsed);
             const std::size_t notesBefore = demoClip.notes().size();
