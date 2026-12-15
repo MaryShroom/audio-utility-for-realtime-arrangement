@@ -106,22 +106,20 @@ bool loadGlFunc(FnPtr& outFn, const char* name) noexcept {
     return true;
 }
 
-struct ScissorProcs {
-    ScissorGuard::GlEnableFn glEnable{nullptr};
-    ScissorGuard::GlDisableFn glDisable{nullptr};
-    ScissorGuard::GlScissorFn glScissor{nullptr};
-
-    [[nodiscard]] bool valid() const noexcept {
-        return glEnable && glDisable && glScissor;
+bool ensureScissorProcs(UiRenderer::CachedScissorProcs& procs) noexcept {
+    if (!procs.attempted) {
+        procs.attempted = true;
+        bool ok = true;
+        ok = ok && loadGlFunc(procs.glEnable, "glEnable");
+        ok = ok && loadGlFunc(procs.glDisable, "glDisable");
+        ok = ok && loadGlFunc(procs.glScissor, "glScissor");
+        if (!ok || !procs.valid()) {
+            procs.glEnable = nullptr;
+            procs.glDisable = nullptr;
+            procs.glScissor = nullptr;
+        }
     }
-};
-
-bool loadScissorProcs(ScissorProcs& procs) noexcept {
-    bool ok = true;
-    ok = ok && loadGlFunc(procs.glEnable, "glEnable");
-    ok = ok && loadGlFunc(procs.glDisable, "glDisable");
-    ok = ok && loadGlFunc(procs.glScissor, "glScissor");
-    return ok && procs.valid();
+    return procs.valid();
 }
 
 void formatTime(char* out, std::size_t n, double seconds) noexcept {
@@ -158,6 +156,8 @@ void UiRenderer::render(
     const MidiPatternStore* patterns
 ) noexcept {
     if (!window.isValid()) return;
+
+    const bool effectiveSettingsOpen = settingsOpen && (settings != nullptr);
 
     const int w = std::max(1, window.drawableWidth());
     const int h = std::max(1, window.drawableHeight());
@@ -211,7 +211,7 @@ void UiRenderer::render(
     transportIndicator_.render(
         quadBatch_, snapshot, metronomeEnabled, layout.transport, w, h, mouse,
         PanelVisibility{!layout.leftCollapsed, !layout.collapsed, !layout.rightCollapsed},
-        settingsOpen);
+        effectiveSettingsOpen);
 
     emitRectOutlinePx(
         quadBatch_,
@@ -284,11 +284,10 @@ void UiRenderer::render(
 
     quadBatch_.flush();
 
-    ScissorProcs scissor{};
-    const bool hasScissor = loadScissorProcs(scissor);
-    const auto enableFn = hasScissor ? scissor.glEnable : nullptr;
-    const auto disableFn = hasScissor ? scissor.glDisable : nullptr;
-    const auto scissorFn = hasScissor ? scissor.glScissor : nullptr;
+    const bool hasScissor = ensureScissorProcs(scissorProcs_);
+    const auto enableFn = hasScissor ? scissorProcs_.glEnable : nullptr;
+    const auto disableFn = hasScissor ? scissorProcs_.glDisable : nullptr;
+    const auto scissorFn = hasScissor ? scissorProcs_.glScissor : nullptr;
 
     // Timeline workspace
     static const TimelineState kIdleTimeline{};
@@ -400,7 +399,7 @@ void UiRenderer::render(
     }
 
     // Settings dropdown goes last so it covers everything under it.
-    if (settingsOpen && settings != nullptr) {
+    if (effectiveSettingsOpen) {
         quadBatch_.begin();
         SettingsDropdown::render(quadBatch_, *settings, mouse, fontAtlas_, smallFontAtlas_,
                                  glyphScratch_, buttons.settings, w, h);

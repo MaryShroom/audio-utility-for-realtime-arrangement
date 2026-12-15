@@ -404,6 +404,9 @@ void drawHeaderBar(const Painter& paint, RectPx r, float level, const RectPx& cl
     paint.outline(r, clip, theme::kInk);
 }
 
+bool isTrackRemoved(const Mixer* mixer, std::size_t index) noexcept {
+    return mixer != nullptr && index < mixer->trackCount() && mixer->trackAt(index).isRemoved();
+}
 
 } // namespace
 
@@ -443,15 +446,26 @@ void TimelineWidget::update(
 
     // Forget a selection that no longer exists (track removed, list shortened).
     if (s.selTrack >= 0) {
-        const bool trackOk = static_cast<std::size_t>(s.selTrack) < editTracks;
+        const std::size_t stIdx = static_cast<std::size_t>(s.selTrack);
+        const bool trackOk = stIdx < editTracks && !isTrackRemoved(mixer, stIdx);
         std::size_t listSize = 0;
         if (trackOk) {
-            const MixerTrack& st = mixer->trackAt(static_cast<std::size_t>(s.selTrack));
+            const MixerTrack& st = mixer->trackAt(stIdx);
             listSize = st.isMidi() ? st.midi->instances().size() : st.track->clips().size();
         }
         const bool clipOk = trackOk && s.selClip >= 0 && static_cast<std::size_t>(s.selClip) < listSize;
         if (!trackOk) s.selTrack = -1;
         if (!clipOk) s.selClip = -1;
+    }
+
+    if (isClipDrag(s.drag) && s.dragSrcTrack >= 0 &&
+        (static_cast<std::size_t>(s.dragSrcTrack) >= editTracks ||
+         isTrackRemoved(mixer, static_cast<std::size_t>(s.dragSrcTrack)))) {
+        s.drag = Drag::None;
+        s.dragBefore.clear();
+        s.midiBefore.clear();
+        s.dragLists.clear();
+        s.dragChanged = false;
     }
 
     s.targetScrollX = std::clamp(s.targetScrollX, 0.0f, g.maxScrollX);
@@ -476,6 +490,8 @@ void TimelineWidget::update(
                 - std::clamp(s.scrollY, 0.0f, g.maxScrollY);
                 if (top + kLaneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
                 auto& tr = mixer->trackAt(i);
+                if (tr.isRemoved()) continue;
+
                 if (pointInRect(headButtonRect(g.heads.x, top, 1), m.x, m.y)) {
                     tr.setMute(!tr.isMuted());
                     break;
@@ -505,7 +521,8 @@ void TimelineWidget::update(
             s.midiBefore.clear();
             const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
             const int ti = static_cast<int>(std::floor(row));
-            if (row >= 0.0f && static_cast<std::size_t>(ti) < editTracks) {
+            if (row >= 0.0f && static_cast<std::size_t>(ti) < editTracks &&
+                !isTrackRemoved(mixer, static_cast<std::size_t>(ti))) {
                 s.selTrack = ti;
                 const float laneTop = g.lanes.y - scrollYc + static_cast<float>(ti) * kLaneH;
                 const auto& clips = mixer->trackAt(static_cast<std::size_t>(ti)).track->clips();
@@ -569,7 +586,9 @@ void TimelineWidget::update(
                         s.dragLists.clear();
                         if (zone == Drag::ClipMove) {
                             for (std::size_t k = 0; k < editTracks; ++k) {
-                                s.dragLists.push_back(mixer->trackAt(k).track->clips());
+                                s.dragLists.push_back(
+                                    isTrackRemoved(mixer, k) ? std::vector<AudioClip>{} : mixer->trackAt(k).track->clips()
+                                );
                             }
                         }
                         s.grabFrames = (zone == Drag::FadeIn || zone == Drag::FadeOut)
@@ -593,6 +612,7 @@ void TimelineWidget::update(
         } else if (isClipDrag(s.drag) && s.dragSrcTrack >= 0 && s.dragSrcClip >= 0 && mixer != nullptr &&
                    static_cast<std::size_t>(s.dragSrcClip) < s.midiBefore.size() &&
                    static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
+                   !isTrackRemoved(mixer, static_cast<std::size_t>(s.dragSrcTrack)) &&
                    mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).isMidi()) {
             // Moving / trimming a MIDI clip, in beats. It stays on its own track for now.
             MidiTrack& midiTrack = *mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).midi;
@@ -628,7 +648,9 @@ void TimelineWidget::update(
                 s.dragChanged = true;
             }
         } else if (isClipDrag(s.drag) && s.dragSrcTrack >= 0 && s.dragSrcClip >= 0 &&
-                   static_cast<std::size_t>(s.dragSrcClip) < s.dragBefore.size() && mixer != nullptr) {
+                   static_cast<std::size_t>(s.dragSrcClip) < s.dragBefore.size() && mixer != nullptr &&
+                   static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
+                   !isTrackRemoved(mixer, static_cast<std::size_t>(s.dragSrcTrack))) {
             const std::size_t src = static_cast<std::size_t>(s.dragSrcTrack);
             const std::size_t srcClip = static_cast<std::size_t>(s.dragSrcClip);
             const AudioClip& orig = s.dragBefore[srcClip];
@@ -641,12 +663,14 @@ void TimelineWidget::update(
                 // Track under the mouse (above the first or below the last lane = nearest track).
                 const int row = static_cast<int>(std::floor((m.y - g.lanes.y + scrollYc) / kLaneH));
                 std::size_t dst = static_cast<std::size_t>(std::clamp(row, 0, static_cast<int>(editTracks) - 1));
-                if (mixer->trackAt(dst).isMidi()) dst = static_cast<std::size_t>(s.dragCurTrack);   // audio does not go on a MIDI track
+                if (mixer->trackAt(dst).isMidi() || isTrackRemoved(mixer, dst))
+                    dst = static_cast<std::size_t>(s.dragCurTrack);
 
                 // Left a track it was only passing over: put that track back as it was.
                 if (static_cast<int>(dst) != s.dragCurTrack && s.dragCurTrack != s.dragSrcTrack) {
                     const std::size_t prev = static_cast<std::size_t>(s.dragCurTrack);
-                    if (prev < s.dragLists.size()) mixer->trackAt(prev).track->setClips(s.dragLists[prev]);
+                    if (prev < s.dragLists.size() && !isTrackRemoved(mixer, prev))
+                        mixer->trackAt(prev).track->setClips(s.dragLists[prev]);
                 }
                 s.dragCurTrack = static_cast<int>(dst);
 
@@ -658,7 +682,7 @@ void TimelineWidget::update(
                     mixer->trackAt(src).track->setClips(std::move(work));
                     s.selTrack = s.dragSrcTrack;
                     s.selClip = s.dragSrcClip;
-                } else if (dst < s.dragLists.size()) {
+                } else if (dst < s.dragLists.size() && !isTrackRemoved(mixer, dst)) {
                     std::vector<AudioClip> srcWork = s.dragBefore;
                     srcWork.erase(srcWork.begin() + s.dragSrcClip);
                     std::vector<AudioClip> dstWork = s.dragLists[dst];
@@ -718,16 +742,19 @@ void TimelineWidget::update(
     if (!m.leftDown && isClipDrag(s.drag)) {
         if (!s.midiBefore.empty()) {
             if (s.dragChanged && mixer != nullptr && s.dragSrcTrack >= 0 &&
-                static_cast<std::size_t>(s.dragSrcTrack) < editTracks && undo != nullptr) {
+                static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
+                !isTrackRemoved(mixer, static_cast<std::size_t>(s.dragSrcTrack)) && undo != nullptr) {
                 MidiTrack& mt = *mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).midi;
                 const char* label = s.drag == Drag::ClipMove ? "Move MIDI Clip" : "Trim MIDI Clip";
                 undo->execute(std::make_unique<SetMidiInstancesCommand>(mt, std::move(s.midiBefore), mt.instances(), label));
             }
         } else if (s.dragChanged && mixer != nullptr && s.dragSrcTrack >= 0 &&
-            static_cast<std::size_t>(s.dragSrcTrack) < editTracks && undo != nullptr) {
+            static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
+            !isTrackRemoved(mixer, static_cast<std::size_t>(s.dragSrcTrack)) && undo != nullptr) {
             AudioTrack& srcTr = *mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).track;
             if (s.dragCurTrack != s.dragSrcTrack && s.dragCurTrack >= 0 &&
-                static_cast<std::size_t>(s.dragCurTrack) < s.dragLists.size()) {
+                static_cast<std::size_t>(s.dragCurTrack) < s.dragLists.size() &&
+                !isTrackRemoved(mixer, static_cast<std::size_t>(s.dragCurTrack))) {
                 AudioTrack& dstTr = *mixer->trackAt(static_cast<std::size_t>(s.dragCurTrack)).track;
                 std::vector<SetTracksClipsCommand::Entry> entries;
                 entries.push_back({&srcTr, std::move(s.dragBefore), srcTr.clips()});
@@ -754,6 +781,7 @@ void TimelineWidget::update(
             const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
             const int ti = static_cast<int>(std::floor(row));
             if (row >= 0.0f && static_cast<std::size_t>(ti) < editTracks &&
+                !isTrackRemoved(mixer, static_cast<std::size_t>(ti)) &&
                 !mixer->trackAt(static_cast<std::size_t>(ti)).isMidi()) {
                 const float laneTop = g.lanes.y - scrollYc + static_cast<float>(ti) * kLaneH;
                 if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
@@ -795,7 +823,8 @@ void TimelineWidget::update(
                 mt.setInstances(std::move(after));
             }
         };
-        const bool haveSel = s.selTrack >= 0 && s.selClip >= 0;
+        const bool haveSel = s.selTrack >= 0 && s.selClip >= 0 &&
+                             !isTrackRemoved(mixer, static_cast<std::size_t>(s.selTrack));
         const bool selIsMidi = haveSel && mixer->trackAt(static_cast<std::size_t>(s.selTrack)).isMidi();
 
         if (m.deletePressed && selIsMidi) {
@@ -845,9 +874,13 @@ void TimelineWidget::update(
             int ti = s.selTrack;
             if (ti < 0 && pointInRect(g.lanes, m.x, m.y)) {
                 const int row = static_cast<int>(std::floor((m.y - g.lanes.y + scrollYc) / kLaneH));
-                if (row >= 0 && static_cast<std::size_t>(row) < editTracks) ti = row;
+                if (row >= 0 && static_cast<std::size_t>(row) < editTracks &&
+                    !isTrackRemoved(mixer, static_cast<std::size_t>(row))) {
+                    ti = row;
+                }
             }
             if (ti >= 0 && static_cast<std::size_t>(ti) < editTracks &&
+                !isTrackRemoved(mixer, static_cast<std::size_t>(ti)) &&
                 mixer->trackAt(static_cast<std::size_t>(ti)).isMidi()) {
                 // Cut the MIDI clip at the playhead into two clips that play the same pattern.
                 const double beat = transport.framesToBeats(frame, sr);
@@ -874,7 +907,8 @@ void TimelineWidget::update(
                         s.selClip = idx;
                     }
                 }
-            } else if (ti >= 0 && static_cast<std::size_t>(ti) < editTracks) {
+            } else if (ti >= 0 && static_cast<std::size_t>(ti) < editTracks &&
+                       !isTrackRemoved(mixer, static_cast<std::size_t>(ti))) {
                 std::vector<AudioClip> before = mixer->trackAt(static_cast<std::size_t>(ti)).track->clips();
                 int idx = (ti == s.selTrack) ? s.selClip : -1;
                 if (idx < 0) {
@@ -974,6 +1008,7 @@ void TimelineWidget::render(
                     if (top + kLaneH < view.y || top > view.y + view.h) continue;   // off screen
 
                     fillHairlineH(paint, originX, top + kLaneH, g.totalW, view, theme::kSoft);
+                    if (isTrackRemoved(mixer, i)) continue;
 
                     if (mixer->trackAt(i).isMidi()) {
                         const auto& insts = mixer->trackAt(i).midi->instances();
@@ -1119,6 +1154,9 @@ void TimelineWidget::render(
                 const float top = g.heads.y + static_cast<float>(i) * kLaneH - scrollY;
                 if (top + kLaneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
 
+                fillHairlineH(paint, g.heads.x, top + kLaneH, kHeadW, g.heads, theme::kSoft);
+                if (isTrackRemoved(mixer, i)) continue;
+
                 constexpr float kHeadPadLeft = kHeadPadLeftC;
                 constexpr float kHeadPadRight = 8.0f;
                 const float textX = g.heads.x + kHeadPadLeft;
@@ -1155,7 +1193,6 @@ void TimelineWidget::render(
                     drawHeaderBar(paint, RectPx{bx, my, meterW, kMeterBarH}, pl, g.heads);
                     drawHeaderBar(paint, RectPx{bx, my + kMeterBarH + kMeterGap, meterW, kMeterBarH}, pr, g.heads);
                 }
-                fillHairlineH(paint, g.heads.x, top + kLaneH, kHeadW, g.heads, theme::kSoft);
             }
 
             // 6. Line between the names and the lanes

@@ -37,6 +37,17 @@ struct RenderStats {
 
 class UiRenderer {
 public:
+    struct CachedScissorProcs {
+        ScissorGuard::GlEnableFn glEnable{nullptr};
+        ScissorGuard::GlDisableFn glDisable{nullptr};
+        ScissorGuard::GlScissorFn glScissor{nullptr};
+        bool attempted{false};
+
+        [[nodiscard]] bool valid() const noexcept {
+            return glEnable && glDisable && glScissor;
+        }
+    };
+
     UiRenderer() = default;
     ~UiRenderer() noexcept = default;
 
@@ -68,6 +79,7 @@ public:
 private: // Draw UI
     RenderStats stats_{};
     QuadBatch quadBatch_{};
+    CachedScissorProcs scissorProcs_{};
 
     TransportIndicator transportIndicator_{};
     SidePanel leftPanel_{SidePanel::Side::Left};

@@ -790,6 +790,8 @@ void MixerWidget::update(
             if (rawX >= rightEdge) break;
 
             auto& tr = mixer.trackAt(i);
+            if (tr.isRemoved()) continue;
+
             const RectPx muteRect{rawX + 41.0f, bottom - 40.0f, 18.0f, 18.0f};
             const RectPx soloRect{rawX + 41.0f, bottom - 19.0f, 18.0f, 18.0f};
             const RectPx panRect{rawX + 50.0f - 13.0f, bounds.y + 42.0f - 13.0f, 26.0f, 26.0f};
@@ -852,15 +854,26 @@ void MixerWidget::update(
         }
     }
     else if (state.drag == MixerState::Drag::TrackFader && hasFader && state.activeTrack < mixer.trackCount()) {
+        auto& tr = mixer.trackAt(state.activeTrack);
+        if (tr.isRemoved()) {
+            state.drag = MixerState::Drag::None;
+            return;
+        }
         const float rawX = bounds.x + static_cast<float>(state.activeTrack) * theme::kStripW - state.scrollPx;
         const RectPx faderRect{rawX + theme::kStripW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
         const float norm = 1.0f - sanitize01((mouse.y - faderRect.y) / faderRect.h);
-        mixer.trackAt(state.activeTrack).setGain(norm);
+        tr.setGain(norm);
     }
     else if (state.drag == MixerState::Drag::TrackPan && state.activeTrack < mixer.trackCount()) {
+        auto& tr = mixer.trackAt(state.activeTrack);
+        if (tr.isRemoved()) {
+            state.drag = MixerState::Drag::None;
+            return;
+        }
+
         const float delta = (state.dragStartY - mouse.y) / 80.0f;
         const float nextPan = std::clamp(state.dragStartVal + delta, -1.0f, 1.0f);
-        mixer.trackAt(state.activeTrack).setPan(nextPan);
+        tr.setPan(nextPan);
     }
     else if (state.drag == MixerState::Drag::MasterFader && masterW > 1.0f && hasFader) {
         const float masterX = bounds.x + tracksW + gapW;

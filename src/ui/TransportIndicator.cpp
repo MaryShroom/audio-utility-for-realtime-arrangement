@@ -31,13 +31,34 @@ TransportButtonRects TransportIndicator::computeButtonRects(
         return out;
     }
 
+    // View toggles: right-aligned, on the same row as the time boxes. Skipped on a narrow bar.
+    constexpr float kViewW = 24.0f;
+    constexpr float kViewGap = 3.0f;
+    constexpr float kViewMargin = 10.0f;
+    constexpr float kSettingsGap = 7.0f;   // sets the settings button apart from the toggles
+    constexpr float kMinBarW = 520.0f;
+
+    float rightLimit = innerX + innerW;
+    if (bounds.w >= kMinBarW && bounds.h >= kRowH + 4.0f) {
+        const float viewY = bounds.y + (bounds.h - kRowH) * 0.5f;
+        const float total = 3.0f * kViewW + 2.0f * kViewGap;
+        const float startX = bounds.x + bounds.w - kViewMargin - total;
+        const RectPx settingsRect{startX - kSettingsGap - kViewW, viewY, kViewW, kRowH};
+        if (settingsRect.x > innerX + 4.0f) {
+            out.settings = settingsRect;
+            out.viewLeft = RectPx{startX, viewY, kViewW, kRowH};
+            out.viewBottom = RectPx{startX + (kViewW + kViewGap), viewY, kViewW, kRowH};
+            out.viewRight = RectPx{startX + 2.0f * (kViewW + kViewGap), viewY, kViewW, kRowH};
+            rightLimit = std::min(rightLimit, out.settings.x - kSettingsGap);
+        }
+    }
+
     // Same row as the time boxes and the view toggles: 30 px tall, centred in the bar.
     const float rowH = std::min(kRowH, innerH);
     const float rowY = bounds.y + (bounds.h - rowH) * 0.5f;
     const float btnW = std::clamp(innerH, 20.0f, 32.0f);
     const float btnGap = 5.0f;
     float cursorX = innerX + 4.0f;
-    const float rightLimit = innerX + innerW;
 
     auto takeSlot = [&](float& x) noexcept -> RectPx {
         if (x + btnW > rightLimit) return RectPx{};
@@ -51,21 +72,6 @@ TransportButtonRects TransportIndicator::computeButtonRects(
     out.stop = takeSlot(cursorX);
     out.metronome = takeSlot(cursorX);
 
-    // View toggles: right-aligned, on the same row as the time boxes. Skipped on a narrow bar.
-    constexpr float kViewW = 24.0f;
-    constexpr float kViewGap = 3.0f;
-    constexpr float kViewMargin = 10.0f;
-    constexpr float kSettingsGap = 7.0f;   // sets the settings button apart from the toggles
-    constexpr float kMinBarW = 520.0f;
-    if (bounds.w >= kMinBarW && bounds.h >= kRowH + 4.0f) {
-        const float viewY = bounds.y + (bounds.h - kRowH) * 0.5f;
-        const float total = 3.0f * kViewW + 2.0f * kViewGap;
-        const float startX = bounds.x + bounds.w - kViewMargin - total;
-        out.settings = RectPx{startX - kSettingsGap - kViewW, viewY, kViewW, kRowH};
-        out.viewLeft = RectPx{startX, viewY, kViewW, kRowH};
-        out.viewBottom = RectPx{startX + (kViewW + kViewGap), viewY, kViewW, kRowH};
-        out.viewRight = RectPx{startX + 2.0f * (kViewW + kViewGap), viewY, kViewW, kRowH};
-    }
     return out;
 }
 
