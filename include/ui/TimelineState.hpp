@@ -10,7 +10,7 @@ namespace aura::ui {
 
     // Things the timeline remembers between frames. main.cpp owns one of these.
     struct TimelineState {
-        enum class Drag : std::uint8_t { None, Ruler, VScroll, HScroll, ClipMove, ClipTrimStart, ClipTrimEnd };
+        enum class Drag : std::uint8_t { None, Ruler, VScroll, HScroll, ClipMove, ClipTrimStart, ClipTrimEnd, FadeIn, FadeOut };
 
         float scrollX{0.0f};      // pixels scrolled to the right
         float scrollY{0.0f};      // pixels scrolled down
@@ -22,6 +22,10 @@ namespace aura::ui {
         // Selected clip (-1 = none). The index is into the track's clip list.
         int selTrack{-1};
         int selClip{-1};
+
+        // Clip under the mouse (for showing the fade handles).
+        int hoverTrack{-1};
+        int hoverClip{-1};
 
         // While a clip is dragged: the track's list before the drag (for undo), where inside
         // the clip the mouse grabbed it (in frames), and whether anything moved yet.

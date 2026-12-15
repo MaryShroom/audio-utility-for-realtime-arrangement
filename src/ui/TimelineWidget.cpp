@@ -49,7 +49,23 @@ constexpr float kMinTrimClipPx = 24.0f; // narrower clips can only be moved
 constexpr double kSnapBeats = 0.25;     // clips snap to a 16th note
 
 bool isClipDrag(Drag d) noexcept {
-    return d == Drag::ClipMove || d == Drag::ClipTrimStart || d == Drag::ClipTrimEnd;
+    return d == Drag::ClipMove || d == Drag::ClipTrimStart || d == Drag::ClipTrimEnd ||
+           d == Drag::FadeIn || d == Drag::FadeOut;
+}
+
+// Fade handles: small squares just under the clip's title bar. The left one sits where the
+// fade-in ends, the right one where the fade-out starts. Clips narrower than this have none.
+constexpr float kFadeHandle = 8.0f;
+constexpr float kMinFadeClipPx = 24.0f;
+
+RectPx fadeInHandle(float x1, float areaTop, float fadePx) noexcept {
+    return RectPx{x1 + fadePx, areaTop + 1.0f, kFadeHandle, kFadeHandle};
+}
+RectPx fadeOutHandle(float x2, float areaTop, float fadePx) noexcept {
+    return RectPx{x2 - fadePx - kFadeHandle, areaTop + 1.0f, kFadeHandle, kFadeHandle};
+}
+bool pointInRectPad(const RectPx& r, float x, float y, float pad) noexcept {
+    return x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad;
 }
 
 // ---- Geometry: where every part of the timeline is. update() and render() both use this. ----
@@ -234,6 +250,12 @@ void drawWaveform(
             peak = std::max(peak, std::fabs(clip.data->sampleAt(frame, 0)));
         }
 
+        // Follow the fade in / fade out, so the picture matches what is played.
+        const std::size_t tl = clip.timelineStartFrame + std::min(
+            clip.lengthFrames - 1,
+            static_cast<std::size_t>((x - left) * framesPerPixel));
+        peak *= clip.envelopeGainAtTimelineFrame(tl);
+
         const float clampedPeak = std::min(peak, 1.0f);
         const float shaped = std::pow(clampedPeak, 0.85f);
         const float h = shaped * std::max(0.0f, half - 1.0f) + 0.5f;
@@ -290,6 +312,47 @@ void drawMidiNotes(
         const float y = bottom - static_cast<float>(static_cast<int>(n.pitch) - lowest + 1) * rowH;
         paint.fill(RectPx{x, y, w, std::max(1.0f, rowH - (rowH > 2.0f ? 1.0f : 0.0f))}, drawIn,
                    theme::kShade);
+    }
+}
+
+// Shaded corner and curve for a clip's fade in / fade out. One column per pixel.
+void drawFades(
+    const Painter& paint,
+    const AudioClip& clip,
+    float x1,
+    float x2,
+    float areaTop,
+    float areaBottom,
+    double framesPerPixel,
+    const RectPx& visible
+) noexcept {
+    if (clip.lengthFrames == 0 || (clip.fadeInFrames == 0 && clip.fadeOutFrames == 0)) return;
+    const float areaH = areaBottom - areaTop;
+    if (areaH <= 2.0f) return;
+
+    const auto column = [&](float x, float prevY, float& outY) {
+        const double rel = static_cast<double>(x - x1) * framesPerPixel;
+        const std::size_t tl = clip.timelineStartFrame +
+            std::min<std::size_t>(clip.lengthFrames - 1, static_cast<std::size_t>(std::max(0.0, rel)));
+        const float gain = clip.envelopeGainAtTimelineFrame(tl);
+        const float y = std::floor(areaBottom - 1.0f - gain * (areaH - 2.0f));
+        outY = y;
+        paint.fill(RectPx{x, areaTop, 1.0f, y - areaTop}, visible, theme::kGrid);          // faded-away part
+        const float y0 = std::min(y, prevY < 0.0f ? y : prevY);
+        const float y1 = std::max(y, prevY < 0.0f ? y : prevY);
+        paint.fill(RectPx{x, y0, 1.0f, y1 - y0 + 1.0f}, visible, theme::kInk);              // the curve
+    };
+
+    const float inEnd = x1 + static_cast<float>(static_cast<double>(clip.fadeInFrames) / framesPerPixel);
+    const float outStart = x2 - static_cast<float>(static_cast<double>(clip.fadeOutFrames) / framesPerPixel);
+
+    float prevY = -1.0f;
+    for (float x = std::max(std::floor(x1) + 1.0f, std::floor(visible.x)); x < inEnd && x < x2 - 1.0f && x < visible.x + visible.w; x += 1.0f) {
+        column(x, prevY, prevY);
+    }
+    prevY = -1.0f;
+    for (float x = std::max(std::floor(outStart), std::max(std::floor(x1) + 1.0f, std::floor(visible.x))); x < x2 - 1.0f && x < visible.x + visible.w; x += 1.0f) {
+        column(x, prevY, prevY);
     }
 }
 
@@ -484,7 +547,17 @@ void TimelineWidget::update(
 
                         s.selClip = ci;
                         Drag zone = Drag::ClipMove;
-                        if (x2 - x1 >= kMinTrimClipPx) {
+                        double refFrame = 0.0;
+                        const float areaTop = laneTop + kClipInsetY + kClipHeaderH;
+                        const float inPx = static_cast<float>(static_cast<double>(c.fadeInFrames) / framesPerBeat) * kBeatPx;
+                        const float outPx = static_cast<float>(static_cast<double>(c.fadeOutFrames) / framesPerBeat) * kBeatPx;
+                        if (x2 - x1 >= kMinFadeClipPx && pointInRectPad(fadeInHandle(x1, areaTop, inPx), m.x, m.y, 2.0f)) {
+                            zone = Drag::FadeIn;
+                            refFrame = static_cast<double>(c.timelineStartFrame + c.fadeInFrames);
+                        } else if (x2 - x1 >= kMinFadeClipPx && pointInRectPad(fadeOutHandle(x2, areaTop, outPx), m.x, m.y, 2.0f)) {
+                            zone = Drag::FadeOut;
+                            refFrame = static_cast<double>(c.timelineEndFrame() - c.fadeOutFrames);
+                        } else if (x2 - x1 >= kMinTrimClipPx) {
                             if (m.x - x1 < kTrimEdgePx) zone = Drag::ClipTrimStart;
                             else if (x2 - m.x < kTrimEdgePx) zone = Drag::ClipTrimEnd;
                         }
@@ -499,7 +572,9 @@ void TimelineWidget::update(
                                 s.dragLists.push_back(mixer->trackAt(k).track->clips());
                             }
                         }
-                        s.grabFrames = frameAtX(m.x) - static_cast<double>(c.timelineStartFrame);
+                        s.grabFrames = (zone == Drag::FadeIn || zone == Drag::FadeOut)
+                            ? frameAtX(m.x) - refFrame
+                            : frameAtX(m.x) - static_cast<double>(c.timelineStartFrame);
                         s.dragChanged = false;
                         break;
                     }
@@ -596,16 +671,28 @@ void TimelineWidget::update(
                 if (dst != src || start != orig.timelineStartFrame || s.dragChanged) s.dragChanged = true;
             } else {
                 AudioClip t = orig;
-                const bool ok = (s.drag == Drag::ClipTrimStart)
-                    ? t.trimStartTo(snapFrame(mouseFrame))
-                    : t.trimEndTo(std::min(snapFrame(mouseFrame), maxFrame));
-                const AudioClip& c = ok ? t : orig;
-                const bool changed = c.timelineStartFrame != orig.timelineStartFrame ||
-                                     c.lengthFrames != orig.lengthFrames ||
-                                     c.sourceOffsetFrame != orig.sourceOffsetFrame;
+                if (s.drag == Drag::FadeIn || s.drag == Drag::FadeOut) {
+                    const double ref = mouseFrame - s.grabFrames;
+                    if (s.drag == Drag::FadeIn) {
+                        const std::size_t len = snapFrame(std::max(0.0, ref - static_cast<double>(orig.timelineStartFrame)));
+                        t.fadeInFrames = std::min(len, orig.lengthFrames - std::min(orig.fadeOutFrames, orig.lengthFrames));
+                    } else {
+                        const std::size_t len = snapFrame(std::max(0.0, static_cast<double>(orig.timelineEndFrame()) - ref));
+                        t.fadeOutFrames = std::min(len, orig.lengthFrames - std::min(orig.fadeInFrames, orig.lengthFrames));
+                    }
+                } else if (s.drag == Drag::ClipTrimStart) {
+                    if (!t.trimStartTo(snapFrame(mouseFrame))) t = orig;
+                } else {
+                    if (!t.trimEndTo(std::min(snapFrame(mouseFrame), maxFrame))) t = orig;
+                }
+                const bool changed = t.timelineStartFrame != orig.timelineStartFrame ||
+                                     t.lengthFrames != orig.lengthFrames ||
+                                     t.sourceOffsetFrame != orig.sourceOffsetFrame ||
+                                     t.fadeInFrames != orig.fadeInFrames ||
+                                     t.fadeOutFrames != orig.fadeOutFrames;
                 if (changed || s.dragChanged) {
                     std::vector<AudioClip> work = s.dragBefore;
-                    work[srcClip] = c;
+                    work[srcClip] = t;
                     mixer->trackAt(src).track->setClips(std::move(work));
                     s.dragChanged = true;
                 }
@@ -647,7 +734,8 @@ void TimelineWidget::update(
                 entries.push_back({&dstTr, s.dragLists[static_cast<std::size_t>(s.dragCurTrack)], dstTr.clips()});
                 undo->execute(std::make_unique<SetTracksClipsCommand>(std::move(entries), "Move Clip To Track"));
             } else {
-                const char* label = s.drag == Drag::ClipMove ? "Move Clip" : "Trim Clip";
+                const char* label = s.drag == Drag::ClipMove ? "Move Clip"
+                    : (s.drag == Drag::FadeIn || s.drag == Drag::FadeOut) ? "Fade Clip" : "Trim Clip";
                 undo->execute(std::make_unique<SetTrackClipsCommand>(srcTr, std::move(s.dragBefore), srcTr.clips(), label));
             }
         }
@@ -657,6 +745,31 @@ void TimelineWidget::update(
         s.dragChanged = false;
     }
     if (!m.leftDown) s.drag = Drag::None;
+
+    // Which audio clip is under the mouse (the fade handles show on it).
+    if (s.drag == Drag::None) {
+        s.hoverTrack = -1;
+        s.hoverClip = -1;
+        if (editTracks > 0 && pointInRect(g.lanes, m.x, m.y)) {
+            const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
+            const int ti = static_cast<int>(std::floor(row));
+            if (row >= 0.0f && static_cast<std::size_t>(ti) < editTracks &&
+                !mixer->trackAt(static_cast<std::size_t>(ti)).isMidi()) {
+                const float laneTop = g.lanes.y - scrollYc + static_cast<float>(ti) * kLaneH;
+                if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
+                    const auto& clips = mixer->trackAt(static_cast<std::size_t>(ti)).track->clips();
+                    for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {
+                        const AudioClip& c = clips[static_cast<std::size_t>(ci)];
+                        const float x1 = g.lanes.x - scrollXc + static_cast<float>(
+                            static_cast<double>(c.timelineStartFrame) / framesPerBeat) * kBeatPx;
+                        const float x2 = g.lanes.x - scrollXc + static_cast<float>(
+                            static_cast<double>(c.timelineEndFrame()) / framesPerBeat) * kBeatPx;
+                        if (m.x >= x1 && m.x <= x2) { s.hoverTrack = ti; s.hoverClip = ci; break; }
+                    }
+                }
+            }
+        }
+    }
 
     // ---- Keyboard: undo / redo, delete, split, duplicate (UiMain only passes these when the
     // mouse is over the timeline, except undo / redo). ----
@@ -936,7 +1049,25 @@ void TimelineWidget::render(
                                 );
                             }
 
-                        drawWaveform(paint, clip, x1, x2, header.y + header.h, box.y + box.h, framesPerPixel, view);
+                        const float areaTop = header.y + header.h;
+                        drawWaveform(paint, clip, x1, x2, areaTop, box.y + box.h, framesPerPixel, view);
+                        drawFades(paint, clip, x1, x2, areaTop, box.y + box.h - 1.0f, framesPerPixel, view);
+
+                        // Fade handles: on the selected clip and the one under the mouse.
+                        const bool hovered = state.drag == Drag::None &&
+                            static_cast<int>(i) == state.hoverTrack && static_cast<int>(ci) == state.hoverClip;
+                        if ((selected || hovered) && box.w >= kMinFadeClipPx) {
+                            const float inPx = static_cast<float>(static_cast<double>(clip.fadeInFrames) / framesPerBeat) * kBeatPx;
+                            const float outPx = static_cast<float>(static_cast<double>(clip.fadeOutFrames) / framesPerBeat) * kBeatPx;
+                            const RectPx hin = fadeInHandle(x1, areaTop, inPx);
+                            const RectPx hout = fadeOutHandle(x2, areaTop, outPx);
+                            const bool dragIn = selected && state.drag == Drag::FadeIn;
+                            const bool dragOut = selected && state.drag == Drag::FadeOut;
+                            paint.fill(hin, view, dragIn ? theme::kInk : theme::kPaper);
+                            paint.outline(hin, view, theme::kInk);
+                            paint.fill(hout, view, dragOut ? theme::kInk : theme::kPaper);
+                            paint.outline(hout, view, theme::kInk);
+                        }
                     }
                 }
 
