@@ -149,8 +149,15 @@
   - [x] Auto-collapse order on small windows: inspector, browser, bottom
 - [ ] **Patterns and MIDI tracks**
   - [ ] Split `MidiClip` into `MidiPattern` (notes) and clip instances (track, start, length, offset)
-  - [ ] MIDI track type + pattern instances on the timeline; double-click opens the piano roll
+  - [ ] MIDI track type + pattern instances on the timeline; double-click opens the piano roll (plays through one shared `PolySynth` for now, see "Per-track synths")
   - [ ] CLIPS browser tab: list, drag onto a lane, "Make unique"
+- [ ] **Per-track synths (MIDI tracks with their own instrument)**
+  - [ ] Give each MIDI track its own `PolySynth`, created only for MIDI tracks, instead of the one shared `pianoSynth` in `UiMain` (replaces the shared-synth step above)
+  - [ ] Render each track's synth into that track's buffer inside `Mixer`, so fader, pan, mute, solo and meter work on MIDI tracks
+  - [ ] Per-track effect slot (CLAP or built-in) that applies only to that instrument; CLAP instruments can be loaded on a track
+  - [ ] Separate voices per track: no voice stealing, and a NoteOff on one track can't cut a note on another
+  - [ ] Per-track synth settings (waveform, ADSR) stored with the track and in the project file
+  - [ ] Release a track's own notes on stop or mute without touching other tracks
 - [ ] **Theme**
   - [ ] Runtime `Theme` struct replacing the `AuraTheme.hpp` constants and inline colours
   - [ ] Settings: Paper / Dark / Blueprint
