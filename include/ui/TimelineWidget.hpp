@@ -39,7 +39,8 @@ public:
         RectPx bounds,
         Transport& transport,
         unsigned int sampleRate,
-        std::size_t trackCount
+        std::size_t trackCount,
+        Mixer* mixer
     ) noexcept;
 
     void render(

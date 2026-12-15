@@ -257,6 +257,15 @@ void drawRecordDot(const Painter& paint, RectPx r, const RectPx& clip) noexcept 
     }
 }
 
+// Track header button geometry, shared by render() and update() so clicks match the drawing.
+// which: 0 = record-arm, 1 = mute, 2 = solo
+constexpr float kHeadPadLeftC = 10.0f;
+RectPx headButtonRect(float heads_x, float laneTop, int which) noexcept {
+    const float rowY = laneTop + TimelineWidget::kLaneH - kBtnS - 8.0f;
+    const float x = heads_x + kHeadPadLeftC + static_cast<float>(which) * (kBtnS + kBtnGap);
+    return RectPx{x, rowY, kBtnS, kBtnS};
+}
+
 void drawHeaderBar(const Painter& paint, RectPx r, float level, const RectPx& clip) noexcept {
     const float v = (std::isfinite(level) && level > 0.0f) ? std::min(level, 1.0f) : 0.0f;
     paint.fill(r, clip, theme::kPaper);
@@ -279,7 +288,8 @@ void TimelineWidget::update(
     RectPx bounds,
     Transport& transport,
     unsigned int sampleRate,
-    std::size_t trackCount
+    std::size_t trackCount,
+    Mixer* mixer
 ) noexcept {
     const Geo g = computeGeo(bounds, trackCount);
     s.targetScrollX = std::clamp(s.targetScrollX, 0.0f, g.maxScrollX);
@@ -296,7 +306,24 @@ void TimelineWidget::update(
 
     // What did the click land on?
     if (m.leftPressed) {
-        if (pointInRect(g.ruler, m.x, m.y)) {
+        if (mixer != nullptr && pointInRect(g.heads, m.x, m.y)) {
+            // Mute / solo buttons in the track headers (record-arm does nothing yet).
+            const std::size_t n = std::min(trackCount, mixer->trackCount());
+            for (std::size_t i = 0; i < n; ++i) {
+                const float top = g.heads.y + static_cast<float>(i) * kLaneH
+                - std::clamp(s.scrollY, 0.0f, g.maxScrollY);
+                if (top + kLaneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
+                auto& tr = mixer->trackAt(i);
+                if (pointInRect(headButtonRect(g.heads.x, top, 1), m.x, m.y)) {
+                    tr.setMute(!tr.isMuted());
+                    break;
+                }
+                if (pointInRect(headButtonRect(g.heads.x, top, 2), m.x, m.y)) {
+                    tr.setSolo(!tr.isSolo());
+                    break;
+                }
+            }
+        } else if (pointInRect(g.ruler, m.x, m.y)) {
             s.drag = Drag::Ruler;
         } else if (pointInRect(g.vbar, m.x, m.y)) {
             const Thumb t = thumbFor(g.vbar.y, g.vbar.h, s.scrollY, g.maxScrollY, g.lanes.h, g.totalH);
@@ -495,7 +522,7 @@ void TimelineWidget::render(
                 const float top = g.heads.y + static_cast<float>(i) * kLaneH - scrollY;
                 if (top + kLaneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
 
-                constexpr float kHeadPadLeft = 10.0f;
+                constexpr float kHeadPadLeft = kHeadPadLeftC;
                 constexpr float kHeadPadRight = 8.0f;
                 const float textX = g.heads.x + kHeadPadLeft;
                 const float availW = std::max(0.0f, kHeadW - kHeadPadLeft - kHeadPadRight);
@@ -509,15 +536,18 @@ void TimelineWidget::render(
                 words.text(fittedTrackName.c_str(), textX, top + 6.0f, g.heads, theme::kInk);
 
                 // Bottom row: [rec] [M] [S] + stacked L/R meter.
-                const float rowY = top + kLaneH - kBtnS - 8.0f;
-                float bx = textX;
-                drawRecordDot(paint, RectPx{bx, rowY, kBtnS, kBtnS}, g.heads);
+                const RectPx recRect  = headButtonRect(g.heads.x, top, 0);
+                const RectPx muteRect = headButtonRect(g.heads.x, top, 1);
+                const RectPx soloRect = headButtonRect(g.heads.x, top, 2);
+                const float rowY = recRect.y;
+                float bx = recRect.x;
+                drawRecordDot(paint, recRect, g.heads);
                 bx += kBtnS + kBtnGap;
                 const bool muted = (i < snapshot.tracks.size()) && snapshot.tracks[i].muted;
-                const bool solo = (i < snapshot.tracks.size()) && snapshot.tracks[i].solo;
-                drawHeaderButton(paint, words, RectPx{bx, rowY, kBtnS, kBtnS}, g.heads, "M", muted);
+                const bool solo  = (i < snapshot.tracks.size()) && snapshot.tracks[i].solo;
+                drawHeaderButton(paint, words, muteRect, g.heads, "M", muted);
                 bx += kBtnS + kBtnGap;
-                drawHeaderButton(paint, words, RectPx{bx, rowY, kBtnS, kBtnS}, g.heads, "S", solo);
+                drawHeaderButton(paint, words, soloRect, g.heads, "S", solo);
                 bx += kBtnS + 8.0f;
 
                 const float meterW = g.heads.x + kHeadW - kHeadPadRight - bx;

@@ -361,7 +361,15 @@ int main() {
 
         // Ruler scrubbing, scrollbars and mouse wheel
         aura::ui::TimelineWidget::update(
-            timelineState, mouse, dtSec, layout.timeline, transport, engine.sampleRate(), mixer.trackCount());
+            timelineState,
+            mouse,
+            dtSec,
+            layout.timeline,
+            transport,
+            engine.sampleRate(),
+            mixer.trackCount(),
+            &mixer
+        );
 
         aura::ui::SidePanel::update(
             leftPanelState, mouse, layout.leftPanel, layout.leftResizeHandle,

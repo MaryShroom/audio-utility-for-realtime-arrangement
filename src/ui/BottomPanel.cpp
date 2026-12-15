@@ -165,11 +165,6 @@ void BottomPanel::renderTabBar(
                 words.centred(names[i], r, strip, active ? theme::kPaper : theme::kInk);
             }
 
-            // Top border of the separate body box (only when the body is showing).
-            if (!state.collapsed && panel.h > kTabH + BottomPanel::kBodyGap) {
-                paint.hLine(strip.x, strip.y + strip.h - 1.0f, strip.w, strip, theme::kInk);
-            }
-
             if (snapFits(panel, state.collapsed) && rollActive) {
                 const RectPx first = snapButton(panel, 0);
                 const float labelW = font.measureTextWidth("SNAP");
