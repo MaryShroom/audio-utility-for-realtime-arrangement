@@ -214,9 +214,10 @@ public:
     void clearTracks();
 
     // Audio thread. Gathers the NoteOn / NoteOff events of every audible MIDI track for the
-    // block, sorted by time, and returns how many it wrote. Mute and solo work as for audio.
-    // Performs zero heap allocations and zero locks.
-    [[nodiscard]] std::size_t collectMidiEvents(
+    // block, sorted by time, into `out`. Mute and solo work as for audio. If `out` is too small,
+    // notes are missed but NoteOffs are kept first; the result says when that happened and when
+    // a NoteOff was lost anyway (then silence the synth). Zero heap allocations and zero locks.
+    [[nodiscard]] MidiCollectResult collectMidiEvents(
         MidiPatternStore& patterns,
         const Transport& transport,
         std::size_t startFrame,

@@ -46,15 +46,15 @@ void MidiTrack::reclaimRetired() {
     std::erase_if(retired_, [inUse](const std::unique_ptr<const InstanceList>& l) { return l.get() != inUse; });
 }
 
-std::size_t MidiTrack::collectEvents(
+void MidiTrack::collectEvents(
     MidiPatternStore& patterns,
     const Transport& transport,
     std::size_t blockStartFrame,
     std::size_t blockFrames,
     double sampleRate,
-    std::span<MidiEvent> out
+    MidiEventSink& sink
 ) const noexcept {
-    if (blockFrames == 0 || out.empty()) return 0;
+    if (blockFrames == 0) return;
 
     // Announce which list is being read (hazard pointer), so the control thread cannot free it.
     const InstanceList* list = nullptr;
@@ -68,15 +68,11 @@ std::size_t MidiTrack::collectEvents(
         ~Release() { h.store(nullptr, std::memory_order_release); }
     } release{hazard_};
 
-    std::size_t written = 0;
     for (const MidiClipInstance& instance : list->instances) {
-        if (written >= out.size()) break;
         const MidiPatternSnapshot* notes = patterns.readForAudio(instance.patternId);
         if (notes == nullptr) continue;
 
-        written += MidiClipScheduler::collectBlockEventsFromSnapshot(
-            *notes, instance, transport, blockStartFrame, blockFrames, sampleRate,
-            out.subspan(written));
+        MidiClipScheduler::collectBlockEventsInto(
+            *notes, instance, transport, blockStartFrame, blockFrames, sampleRate, sink);
     }
-    return written;
 }

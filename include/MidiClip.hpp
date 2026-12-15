@@ -63,6 +63,50 @@ struct MidiClipInstance {
     [[nodiscard]] double endBeat() const noexcept { return startBeat + lengthBeats; }
 };
 
+// Fills a fixed buffer with one block's events. When the buffer is full a NoteOff is never
+// thrown away in favour of a NoteOn: it takes the place of a NoteOn already in the buffer, so
+// at worst a note is missed rather than left sounding forever. Only when the buffer holds
+// nothing but NoteOffs is one really lost; lostNoteOff() then tells the host to silence the synth.
+class MidiEventSink {
+public:
+    explicit MidiEventSink(std::span<MidiEvent> out) noexcept : out_(out) {}
+
+    void push(const MidiEvent& event) noexcept {
+        if (count_ < out_.size()) {
+            out_[count_++] = event;
+            return;
+        }
+        overflowed_ = true;
+        if (event.type != MidiEventType::NoteOff) return;   // a lost NoteOn only means a missed note
+
+        for (std::size_t i = count_; i-- > 0;) {
+            if (out_[i].type == MidiEventType::NoteOn) {
+                out_[i] = event;
+                return;
+            }
+        }
+        lostNoteOff_ = true;
+    }
+
+    [[nodiscard]] std::size_t size() const noexcept { return count_; }
+    [[nodiscard]] bool overflowed() const noexcept { return overflowed_; }
+    [[nodiscard]] bool lostNoteOff() const noexcept { return lostNoteOff_; }
+    [[nodiscard]] std::span<MidiEvent> events() noexcept { return out_.first(count_); }
+
+private:
+    std::span<MidiEvent> out_;
+    std::size_t count_{0};
+    bool overflowed_{false};
+    bool lostNoteOff_{false};
+};
+
+// What a block's event collection produced.
+struct MidiCollectResult {
+    std::size_t count{0};        // events written, sorted
+    bool overflowed{false};      // the buffer was full: some notes were missed
+    bool lostNoteOff{false};     // a NoteOff was lost: a note may be stuck, silence the synth
+};
+
 struct ScheduledMidiEvent {
     MidiEvent event{};
     double timelineBeat{0.0};
@@ -76,6 +120,8 @@ inline constexpr std::size_t kMaxSnapshotNotes = 4096;
 
 class MidiClipScheduler {
 public:
+    // Both return the events sorted, and how many there are. If `outEvents` is too small, notes
+    // are missed but a NoteOff is kept in preference to a NoteOn (see MidiEventSink).
     [[nodiscard]] static std::size_t collectBlockEvents(
         const MidiPattern& pattern,
         const MidiClipInstance& instance,
@@ -85,15 +131,10 @@ public:
         double sampleRate,
         std::span<MidiEvent> outEvents
     ) noexcept {
-        return collectFromNotes(
-            pattern.notes(),
-            instance,
-            transport,
-            blockStartFrame,
-            blockFrames,
-            sampleRate,
-            outEvents
-        );
+        MidiEventSink sink(outEvents);
+        collectFromNotes(pattern.notes(), instance, transport, blockStartFrame, blockFrames, sampleRate, sink);
+        sortEvents(sink.events());
+        return sink.size();
     }
 
     [[nodiscard]] static std::size_t collectBlockEventsFromSnapshot(
@@ -105,62 +146,65 @@ public:
         double sampleRate,
         std::span<MidiEvent> outEvents
     ) noexcept {
-        return collectFromNotes(
-            pattern.notes,
-            instance,
-            transport,
-            blockStartFrame,
-            blockFrames,
-            sampleRate,
-            outEvents
-        );
+        MidiEventSink sink(outEvents);
+        collectFromNotes(pattern.notes, instance, transport, blockStartFrame, blockFrames, sampleRate, sink);
+        sortEvents(sink.events());
+        return sink.size();
+    }
+
+    // Adds a clip's events to a shared sink, NOT sorted. For merging several clips: sort the
+    // sink's events() once at the end.
+    static void collectBlockEventsInto(
+        const MidiPatternSnapshot& pattern,
+        const MidiClipInstance& instance,
+        const Transport& transport,
+        std::size_t blockStartFrame,
+        std::size_t blockFrames,
+        double sampleRate,
+        MidiEventSink& sink
+    ) noexcept {
+        collectFromNotes(pattern.notes, instance, transport, blockStartFrame, blockFrames, sampleRate, sink);
     }
 
     // Puts events in playing order. Use it after merging events from several clips.
     static void sort(std::span<MidiEvent> ev) noexcept { sortEvents(ev); }
 
 private:
-    [[nodiscard]] static std::size_t collectFromNotes(
+    static void collectFromNotes(
         std::span<const MidiNote> notes,
         const MidiClipInstance& instance,
         const Transport& transport,
         std::size_t blockStartFrame,
         std::size_t blockFrames,
         double sampleRate,
-        std::span<MidiEvent> outEvents
+        MidiEventSink& sink
     ) noexcept {
-        if (!transport.isPlaying() || blockFrames == 0 || sampleRate <= 0.0 || outEvents.empty()) {
-            return 0;
-        }
+        if (!transport.isPlaying() || blockFrames == 0 || sampleRate <= 0.0) return;
 
         const double blockStartBeat = transport.framesToBeats(blockStartFrame, sampleRate);
         const double blockEndBeat = transport.framesToBeats(blockStartFrame + blockFrames, sampleRate);
-        if (blockEndBeat <= blockStartBeat) return 0;
-
-        std::size_t written = 0;
+        if (blockEndBeat <= blockStartBeat) return;
 
         auto emitAtBeat = [&](double beat, MidiEventType type, std::uint8_t pitch, std::uint8_t vel, std::uint8_t ch) noexcept {
-            if (written >= outEvents.size()) return;
-
             if (beat + 1e-9 < blockStartBeat || beat + 1e-9 >= blockEndBeat) return;
 
             const std::size_t eventFrame = transport.beatsToFrames(beat, sampleRate);
             const std::size_t offset = (eventFrame > blockStartFrame) ? (eventFrame - blockStartFrame) : 0;
             const std::size_t clampedOffset = std::min(offset, blockFrames - 1);
 
-            outEvents[written++] = MidiEvent{
+            sink.push(MidiEvent{
                 .type = type,
                 .channel = ch,
                 .data1 = pitch,
                 .data2 = vel,
                 .sampleOffset = clampedOffset
-            };
+            });
         };
 
         const double clipStart = instance.startBeat;
         const double clipOffset = instance.offsetBeats;
         const double clipEndLocal = clipOffset + instance.lengthBeats;   // pattern beat where the clip ends
-        if (instance.lengthBeats <= 0.0) return 0;
+        if (instance.lengthBeats <= 0.0) return;
 
         for (const MidiNote& note : notes) {
             if (note.durationBeats <= 0.0) continue;
@@ -186,8 +230,6 @@ private:
             emitAtBeat(noteOffBeat, MidiEventType::NoteOff, safePitch, 0u, safeCh);
         }
 
-        sortEvents(outEvents.first(written));
-        return written;
     }
 
     // The synth consumes events in order of sampleOffset, but notes can be stored in any order

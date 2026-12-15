@@ -79,16 +79,17 @@ public:
         return revision_.load(std::memory_order_acquire);
     }
 
-    // Audio thread. Appends this track's NoteOn / NoteOff events for the block to `out` and
-    // returns how many it wrote. Events are NOT sorted across instances: the caller sorts.
+    // Audio thread. Adds this track's NoteOn / NoteOff events for the block to `sink`, NOT sorted
+    // across instances: the caller sorts the sink's events once at the end. Every instance is
+    // visited even when the sink is full, so NoteOffs still get through (see MidiEventSink).
     // Performs zero heap allocations and zero locks. One audio thread at a time.
-    [[nodiscard]] std::size_t collectEvents(
+    void collectEvents(
         MidiPatternStore& patterns,
         const Transport& transport,
         std::size_t blockStartFrame,
         std::size_t blockFrames,
         double sampleRate,
-        std::span<MidiEvent> out
+        MidiEventSink& sink
     ) const noexcept;
 
 private:

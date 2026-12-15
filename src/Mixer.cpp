@@ -134,7 +134,7 @@ MixerTrack& Mixer::addMidiTrack(std::string name) {
     return *tracks_[index];
 }
 
-std::size_t Mixer::collectMidiEvents(
+MidiCollectResult Mixer::collectMidiEvents(
     MidiPatternStore& patterns,
     const Transport& transport,
     std::size_t startFrame,
@@ -150,18 +150,17 @@ std::size_t Mixer::collectMidiEvents(
         if (t && !t->isRemoved() && t->isSolo()) { anySolo = true; break; }
     }
 
-    std::size_t written = 0;
-    for (std::size_t ti = 0; ti < count && written < out.size(); ++ti) {
+    MidiEventSink sink(out);
+    for (std::size_t ti = 0; ti < count; ++ti) {
         const auto& t = tracks_[ti];
         if (!t || !t->isMidi() || t->isRemoved()) continue;
         if (t->isMuted() || (anySolo && !t->isSolo())) continue;
 
-        written += t->midi->collectEvents(
-            patterns, transport, startFrame, numFrames, sampleRate, out.subspan(written));
+        t->midi->collectEvents(patterns, transport, startFrame, numFrames, sampleRate, sink);
     }
 
-    MidiClipScheduler::sort(out.first(written));   // clips and tracks were collected one by one
-    return written;
+    MidiClipScheduler::sort(sink.events());   // clips and tracks were collected one by one
+    return MidiCollectResult{sink.size(), sink.overflowed(), sink.lostNoteOff()};
 }
 
 std::uint64_t Mixer::midiStateSignature() const noexcept {

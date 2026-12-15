@@ -172,6 +172,7 @@ int main() {
 
     bool wasPlaying = false;
     std::uint64_t lastMidiState = 0;
+    bool silenceSynth = false;   // a NoteOff was lost last block: release everything
     std::size_t expectedNextFrame = 0;
 
     engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
@@ -205,12 +206,13 @@ int main() {
         // A MIDI clip was edited, or a MIDI track was muted / soloed / removed: notes that are
         // sounding now might never get their NoteOff.
         const std::uint64_t midiState = mixer.midiStateSignature();
-        if (midiState != lastMidiState) {
+        if (midiState != lastMidiState || silenceSynth) {
             pianoSynth.allNotesOff();
             lastMidiState = midiState;
+            silenceSynth = false;
         }
 
-        const std::size_t eventCount = mixer.collectMidiEvents(
+        const MidiCollectResult midiResult = mixer.collectMidiEvents(
             patternStore,
             transport,
             startFrame,
@@ -218,6 +220,9 @@ int main() {
             sampleRateHz,
             std::span<MidiEvent>(midiBlockEvents.data(), midiBlockEvents.size())
         );
+
+        const std::size_t eventCount = midiResult.count;
+        silenceSynth = midiResult.lostNoteOff;   // takes effect at the start of the next block
 
         std::span<float> synthMono(synthScratch.data(), n);
         pianoSynth.renderBlock(
