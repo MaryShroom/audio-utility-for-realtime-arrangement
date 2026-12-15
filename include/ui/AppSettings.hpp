@@ -9,6 +9,18 @@ struct AppSettings {
     int maxFps{60};
     int idleWaitMs{33};   // how long the loop waits for input when nothing is moving
 
+    // Panel layout, restored on the next start. Sizes are in pixels, 0 = automatic.
+    int leftWidth{0};
+    int rightWidth{0};
+    int bottomHeight{0};
+    bool leftCollapsed{false};
+    bool rightCollapsed{false};
+    bool bottomCollapsed{false};
+    int bottomTab{0};     // 0 = mixer, 1 = piano roll
+    int snapIndex{1};     // piano roll snap: 0 = 1/4, 1 = 1/8, 2 = 1/16
+
+    bool operator==(const AppSettings&) const = default;
+
     // $XDG_CONFIG_HOME/aura/settings.conf, else ~/.config/aura/settings.conf.
     // Empty when neither variable is set.
     [[nodiscard]] static std::filesystem::path defaultPath();

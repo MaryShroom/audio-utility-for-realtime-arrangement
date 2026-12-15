@@ -36,8 +36,22 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         if (std::from_chars(first, last, value).ec != std::errc{}) continue;
 
         // The ranges stop a hand-edited file from freezing or spinning the UI.
-        if (key == "max_fps" && value >= 15 && value <= 240) out.maxFps = value;
-        if (key == "idle_wait_ms" && value >= 1 && value <= 250) out.idleWaitMs = value;
+        const auto take = [&](const char* name, int lo, int hi, int& dst) {
+            if (key == name && value >= lo && value <= hi) dst = value;
+        };
+        take("max_fps", 15, 240, out.maxFps);
+        take("idle_wait_ms", 1, 250, out.idleWaitMs);
+        take("left_width", 0, 4000, out.leftWidth);
+        take("right_width", 0, 4000, out.rightWidth);
+        take("bottom_height", 0, 4000, out.bottomHeight);
+        take("bottom_tab", 0, 1, out.bottomTab);
+        take("snap", 0, 2, out.snapIndex);
+        const auto takeFlag = [&](const char* name, bool& dst) {
+            if (key == name && (value == 0 || value == 1)) dst = (value == 1);
+        };
+        takeFlag("left_collapsed", out.leftCollapsed);
+        takeFlag("right_collapsed", out.rightCollapsed);
+        takeFlag("bottom_collapsed", out.bottomCollapsed);
     }
     return out;
 }
@@ -50,7 +64,15 @@ bool AppSettings::save(const std::filesystem::path& path) const {
 
     std::ofstream out(path, std::ios::trunc);
     out << "max_fps=" << maxFps << '\n'
-        << "idle_wait_ms=" << idleWaitMs << '\n';
+        << "idle_wait_ms=" << idleWaitMs << '\n'
+        << "left_width=" << leftWidth << '\n'
+        << "right_width=" << rightWidth << '\n'
+        << "bottom_height=" << bottomHeight << '\n'
+        << "left_collapsed=" << (leftCollapsed ? 1 : 0) << '\n'
+        << "right_collapsed=" << (rightCollapsed ? 1 : 0) << '\n'
+        << "bottom_collapsed=" << (bottomCollapsed ? 1 : 0) << '\n'
+        << "bottom_tab=" << bottomTab << '\n'
+        << "snap=" << snapIndex << '\n';
     return static_cast<bool>(out.flush());
 }
 

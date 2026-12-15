@@ -267,6 +267,17 @@ int main() {
     aura::ui::SidePanelState rightPanelState;
     aura::ui::PianoRollState rollState;
 
+    // Panel layout from the last run.
+    leftPanelState.customWidthPx = static_cast<float>(settings.leftWidth);
+    rightPanelState.customWidthPx = static_cast<float>(settings.rightWidth);
+    panelState.customHeightPx = static_cast<float>(settings.bottomHeight);
+    leftPanelState.collapsed = settings.leftCollapsed;
+    rightPanelState.collapsed = settings.rightCollapsed;
+    panelState.collapsed = settings.bottomCollapsed;
+    panelState.tab = settings.bottomTab == 1 ? aura::ui::BottomPanelState::Tab::PianoRoll
+                                             : aura::ui::BottomPanelState::Tab::Mixer;
+    rollState.snapIndex = static_cast<std::uint8_t>(settings.snapIndex);
+
     std::uint64_t prevFrameMs = SDL_GetTicks64();
     std::uint64_t activeHoldUntilMs = prevFrameMs + kInputHoldMs;
     int pollTimeoutMs = 0;
@@ -359,6 +370,11 @@ int main() {
             }
         }
 
+        // F1 / F2 / F3 fold the left, bottom and right panels (same rules as the view buttons).
+        if (mouse.toggleLeftPressed && !leftAutoFolded) leftPanelState.collapsed = !leftPanelState.collapsed;
+        if (mouse.toggleBottomPressed && !bottomAutoFolded) panelState.collapsed = !panelState.collapsed;
+        if (mouse.toggleRightPressed && !rightAutoFolded) rightPanelState.collapsed = !rightPanelState.collapsed;
+
         // Ruler scrubbing, scrollbars and mouse wheel
         aura::ui::TimelineWidget::update(
             timelineState,
@@ -384,6 +400,25 @@ int main() {
         if (leftAutoFolded) leftPanelState.collapsed = false;
         if (rightAutoFolded) rightPanelState.collapsed = false;
         if (bottomAutoFolded) panelState.collapsed = false;
+
+        // Save the panel layout when it changes. Not while a grip is being dragged, so the
+        // file is written once, when the drag ends.
+        if (!panelState.resizing && !leftPanelState.resizing && !rightPanelState.resizing) {
+            aura::ui::AppSettings now = settings;
+            now.leftWidth = static_cast<int>(std::lround(leftPanelState.customWidthPx));
+            now.rightWidth = static_cast<int>(std::lround(rightPanelState.customWidthPx));
+            now.bottomHeight = static_cast<int>(std::lround(panelState.customHeightPx));
+            now.leftCollapsed = leftPanelState.collapsed;
+            now.rightCollapsed = rightPanelState.collapsed;
+            now.bottomCollapsed = panelState.collapsed;
+            now.bottomTab = panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll ? 1 : 0;
+            now.snapIndex = std::min<int>(rollState.snapIndex, 2);
+            if (!(now == settings)) {
+                settings = now;
+                if (!settings.save(settingsPath))
+                    std::cerr << "Could not save settings to " << settingsPath << '\n';
+            }
+        }
 
         if (layout.mixerVisible) {
             const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer, panelState.collapsed);

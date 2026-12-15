@@ -85,6 +85,9 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.selectAllPressed = false;
     mouse_.leftDoubleClicked = false;
     mouse_.deselectPressed = false;
+    mouse_.toggleLeftPressed = false;
+    mouse_.toggleBottomPressed = false;
+    mouse_.toggleRightPressed = false;
 
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
@@ -115,6 +118,11 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     if (ev.key.repeat == 0 &&
                         (ev.key.keysym.sym == SDLK_DELETE || ev.key.keysym.sym == SDLK_BACKSPACE)) {
                         mouse_.deletePressed = true;
+                    }
+                    if (ev.key.repeat == 0) {
+                        if (ev.key.keysym.sym == SDLK_F1) mouse_.toggleLeftPressed = true;
+                        if (ev.key.keysym.sym == SDLK_F2) mouse_.toggleBottomPressed = true;
+                        if (ev.key.keysym.sym == SDLK_F3) mouse_.toggleRightPressed = true;
                     }
                     if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_ESCAPE) {
                         mouse_.deselectPressed = true;
