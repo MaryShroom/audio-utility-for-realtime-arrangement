@@ -48,7 +48,8 @@ public:
         ScissorGuard::GlEnableFn glEnableFn,
         ScissorGuard::GlDisableFn glDisableFn,
         ScissorGuard::GlScissorFn glScissorFn,
-        float scrollPx = 0.0f
+        float scrollPx = 0.0f,
+        bool scrollGrabbed = false
     ) const noexcept;
 
     static void update(

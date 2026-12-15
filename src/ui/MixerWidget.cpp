@@ -20,6 +20,9 @@ namespace {
 constexpr float kMaxMasterGain = 1.5f;
 constexpr float kScrollbarH = 10.0f;
 constexpr float kScrollbarPad = 2.0f;
+constexpr ColorRgb kScrollTrack{0.98f, 0.98f, 0.98f};
+constexpr ColorRgb kScrollGrab{0.75f, 0.75f, 0.75f};
+constexpr ColorRgb kScrollGrabActive{0.49f, 0.49f, 0.49f};
 constexpr float kMinThumbW = 24.0f;
 
 float sanitizePeak(float v) noexcept {
@@ -588,7 +591,8 @@ void MixerWidget::render(
     ScissorGuard::GlEnableFn glEnableFn,
     ScissorGuard::GlDisableFn glDisableFn,
     ScissorGuard::GlScissorFn glScissorFn,
-    float scrollPx
+    float scrollPx,
+    bool scrollGrabbed
 ) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) return;
 
@@ -645,8 +649,11 @@ void MixerWidget::render(
                 }
 
                 if (scroll.visible) {
-                    drawBoxFill(clippedBatch, scroll.barRect, viewportW, viewportH, theme::kPaper);
-                    drawBoxFill(clippedBatch, scroll.thumbRect, viewportW, viewportH, theme::kGrid);
+                    drawBoxFill(clippedBatch, scroll.barRect, viewportW, viewportH, kScrollTrack);
+                    const RectPx t = scroll.thumbRect;
+                    drawBoxFill(clippedBatch,
+                                RectPx{t.x + 1.0f, t.y + 1.0f, std::max(0.0f, t.w - 2.0f), std::max(0.0f, t.h - 2.0f)},
+                                viewportW, viewportH, scrollGrabbed ? kScrollGrabActive : kScrollGrab);
                 }
             }
 
@@ -696,11 +703,6 @@ void MixerWidget::render(
                 }
 
                 drawBoxOutline(clippedBatch, tracksBox, viewportW, viewportH, theme::kInk);
-
-                if (scroll.visible) {
-                    drawBoxOutline(clippedBatch, scroll.barRect, viewportW, viewportH, theme::kInk);
-                    drawBoxOutline(clippedBatch, scroll.thumbRect, viewportW, viewportH, theme::kInk);
-                }
             }
 
             if (masterW > 1.0f) {
