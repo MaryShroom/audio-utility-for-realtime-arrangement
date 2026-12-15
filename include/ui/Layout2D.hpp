@@ -204,7 +204,7 @@ inline void addRectPx(
 
     constexpr float kPad = 8.0f;
     constexpr float kGap = 6.0f;
-    constexpr float kCollapsedH = 22.0f;
+    constexpr float kCollapsedH = 18.0f;
     constexpr float kTransportH = 48.0f;
     constexpr float kMinTimelineH = 88.0f;
     constexpr float kPreferredPanelDefaultH = 242.0f;

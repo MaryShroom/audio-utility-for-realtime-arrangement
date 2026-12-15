@@ -373,7 +373,7 @@ void UiRenderer::render(
         const RectPx content = BottomPanel::contentRect(layout.mixer, panel.collapsed);
 
         bottomPanel_.renderTabBar(
-            quadBatch_, panel, roll, fontAtlas_, glyphScratch_, layout.mixer, w, h,
+            quadBatch_, panel, roll, smallFontAtlas_, glyphScratch_, layout.mixer, w, h,
             enableFn, disableFn, scissorFn);
 
         if (!panel.collapsed && content.h > 0.0f) {

@@ -10,32 +10,31 @@ namespace {
 
 using namespace paintkit;
 
-constexpr float kMixerTabW = 96.0f;
-constexpr float kRollTabW = 120.0f;
+constexpr float kMixerTabW = 84.0f;
+constexpr float kRollTabW = 104.0f;
+constexpr float kTabGap = 4.0f;
 constexpr float kToggleBtnW = 24.0f;
 constexpr float kSnapBtnW = 40.0f;
 constexpr float kSnapGap = 4.0f;
 constexpr float kRightPad = 6.0f;
 constexpr float kSnapLabelGap = 8.0f;
 
-constexpr ColorRgb kTabIdle{0.86f, 0.86f, 0.85f};
-
 RectPx tabRect(RectPx panel, int index) noexcept {
-    const float x = index == 0 ? panel.x : panel.x + kMixerTabW - 1.0f;
+    const float x = index == 0 ? panel.x : panel.x + kMixerTabW + kTabGap;
     const float w = index == 0 ? kMixerTabW : kRollTabW;
     return RectPx{x, panel.y, w, BottomPanel::kTabH};
 }
 
 bool toggleFits(RectPx panel) noexcept {
-    return panel.w >= (kMixerTabW + kRollTabW + kToggleBtnW + kRightPad + 16.0f);
+    return panel.w >= (kMixerTabW + kTabGap + kRollTabW + kToggleBtnW + kRightPad + 16.0f);
 }
 
 RectPx toggleButton(RectPx panel) noexcept {
     return RectPx{
         panel.x + panel.w - kRightPad - kToggleBtnW,
-        panel.y + 2.0f,
+        panel.y,
         kToggleBtnW,
-        BottomPanel::kTabH - 4.0f
+        BottomPanel::kTabH
     };
 }
 
@@ -43,7 +42,7 @@ RectPx toggleButton(RectPx panel) noexcept {
 bool snapFits(RectPx panel, bool collapsed) noexcept {
     if (collapsed) return false;
     const float reservedToggle = toggleFits(panel) ? (kToggleBtnW + kSnapGap) : 0.0f;
-    const float need = kMixerTabW + kRollTabW + 3.0f * kSnapBtnW + 2.0f * kSnapGap + reservedToggle + kRightPad + 70.0f;
+    const float need = kMixerTabW + kTabGap + kRollTabW + 3.0f * kSnapBtnW + 2.0f * kSnapGap + reservedToggle + kRightPad + 70.0f;
     return panel.w >= need;
 }
 
@@ -51,7 +50,7 @@ RectPx snapButton(RectPx panel, int i) noexcept {
     const float reservedToggle = toggleFits(panel) ? (kToggleBtnW + kSnapGap) : 0.0f;
     const float total = 3.0f * kSnapBtnW + 2.0f * kSnapGap;
     const float startX = panel.x + panel.w - kRightPad - reservedToggle - total;
-    return RectPx{startX + static_cast<float>(i) * (kSnapBtnW + kSnapGap), panel.y + 2.0f, kSnapBtnW, BottomPanel::kTabH - 4.0f};
+    return RectPx{startX + static_cast<float>(i) * (kSnapBtnW + kSnapGap), panel.y, kSnapBtnW, BottomPanel::kTabH};
 }
 
 const char* snapLabel(int i) noexcept {
@@ -145,7 +144,9 @@ void BottomPanel::renderTabBar(
 ) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || panel.w <= 0.0f || panel.h < kTabH) return;
 
-    const RectPx strip{panel.x, panel.y, panel.w, kTabH};
+    const float stripH = (state.collapsed || panel.h <= kTabH + BottomPanel::kBodyGap)
+        ? kTabH : kTabH + BottomPanel::kBodyGap;
+    const RectPx strip{panel.x, panel.y, panel.w, stripH};
     drawClippedRegion(
         batch, strip, viewportW, viewportH, glEnableFn, glDisableFn, glScissorFn,
         [&](QuadBatch& b) noexcept {
@@ -159,18 +160,14 @@ void BottomPanel::renderTabBar(
             for (int i = 0; i < 2; ++i) {
                 const bool active = !state.collapsed && ((i == 0) != rollActive);
                 const RectPx r = tabRect(panel, i);
-                paint.fill(r, strip, active ? theme::kPaper : kTabIdle);
+                paint.fill(r, strip, active ? theme::kInk : theme::kPaper);
                 paint.outline(r, strip, theme::kInk);
-                words.centred(names[i], r, strip, active ? theme::kInk : theme::kShade);
+                words.centred(names[i], r, strip, active ? theme::kPaper : theme::kInk);
             }
 
-            // The line under the strip belongs to the content panel's outline, except under the
-            // active tab where we open a gap so the tab looks joined to the panel.
-            paint.hLine(strip.x, strip.y + kTabH - 1.0f, strip.w, strip, theme::kInk);
-
-            if (!state.collapsed) {
-                const RectPx act = tabRect(panel, rollActive ? 1 : 0);
-                paint.fill(RectPx{act.x + 1.0f, strip.y + kTabH - 1.0f, act.w - 2.0f, 1.0f}, strip, theme::kPaper);
+            // Top border of the separate body box (only when the body is showing).
+            if (!state.collapsed && panel.h > kTabH + BottomPanel::kBodyGap) {
+                paint.hLine(strip.x, strip.y + strip.h - 1.0f, strip.w, strip, theme::kInk);
             }
 
             if (snapFits(panel, state.collapsed) && rollActive) {
@@ -192,7 +189,7 @@ void BottomPanel::renderTabBar(
 
             if (toggleFits(panel)) {
                 const RectPx tr = toggleButton(panel);
-                paint.fill(tr, strip, state.collapsed ? kTabIdle : theme::kPaper);
+                paint.fill(tr, strip, theme::kPaper);
                 paint.outline(tr, strip, theme::kInk);
                 // Arrow points where the panel goes: down to tuck it away, up to bring it back.
                 drawChevronIcon(b, tr, viewportW, viewportH,
