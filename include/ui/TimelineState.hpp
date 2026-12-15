@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioClip.hpp"
+#include "MidiClip.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -31,6 +32,10 @@ namespace aura::ui {
         int dragCurTrack{-1};     // the track it is over now (differs from dragSrcTrack when moved across)
         std::vector<std::vector<AudioClip>> dragLists;   // every track's list at the start of a move
         bool dragChanged{false};
+
+        // Same idea for a MIDI clip being dragged (the track's list before the drag, in beats).
+        std::vector<MidiClipInstance> midiBefore;
+        double grabBeats{0.0};    // where inside the clip the mouse grabbed it
     };
 
 } // namespace aura::ui

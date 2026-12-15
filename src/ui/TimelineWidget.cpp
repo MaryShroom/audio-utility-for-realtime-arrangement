@@ -17,6 +17,7 @@
 #include "ClipCommands.hpp"
 #include "UndoStack.hpp"
 #include "Mixer.hpp"
+#include "MidiTrack.hpp"
 #include "Transport.hpp"
 #include "ui/QuadBatch.hpp"
 #include "ui/TextDraw.hpp"
@@ -240,6 +241,58 @@ void drawWaveform(
     }
 }
 
+// The picture inside a MIDI clip: one small bar per note, pitch going up the clip. Only the notes
+// the clip actually plays (offset .. offset + length) are shown.
+void drawMidiNotes(
+    const Painter& paint,
+    const MidiClipInstance& inst,
+    const MidiPattern* pattern,
+    RectPx area,
+    float clipLeftX,
+    const RectPx& visible
+) noexcept {
+    RectPx drawIn{};
+    if (pattern == nullptr || !intersect(area, visible, drawIn)) return;
+
+    const double from = inst.offsetBeats;
+    const double to = inst.offsetBeats + inst.lengthBeats;
+
+    int lowest = 127;
+    int highest = 0;
+    for (const MidiNote& n : pattern->notes()) {
+        if (n.durationBeats <= 0.0 || n.startBeat + n.durationBeats <= from || n.startBeat >= to) continue;
+        lowest = std::min(lowest, static_cast<int>(n.pitch));
+        highest = std::max(highest, static_cast<int>(n.pitch));
+    }
+    if (lowest > highest) return;   // nothing to show
+
+    // Keep a few semitones of range so a clip with one pitch does not get one giant bar.
+    int span = highest - lowest + 1;
+    constexpr int kMinSpan = 12;
+    if (span < kMinSpan) {
+        lowest = std::max(0, lowest - (kMinSpan - span) / 2);
+        span = kMinSpan;
+    }
+    const float usableH = std::max(1.0f, area.h - 4.0f);
+    const float rowH = std::clamp(std::floor(usableH / static_cast<float>(span)), 1.0f, 4.0f);
+    const float bottom = area.y + area.h - 2.0f;
+
+    for (const MidiNote& n : pattern->notes()) {
+        if (n.durationBeats <= 0.0) continue;
+        const double s = std::max(n.startBeat, from);
+        const double e = std::min(n.startBeat + n.durationBeats, to);
+        if (e <= s) continue;
+
+        const float x = clipLeftX + static_cast<float>(s - from) * TimelineWidget::kBeatPx;
+        const float w = std::max(1.0f, static_cast<float>(e - s) * TimelineWidget::kBeatPx - 1.0f);
+        if (x + w < drawIn.x || x > drawIn.x + drawIn.w) continue;   // off screen
+
+        const float y = bottom - static_cast<float>(static_cast<int>(n.pitch) - lowest + 1) * rowH;
+        paint.fill(RectPx{x, y, w, std::max(1.0f, rowH - (rowH > 2.0f ? 1.0f : 0.0f))}, drawIn,
+                   theme::kShade);
+    }
+}
+
 // ---- Track header controls (record-arm, mute, solo are visual only for now) ----
 constexpr float kBtnS = 18.0f;      // square button size
 constexpr float kBtnGap = 4.0f;
@@ -320,12 +373,20 @@ void TimelineWidget::update(
         return static_cast<std::size_t>(std::max(0.0, std::round(f / step) * step));
     };
     const std::size_t maxFrame = static_cast<std::size_t>(framesPerBeat * static_cast<double>(kBeats));
+    const auto beatAtX = [&](float x) {
+        return std::max(0.0, static_cast<double>(x - g.lanes.x + scrollXc) / kBeatPx);
+    };
+    const auto snapBeat = [](double b) { return std::round(b / kSnapBeats) * kSnapBeats; };
 
     // Forget a selection that no longer exists (track removed, list shortened).
     if (s.selTrack >= 0) {
         const bool trackOk = static_cast<std::size_t>(s.selTrack) < editTracks;
-        const bool clipOk = trackOk && s.selClip >= 0 &&
-            static_cast<std::size_t>(s.selClip) < mixer->trackAt(static_cast<std::size_t>(s.selTrack)).track->clips().size();
+        std::size_t listSize = 0;
+        if (trackOk) {
+            const MixerTrack& st = mixer->trackAt(static_cast<std::size_t>(s.selTrack));
+            listSize = st.isMidi() ? st.midi->instances().size() : st.track->clips().size();
+        }
+        const bool clipOk = trackOk && s.selClip >= 0 && static_cast<std::size_t>(s.selClip) < listSize;
         if (!trackOk) s.selTrack = -1;
         if (!clipOk) s.selClip = -1;
     }
@@ -377,13 +438,42 @@ void TimelineWidget::update(
             // Click in the lanes: select the clip under the mouse and start moving / trimming it.
             s.selTrack = -1;
             s.selClip = -1;
+            s.dragBefore.clear();
+            s.midiBefore.clear();
             const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
             const int ti = static_cast<int>(std::floor(row));
             if (row >= 0.0f && static_cast<std::size_t>(ti) < editTracks) {
                 s.selTrack = ti;
                 const float laneTop = g.lanes.y - scrollYc + static_cast<float>(ti) * kLaneH;
                 const auto& clips = mixer->trackAt(static_cast<std::size_t>(ti)).track->clips();
-                if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
+                if (mixer->trackAt(static_cast<std::size_t>(ti)).isMidi()) {
+                    // A MIDI track: the clips are in beats.
+                    if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
+                        const auto& insts = mixer->trackAt(static_cast<std::size_t>(ti)).midi->instances();
+                        for (int ci = static_cast<int>(insts.size()) - 1; ci >= 0; --ci) {   // top-most first
+                            const MidiClipInstance& c = insts[static_cast<std::size_t>(ci)];
+                            const float x1 = g.lanes.x - scrollXc + static_cast<float>(c.startBeat) * kBeatPx;
+                            const float x2 = g.lanes.x - scrollXc + static_cast<float>(c.endBeat()) * kBeatPx;
+                            if (m.x < x1 || m.x > x2) continue;
+
+                            s.selClip = ci;
+                            Drag zone = Drag::ClipMove;
+                            if (x2 - x1 >= kMinTrimClipPx) {
+                                if (m.x - x1 < kTrimEdgePx) zone = Drag::ClipTrimStart;
+                                else if (x2 - m.x < kTrimEdgePx) zone = Drag::ClipTrimEnd;
+                            }
+                            s.drag = zone;
+                            s.midiBefore = insts;
+                            s.dragSrcTrack = ti;
+                            s.dragSrcClip = ci;
+                            s.dragCurTrack = ti;
+                            s.dragLists.clear();
+                            s.grabBeats = beatAtX(m.x) - c.startBeat;
+                            s.dragChanged = false;
+                            break;
+                        }
+                    }
+                } else if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
                     for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {   // top-most first
                         const AudioClip& c = clips[static_cast<std::size_t>(ci)];
                         const float x1 = g.lanes.x - scrollXc + static_cast<float>(
@@ -425,6 +515,43 @@ void TimelineWidget::update(
             const float beat = (m.x - g.ruler.x + s.scrollX) / kBeatPx;
             const double clamped = std::clamp(static_cast<double>(beat), 0.0, static_cast<double>(kBeats) - 0.01);
             transport.seek(transport.beatsToFrames(clamped, static_cast<double>(sampleRate)));
+        } else if (isClipDrag(s.drag) && s.dragSrcTrack >= 0 && s.dragSrcClip >= 0 && mixer != nullptr &&
+                   static_cast<std::size_t>(s.dragSrcClip) < s.midiBefore.size() &&
+                   static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
+                   mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).isMidi()) {
+            // Moving / trimming a MIDI clip, in beats. It stays on its own track for now.
+            MidiTrack& midiTrack = *mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).midi;
+            const std::size_t srcClip = static_cast<std::size_t>(s.dragSrcClip);
+            const MidiClipInstance& orig = s.midiBefore[srcClip];
+            const double mouseBeat = beatAtX(m.x);
+            const double lastBeat = static_cast<double>(kBeats);
+
+            MidiClipInstance c = orig;
+            if (s.drag == Drag::ClipMove) {
+                c.startBeat = std::clamp(snapBeat(mouseBeat - s.grabBeats), 0.0,
+                                         std::max(0.0, lastBeat - orig.lengthBeats));
+            } else if (s.drag == Drag::ClipTrimEnd) {
+                const double end = std::clamp(snapBeat(mouseBeat), orig.startBeat + kSnapBeats,
+                                              std::max(orig.startBeat + kSnapBeats, lastBeat));
+                c.lengthBeats = end - orig.startBeat;
+            } else {   // trim start: the pattern keeps its place, so the offset moves with the start
+                const double earliest = std::max(0.0, orig.startBeat - orig.offsetBeats);
+                const double latest = std::max(earliest, orig.endBeat() - kSnapBeats);
+                const double start = std::clamp(snapBeat(mouseBeat), earliest, latest);
+                const double delta = start - orig.startBeat;
+                c.startBeat = start;
+                c.offsetBeats = orig.offsetBeats + delta;
+                c.lengthBeats = orig.lengthBeats - delta;
+            }
+
+            const bool changed = c.startBeat != orig.startBeat || c.lengthBeats != orig.lengthBeats ||
+                                 c.offsetBeats != orig.offsetBeats;
+            if (changed || s.dragChanged) {
+                std::vector<MidiClipInstance> work = s.midiBefore;
+                work[srcClip] = c;
+                midiTrack.setInstances(std::move(work));
+                s.dragChanged = true;
+            }
         } else if (isClipDrag(s.drag) && s.dragSrcTrack >= 0 && s.dragSrcClip >= 0 &&
                    static_cast<std::size_t>(s.dragSrcClip) < s.dragBefore.size() && mixer != nullptr) {
             const std::size_t src = static_cast<std::size_t>(s.dragSrcTrack);
@@ -438,7 +565,8 @@ void TimelineWidget::update(
 
                 // Track under the mouse (above the first or below the last lane = nearest track).
                 const int row = static_cast<int>(std::floor((m.y - g.lanes.y + scrollYc) / kLaneH));
-                const std::size_t dst = static_cast<std::size_t>(std::clamp(row, 0, static_cast<int>(editTracks) - 1));
+                std::size_t dst = static_cast<std::size_t>(std::clamp(row, 0, static_cast<int>(editTracks) - 1));
+                if (mixer->trackAt(dst).isMidi()) dst = static_cast<std::size_t>(s.dragCurTrack);   // audio does not go on a MIDI track
 
                 // Left a track it was only passing over: put that track back as it was.
                 if (static_cast<int>(dst) != s.dragCurTrack && s.dragCurTrack != s.dragSrcTrack) {
@@ -501,7 +629,14 @@ void TimelineWidget::update(
 
     // Mouse released after moving / trimming a clip: record it for undo (the lists are already live).
     if (!m.leftDown && isClipDrag(s.drag)) {
-        if (s.dragChanged && mixer != nullptr && s.dragSrcTrack >= 0 &&
+        if (!s.midiBefore.empty()) {
+            if (s.dragChanged && mixer != nullptr && s.dragSrcTrack >= 0 &&
+                static_cast<std::size_t>(s.dragSrcTrack) < editTracks && undo != nullptr) {
+                MidiTrack& mt = *mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).midi;
+                const char* label = s.drag == Drag::ClipMove ? "Move MIDI Clip" : "Trim MIDI Clip";
+                undo->execute(std::make_unique<SetMidiInstancesCommand>(mt, std::move(s.midiBefore), mt.instances(), label));
+            }
+        } else if (s.dragChanged && mixer != nullptr && s.dragSrcTrack >= 0 &&
             static_cast<std::size_t>(s.dragSrcTrack) < editTracks && undo != nullptr) {
             AudioTrack& srcTr = *mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).track;
             if (s.dragCurTrack != s.dragSrcTrack && s.dragCurTrack >= 0 &&
@@ -517,6 +652,7 @@ void TimelineWidget::update(
             }
         }
         s.dragBefore.clear();
+        s.midiBefore.clear();
         s.dragLists.clear();
         s.dragChanged = false;
     }
@@ -537,9 +673,26 @@ void TimelineWidget::update(
                 tr.setClips(std::move(after));
             }
         };
+        const auto commitMidi = [&](std::size_t ti, std::vector<MidiClipInstance> before,
+                                    std::vector<MidiClipInstance> after, const char* label) {
+            MidiTrack& mt = *mixer->trackAt(ti).midi;
+            if (undo != nullptr) {
+                undo->execute(std::make_unique<SetMidiInstancesCommand>(mt, std::move(before), std::move(after), label));
+            } else {
+                mt.setInstances(std::move(after));
+            }
+        };
         const bool haveSel = s.selTrack >= 0 && s.selClip >= 0;
+        const bool selIsMidi = haveSel && mixer->trackAt(static_cast<std::size_t>(s.selTrack)).isMidi();
 
-        if (m.deletePressed && haveSel) {
+        if (m.deletePressed && selIsMidi) {
+            const std::size_t ti = static_cast<std::size_t>(s.selTrack);
+            std::vector<MidiClipInstance> before = mixer->trackAt(ti).midi->instances();
+            std::vector<MidiClipInstance> after = before;
+            after.erase(after.begin() + s.selClip);
+            commitMidi(ti, std::move(before), std::move(after), "Delete MIDI Clip");
+            s.selClip = -1;
+        } else if (m.deletePressed && haveSel) {
             const std::size_t ti = static_cast<std::size_t>(s.selTrack);
             std::vector<AudioClip> before = mixer->trackAt(ti).track->clips();
             std::vector<AudioClip> after = before;
@@ -548,7 +701,19 @@ void TimelineWidget::update(
             s.selClip = -1;
         }
 
-        if (m.duplicatePressed && haveSel) {
+        if (m.duplicatePressed && selIsMidi) {
+            // The copy plays the same pattern, right after the original.
+            const std::size_t ti = static_cast<std::size_t>(s.selTrack);
+            std::vector<MidiClipInstance> before = mixer->trackAt(ti).midi->instances();
+            MidiClipInstance copy = before[static_cast<std::size_t>(s.selClip)];
+            copy.startBeat = copy.endBeat();
+            if (copy.endBeat() <= static_cast<double>(kBeats)) {
+                std::vector<MidiClipInstance> after = before;
+                after.insert(after.begin() + s.selClip + 1, copy);
+                commitMidi(ti, std::move(before), std::move(after), "Duplicate MIDI Clip");
+                s.selClip += 1;
+            }
+        } else if (m.duplicatePressed && haveSel) {
             const std::size_t ti = static_cast<std::size_t>(s.selTrack);
             std::vector<AudioClip> before = mixer->trackAt(ti).track->clips();
             const AudioClip& src = before[static_cast<std::size_t>(s.selClip)];
@@ -569,7 +734,34 @@ void TimelineWidget::update(
                 const int row = static_cast<int>(std::floor((m.y - g.lanes.y + scrollYc) / kLaneH));
                 if (row >= 0 && static_cast<std::size_t>(row) < editTracks) ti = row;
             }
-            if (ti >= 0 && static_cast<std::size_t>(ti) < editTracks) {
+            if (ti >= 0 && static_cast<std::size_t>(ti) < editTracks &&
+                mixer->trackAt(static_cast<std::size_t>(ti)).isMidi()) {
+                // Cut the MIDI clip at the playhead into two clips that play the same pattern.
+                const double beat = transport.framesToBeats(frame, sr);
+                std::vector<MidiClipInstance> before = mixer->trackAt(static_cast<std::size_t>(ti)).midi->instances();
+                int idx = (ti == s.selTrack) ? s.selClip : -1;
+                if (idx < 0) {
+                    for (std::size_t ci = 0; ci < before.size(); ++ci) {
+                        if (beat > before[ci].startBeat && beat < before[ci].endBeat()) { idx = static_cast<int>(ci); break; }
+                    }
+                }
+                if (idx >= 0 && static_cast<std::size_t>(idx) < before.size()) {
+                    MidiClipInstance left = before[static_cast<std::size_t>(idx)];
+                    if (beat > left.startBeat + 1e-6 && beat < left.endBeat() - 1e-6) {
+                        MidiClipInstance right = left;
+                        right.startBeat = beat;
+                        right.offsetBeats = left.offsetBeats + (beat - left.startBeat);
+                        right.lengthBeats = left.endBeat() - beat;
+                        left.lengthBeats = beat - left.startBeat;
+                        std::vector<MidiClipInstance> after = before;
+                        after[static_cast<std::size_t>(idx)] = left;
+                        after.insert(after.begin() + idx + 1, right);
+                        commitMidi(static_cast<std::size_t>(ti), std::move(before), std::move(after), "Split MIDI Clip");
+                        s.selTrack = ti;
+                        s.selClip = idx;
+                    }
+                }
+            } else if (ti >= 0 && static_cast<std::size_t>(ti) < editTracks) {
                 std::vector<AudioClip> before = mixer->trackAt(static_cast<std::size_t>(ti)).track->clips();
                 int idx = (ti == s.selTrack) ? s.selClip : -1;
                 if (idx < 0) {
@@ -603,6 +795,7 @@ void TimelineWidget::render(
     const UiSnapshot& snapshot,
     const TimelineState& state,
     const Mixer* mixer,
+    const MidiPatternStore* patterns,
     const FontAtlas& font,
     const FontAtlas& smallFont,
     std::vector<GlyphQuadPx>& glyphScratch,
@@ -668,6 +861,44 @@ void TimelineWidget::render(
                     if (top + kLaneH < view.y || top > view.y + view.h) continue;   // off screen
 
                     fillHairlineH(paint, originX, top + kLaneH, g.totalW, view, theme::kSoft);
+
+                    if (mixer->trackAt(i).isMidi()) {
+                        const auto& insts = mixer->trackAt(i).midi->instances();
+                        for (std::size_t ci = 0; ci < insts.size(); ++ci) {
+                            const MidiClipInstance& inst = insts[ci];
+                            const bool selected = static_cast<int>(i) == state.selTrack &&
+                                                  static_cast<int>(ci) == state.selClip;
+                            const float x1 = originX + static_cast<float>(inst.startBeat) * kBeatPx;
+                            const float x2 = originX + static_cast<float>(inst.endBeat()) * kBeatPx;
+                            if (x2 < view.x || x1 > view.x + view.w) continue;       // off screen
+
+                            const RectPx box{x1, top + kClipInsetY, x2 - x1, kLaneH - 2.0f * kClipInsetY};
+                            const RectPx header{box.x, box.y, box.w, kClipHeaderH};
+                            paint.fill(box, view, theme::kPaper);
+                            paint.fill(header, view, selected ? theme::kInk : theme::kGrid);
+                            paint.outline(box, view, theme::kInk);
+                            if (selected && box.w > 4.0f && box.h > 4.0f) {
+                                paint.outline(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, view, theme::kInk);
+                            }
+
+                            const bool known = patterns != nullptr && patterns->valid(inst.patternId);
+                            RectPx textArea{};
+                            if (intersect(RectPx{header.x + 1.0f, header.y, header.w - 2.0f, header.h}, view, textArea)) {
+                                const std::string& name = known ? patterns->name(inst.patternId)
+                                                                : mixer->trackAt(i).track->name();
+                                smallWords.text(
+                                    name.c_str(),
+                                    std::floor(std::max(box.x, view.x) + kClipTextPad),
+                                    std::floor(header.y + 1.0f),
+                                    textArea, selected ? theme::kPaper : theme::kInk);
+                            }
+
+                            RectPx body{box.x + 1.0f, header.y + header.h, box.w - 2.0f, box.y + box.h - header.y - header.h - 1.0f};
+                            drawMidiNotes(paint, inst, known ? &patterns->pattern(inst.patternId) : nullptr,
+                                          body, x1, view);
+                        }
+                        continue;
+                    }
 
                     const auto& trackClips = mixer->trackAt(i).track->clips();
                     for (std::size_t ci = 0; ci < trackClips.size(); ++ci) {

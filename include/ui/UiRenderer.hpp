@@ -17,6 +17,7 @@
 #include <vector>
 
 class MidiPattern;
+class MidiPatternStore;
 struct MidiClipInstance;
 
 namespace aura::ui {
@@ -58,7 +59,8 @@ public:
         const SidePanelState* leftPanelState = nullptr,
         const SidePanelState* rightPanelState = nullptr,
         const AppSettings* settings = nullptr,
-        bool settingsOpen = false
+        bool settingsOpen = false,
+        const MidiPatternStore* patterns = nullptr
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }

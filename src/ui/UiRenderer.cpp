@@ -5,6 +5,7 @@
 #include "ui/TextDraw.hpp"
 #include "ui/AuraTheme.hpp"
 #include "MidiClip.hpp"
+#include "MidiTrack.hpp"
 
 #include <SDL2/SDL_opengl.h>
 #include <SDL2/SDL.h>
@@ -153,7 +154,8 @@ void UiRenderer::render(
     const SidePanelState* leftPanelState,
     const SidePanelState* rightPanelState,
     const AppSettings* settings,
-    bool settingsOpen
+    bool settingsOpen,
+    const MidiPatternStore* patterns
 ) noexcept {
     if (!window.isValid()) return;
 
@@ -295,6 +297,7 @@ void UiRenderer::render(
         snapshot,
         timeline != nullptr ? *timeline : kIdleTimeline,
         mixer,
+        patterns,
         fontAtlas_,
         smallFontAtlas_,
         glyphScratch_,

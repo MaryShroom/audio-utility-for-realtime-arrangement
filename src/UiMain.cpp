@@ -148,15 +148,16 @@ int main() {
 
     patternStore.publish(demoPatternId);
 
-    // One clip placed at the start of the song, on its own MIDI track. It is long enough to cover
-    // the whole piano roll, so every note drawn there is heard.
+    // One clip placed at the start of the song, on its own MIDI track: the 16 beats of the demo
+    // arpeggio. Notes drawn in the piano roll past the end of the clip are not played.
     const MidiClipInstance demoInstance{
         .patternId = demoPatternId,
         .startBeat = 0.0,
-        .lengthBeats = static_cast<double>(aura::ui::PianoRollWidget::kMaxBeats),
+        .lengthBeats = 16.0,
         .offsetBeats = 0.0,
     };
-    mixer.addMidiTrack("MIDI").midi->addInstance(demoInstance);
+    MixerTrack& midiTrack = mixer.addMidiTrack("MIDI");
+    midiTrack.midi->addInstance(demoInstance);
 
     PolySynth<16> pianoSynth;
     pianoSynth.prepare(static_cast<double>(engine.sampleRate()));
@@ -492,9 +493,14 @@ int main() {
             rightPanelState.resizing ||
             mouse.scrubbingTimeline;
 
+        // The piano roll follows the clip on the timeline, so its playhead stays right when the
+        // clip is moved or trimmed. (Choosing which clip to edit comes with double-click.)
+        const auto& midiClips = midiTrack.midi->instances();
+        const MidiClipInstance rollInstance = midiClips.empty() ? demoInstance : midiClips.front();
+
         renderer.render(window, snapshot, metronome.isEnabled(), rawMouse, &timelineState, &mixer,
-                        &mixerState, &panelState, &rollState, &demoPattern, &demoInstance,
-                        &leftPanelState, &rightPanelState, &settings, settingsState.open);
+                        &mixerState, &panelState, &rollState, &demoPattern, &rollInstance,
+                        &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore);
         window.endFrame();
 
         const bool overVertHandle =

@@ -12,6 +12,7 @@
 #include <string_view>
 
 class Mixer;
+class MidiPatternStore;
 class Transport;
 class UndoStack;
 
@@ -50,6 +51,7 @@ public:
         const UiSnapshot& snapshot,
         const TimelineState& state,
         const Mixer* mixer,
+        const MidiPatternStore* patterns,
         const FontAtlas& font,
         const FontAtlas& smallFont,
         std::vector<GlyphQuadPx>& glyphScratch,
