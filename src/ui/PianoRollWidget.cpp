@@ -461,6 +461,31 @@ void PianoRollWidget::update(
     }
 }
 
+void PianoRollWidget::renderEmpty(
+    QuadBatch& batch,
+    const FontAtlas& font,
+    std::vector<GlyphQuadPx>& glyphScratch,
+    RectPx bounds,
+    int viewportW,
+    int viewportH,
+    ScissorGuard::GlEnableFn glEnableFn,
+    ScissorGuard::GlDisableFn glDisableFn,
+    ScissorGuard::GlScissorFn glScissorFn
+) const noexcept {
+    if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 4.0f || bounds.h <= 4.0f) return;
+
+    drawClippedRegion(
+        batch, bounds, viewportW, viewportH, glEnableFn, glDisableFn, glScissorFn,
+        [&](QuadBatch& b) noexcept {
+            const Painter paint{b, viewportW, viewportH};
+            const TextPainter words{paint, font, glyphScratch};
+            paint.fill(bounds, bounds, theme::kPaper);
+            words.centred("No clip open. Double-click a MIDI clip in the timeline to edit its notes.",
+            bounds, bounds, theme::kSoft);
+        }
+    );
+}
+
 // =====================================================================================
 // render
 // =====================================================================================

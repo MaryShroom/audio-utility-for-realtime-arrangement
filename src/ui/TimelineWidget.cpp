@@ -550,6 +550,10 @@ void TimelineWidget::update(
                             s.dragLists.clear();
                             s.grabBeats = beatAtX(m.x) - c.startBeat;
                             s.dragChanged = false;
+                            if (m.leftDoubleClicked) {   // open this clip in the piano roll
+                                s.openRollTrack = ti;
+                                s.openRollClip = ci;
+                            }
                             break;
                         }
                     }

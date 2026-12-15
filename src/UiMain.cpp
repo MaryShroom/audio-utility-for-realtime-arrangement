@@ -296,7 +296,17 @@ int main() {
         }
         return true;
     };
-    std::vector<MidiNote> committedNotes = notesWithoutSelection(demoPattern.notes());
+    std::vector<MidiNote> committedNotes;
+    std::uint32_t committedPatternId = kNoPattern;   // which pattern committedNotes belongs to
+
+    // The clip the piano roll is editing (set by double-clicking a MIDI clip on the timeline).
+    // None until then. The clip is looked up again every frame, so moving or trimming it is fine.
+    struct RollTarget {
+        bool open{false};
+        int track{-1};
+        int clip{-1};
+        std::uint32_t patternId{kNoPattern};
+    } rollTarget;
 
     aura::ui::BottomPanelState panelState;
     aura::ui::SidePanelState leftPanelState;
@@ -437,11 +447,68 @@ int main() {
             engine.sampleRate(), mixer.trackCount(), &mixer, &undoStack
         );
 
-        // An undo / redo may have changed the notes. Take them as the new baseline so the edit
-        // detector below does not record them as a fresh edit.
-        if (undoStack.undoCount() != undoCountBefore || undoStack.redoCount() != redoCountBefore) {
-            committedNotes = notesWithoutSelection(demoPattern.notes());
-            demoPattern.notesMutable() = committedNotes;   // also clears the selection
+        // Double-click on a MIDI clip: show it in the piano roll.
+        if (timelineState.openRollTrack >= 0 && timelineState.openRollClip >= 0) {
+            const auto ti = static_cast<std::size_t>(timelineState.openRollTrack);
+            const auto ci = static_cast<std::size_t>(timelineState.openRollClip);
+            if (ti < mixer.trackCount() && mixer.trackAt(ti).isMidi() && !mixer.trackAt(ti).isRemoved() &&
+                ci < mixer.trackAt(ti).midi->instances().size()) {
+                const std::uint32_t pid = mixer.trackAt(ti).midi->instances()[ci].patternId;
+                if (patternStore.valid(pid)) {
+                    rollTarget = {true, timelineState.openRollTrack, timelineState.openRollClip, pid};
+                    panelState.tab = aura::ui::BottomPanelState::Tab::PianoRoll;
+                    panelState.collapsed = false;
+                }
+            }
+        }
+        timelineState.openRollTrack = -1;
+        timelineState.openRollClip = -1;
+
+        // Find the target clip again (clips can be moved, split, deleted or undone). If it is gone,
+        // the piano roll goes back to empty.
+        MidiPattern* rollPattern = nullptr;
+        MidiClipInstance rollInstance{};
+        if (rollTarget.open) {
+            const auto ti = static_cast<std::size_t>(rollTarget.track);
+            bool found = false;
+            if (ti < mixer.trackCount() && mixer.trackAt(ti).isMidi() && !mixer.trackAt(ti).isRemoved() &&
+                patternStore.valid(rollTarget.patternId)) {
+                const auto& insts = mixer.trackAt(ti).midi->instances();
+                const auto ci = static_cast<std::size_t>(rollTarget.clip);
+                if (ci < insts.size() && insts[ci].patternId == rollTarget.patternId) {
+                    found = true;
+                } else {
+                    for (std::size_t k = 0; k < insts.size(); ++k) {
+                        if (insts[k].patternId == rollTarget.patternId) {
+                            rollTarget.clip = static_cast<int>(k);
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if (found) rollInstance = insts[static_cast<std::size_t>(rollTarget.clip)];
+            }
+            if (found) rollPattern = &patternStore.pattern(rollTarget.patternId);
+            else rollTarget = RollTarget{};
+        }
+
+        // Switched to another pattern: drop the old selection and start undo tracking for the new one.
+        // Otherwise, an undo / redo may have changed the notes: take them as the new baseline so
+        // the edit detector below does not record them as a fresh edit.
+        const std::uint32_t activePatternId = rollPattern != nullptr ? rollTarget.patternId : kNoPattern;
+        if (activePatternId != committedPatternId) {
+            if (committedPatternId != kNoPattern && patternStore.valid(committedPatternId)) {
+                for (MidiNote& n : patternStore.pattern(committedPatternId).notesMutable()) n.selected = false;
+            }
+            rollState.drag = aura::ui::PianoRollState::Drag::None;
+            rollState.dragNote = aura::ui::PianoRollState::kNoNote;
+            committedPatternId = activePatternId;
+            committedNotes = rollPattern != nullptr ? notesWithoutSelection(rollPattern->notes())
+                                                    : std::vector<MidiNote>{};
+        } else if (rollPattern != nullptr &&
+                   (undoStack.undoCount() != undoCountBefore || undoStack.redoCount() != redoCountBefore)) {
+            committedNotes = notesWithoutSelection(rollPattern->notes());
+            rollPattern->notesMutable() = committedNotes;   // also clears the selection
         }
 
         aura::ui::SidePanel::update(
@@ -479,23 +546,25 @@ int main() {
 
         if (layout.mixerVisible) {
             const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer, panelState.collapsed);
-            const std::size_t notesBefore = demoPattern.notes().size();
+            const std::size_t notesBefore = rollPattern != nullptr ? rollPattern->notes().size() : 0;
             const bool draggingBefore = (rollState.drag != aura::ui::PianoRollState::Drag::None);
             if (!panelState.collapsed && content.h > 0.0f) {
                 if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
-                    aura::ui::PianoRollWidget::update(rollState, mouse, dtSec, content, demoPattern);
-                    if (demoPattern.notes().size() != notesBefore ||
-                        draggingBefore ||
-                        rollState.drag != aura::ui::PianoRollState::Drag::None) {
-                        patternStore.publish(demoPatternId);
-                    }
-                    // A finished edit (drag released, delete, cut, paste) is one undo step.
-                    if (rollState.drag == aura::ui::PianoRollState::Drag::None &&
-                        !sameNotes(demoPattern.notes(), committedNotes)) {
-                        std::vector<MidiNote> after = notesWithoutSelection(demoPattern.notes());
-                        undoStack.execute(std::make_unique<SetPatternNotesCommand>(
-                            patternStore, demoPatternId, committedNotes, after, "Edit Notes", true));
-                        committedNotes = std::move(after);
+                    if (rollPattern != nullptr) {
+                        aura::ui::PianoRollWidget::update(rollState, mouse, dtSec, content, *rollPattern);
+                        if (rollPattern->notes().size() != notesBefore ||
+                            draggingBefore ||
+                            rollState.drag != aura::ui::PianoRollState::Drag::None) {
+                            patternStore.publish(rollTarget.patternId);
+                        }
+                        // A finished edit (drag released, delete, cut, paste) is one undo step.
+                        if (rollState.drag == aura::ui::PianoRollState::Drag::None &&
+                            !sameNotes(rollPattern->notes(), committedNotes)) {
+                            std::vector<MidiNote> after = notesWithoutSelection(rollPattern->notes());
+                            undoStack.execute(std::make_unique<SetPatternNotesCommand>(
+                                patternStore, rollTarget.patternId, committedNotes, after, "Edit Notes", true));
+                            committedNotes = std::move(after);
+                        }
                     }
                 } else {
                     aura::ui::MixerWidget::update(mixerState, mouse, dtSec, content, mixer, engine);
@@ -533,13 +602,8 @@ int main() {
             rightPanelState.resizing ||
             mouse.scrubbingTimeline;
 
-        // The piano roll follows the clip on the timeline, so its playhead stays right when the
-        // clip is moved or trimmed. (Choosing which clip to edit comes with double-click.)
-        const auto& midiClips = midiTrack.midi->instances();
-        const MidiClipInstance rollInstance = midiClips.empty() ? demoInstance : midiClips.front();
-
         renderer.render(window, snapshot, metronome.isEnabled(), rawMouse, &timelineState, &mixer,
-                        &mixerState, &panelState, &rollState, &demoPattern, &rollInstance,
+                        &mixerState, &panelState, &rollState, rollPattern, rollPattern != nullptr ? &rollInstance : nullptr,
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore);
         window.endFrame();
 

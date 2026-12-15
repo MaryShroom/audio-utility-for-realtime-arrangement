@@ -37,6 +37,11 @@ namespace aura::ui {
         std::vector<std::vector<AudioClip>> dragLists;   // every track's list at the start of a move
         bool dragChanged{false};
 
+        // Set by a double-click on a MIDI clip ("open this clip in the piano roll"). UiMain reads it
+        // and sets it back to -1.
+        int openRollTrack{-1};
+        int openRollClip{-1};
+
         // Same idea for a MIDI clip being dragged (the track's list before the drag, in beats).
         std::vector<MidiClipInstance> midiBefore;
         double grabBeats{0.0};    // where inside the clip the mouse grabbed it

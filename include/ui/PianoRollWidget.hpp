@@ -47,6 +47,19 @@ public:
         MidiPattern& pattern
     ) noexcept;
 
+    // Shown when no clip is open: a blank panel with a short hint.
+    void renderEmpty(
+        QuadBatch& batch,
+        const FontAtlas& font,
+        std::vector<GlyphQuadPx>& glyphScratch,
+        RectPx bounds,
+        int viewportW,
+        int viewportH,
+        ScissorGuard::GlEnableFn glEnableFn,
+        ScissorGuard::GlDisableFn glDisableFn,
+        ScissorGuard::GlScissorFn glScissorFn
+    ) const noexcept;
+
     // playheadBeats is relative to the start of the pattern.
     void render(
         QuadBatch& batch,

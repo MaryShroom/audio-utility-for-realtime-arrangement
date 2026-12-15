@@ -382,7 +382,10 @@ void UiRenderer::render(
             enableFn, disableFn, scissorFn);
 
         if (!panel.collapsed && content.h > 0.0f) {
-            if (panel.tab == BottomPanelState::Tab::PianoRoll && rollPattern != nullptr && rollInstance != nullptr) {
+            if (panel.tab == BottomPanelState::Tab::PianoRoll && (rollPattern == nullptr || rollInstance == nullptr)) {
+                pianoRollWidget_.renderEmpty(
+                    quadBatch_, fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
+            } else if (panel.tab == BottomPanelState::Tab::PianoRoll) {
                 const double playheadBeats =
                 snapshot.songPosBeats - rollInstance->startBeat + rollInstance->offsetBeats;
                 pianoRollWidget_.render(

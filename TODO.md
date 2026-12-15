@@ -151,7 +151,7 @@
   - [x] Split `MidiClip` into `MidiPattern` (notes) and clip instances (track, start, length, offset)
   - [x] MIDI track type (`MidiTrack`, `MidiPatternStore`), played through one shared `PolySynth` for now (see "Per-track synths")
   - [x] MIDI clips on the timeline: drawn with a note preview, select, move, trim, split (`S`), duplicate (`Ctrl+D`), delete, undo / redo
-  - [ ] Double-click a MIDI clip opens the piano roll on that clip's pattern (replaces the demo pattern)
+  - [x] Double-click a MIDI clip opens the piano roll on that clip's pattern (replaces the demo pattern)
   - [ ] CLIPS browser tab: list, drag onto a lane, "Make unique"
 - [ ] **Per-track synths (MIDI tracks with their own instrument)**
   - [ ] Give each MIDI track its own `PolySynth`, created only for MIDI tracks, instead of the one shared `pianoSynth` in `UiMain` (replaces the shared-synth step above)
