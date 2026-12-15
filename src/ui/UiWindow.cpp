@@ -79,7 +79,12 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.wheelY = 0.0f;
     mouse_.rightPressed = false;
     mouse_.deletePressed = false;
+    mouse_.copyPressed = false;
+    mouse_.cutPressed = false;
+    mouse_.pastePressed = false;
+    mouse_.selectAllPressed = false;
     mouse_.leftDoubleClicked = false;
+    mouse_.deselectPressed = false;
 
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
@@ -110,6 +115,17 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     if (ev.key.repeat == 0 &&
                         (ev.key.keysym.sym == SDLK_DELETE || ev.key.keysym.sym == SDLK_BACKSPACE)) {
                         mouse_.deletePressed = true;
+                    }
+                    if (ev.key.repeat == 0 && (ev.key.keysym.mod & KMOD_CTRL) != 0) {
+                        const bool shift = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
+
+                        if (ev.key.keysym.sym == SDLK_c) mouse_.copyPressed = true;
+                        if (ev.key.keysym.sym == SDLK_x) mouse_.cutPressed = true;
+                        if (ev.key.keysym.sym == SDLK_v) mouse_.pastePressed = true;
+                        if (ev.key.keysym.sym == SDLK_a) {
+                            if (shift) mouse_.deselectPressed = true;   // Ctrl+Shift+A
+                            else mouse_.selectAllPressed = true;        // Ctrl+A
+                        }
                     }
                     break;
                 case SDL_MOUSEBUTTONDOWN:

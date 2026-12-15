@@ -803,6 +803,11 @@ struct MouseInputState {
     bool deletePressed{false};  // Delete/Backspace went down this frame
     bool ctrlHeld{false};       // Ctrl currently held
     bool leftDoubleClicked{false};
+    bool copyPressed{false};       // Ctrl+C went down this frame
+    bool cutPressed{false};        // Ctrl+X
+    bool pastePressed{false};      // Ctrl+V
+    bool selectAllPressed{false};  // Ctrl+A
+    bool deselectPressed{false};   // Ctrl+Shift+A
 };
 
 // Converts a mouse X inside `scrubRect` into a beat position clamped to [0, maxBeats].

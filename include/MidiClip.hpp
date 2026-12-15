@@ -18,6 +18,7 @@ struct MidiNote {
     std::uint8_t channel{0};       // 0..15
     double startBeat{0.0};         // beat relative to clip start
     double durationBeats{0.25};    // length in quarter-note beats
+    bool selected{false};          // piano roll selection; playback ignores it
 };
 
 class MidiClip {
