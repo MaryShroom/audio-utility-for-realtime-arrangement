@@ -117,3 +117,44 @@ private:
     std::vector<MidiClipInstance> after_;
     std::string label_;
 };
+
+// Piano roll edit: swaps a pattern's whole note list (a drag, delete, cut or paste is one command).
+// Publishes after each change so the audio thread hears it. The store must outlive the command.
+class SetPatternNotesCommand final : public Command {
+public:
+    SetPatternNotesCommand(
+        MidiPatternStore& store,
+        std::uint32_t patternId,
+        std::vector<MidiNote> before,
+        std::vector<MidiNote> after,
+        std::string cmdLabel = "Edit Notes",
+        bool alreadyApplied = false   // true: the piano roll already made the edit, skip the first execute()
+    )
+        : store_(&store),
+          id_(patternId),
+          before_(std::move(before)),
+          after_(std::move(after)),
+          label_(std::move(cmdLabel)),
+          skipNextExecute_(alreadyApplied) {}
+
+    [[nodiscard]] std::string label() const override { return label_; }
+    void execute() override {
+        if (skipNextExecute_) { skipNextExecute_ = false; return; }   // keeps the selection
+        apply(after_);
+    }
+    void undo() override { apply(before_); }
+
+private:
+    void apply(const std::vector<MidiNote>& notes) {
+        if (!store_->valid(id_)) return;
+        store_->pattern(id_).notesMutable() = notes;
+        store_->publish(id_);
+    }
+
+    MidiPatternStore* store_;
+    std::uint32_t id_;
+    std::vector<MidiNote> before_;
+    std::vector<MidiNote> after_;
+    std::string label_;
+    bool skipNextExecute_{false};
+};

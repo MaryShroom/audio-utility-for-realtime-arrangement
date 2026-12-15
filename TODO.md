@@ -174,8 +174,8 @@
   - [x] Trim start/end by dragging clip edges, split at the playhead (`S`), duplicate (`Ctrl+D`)
   - [x] Undo / redo (`Ctrl+Z`, `Ctrl+Shift+Z`) through `UndoStack` for clip edits
   - [x] Drag a clip to another track
-  - [ ] Fade handles on clips (`fadeInFrames` / `fadeOutFrames`)
-  - [ ] Undo / redo for piano roll edits and track add/remove
+  - [x] Fade handles on clips (`fadeInFrames` / `fadeOutFrames`)
+  - [x] Undo / redo for piano roll edits and track add/remove
 - [ ] **Automation lanes**
   - [ ] Show / edit `AutomationLane` breakpoints under a track (volume, pan)
 - [ ] **Project save / load**

@@ -8,6 +8,7 @@
 #include "PolySynth.hpp"
 #include "Metronome.hpp"
 #include "UndoStack.hpp"
+#include "ClipCommands.hpp"
 
 #include "ui/Layout2D.hpp"
 #include "ui/UiRenderer.hpp"
@@ -274,6 +275,24 @@ int main() {
     aura::ui::MixerState mixerState;
     aura::ui::TimelineState timelineState;
     UndoStack undoStack;
+
+    // Piano roll undo: the notes as of the last finished edit (selection flags stripped).
+    const auto notesWithoutSelection = [](const std::vector<MidiNote>& src) {
+        std::vector<MidiNote> out = src;
+        for (MidiNote& n : out) n.selected = false;
+        return out;
+    };
+    const auto sameNotes = [](const std::vector<MidiNote>& a, const std::vector<MidiNote>& b) {
+        if (a.size() != b.size()) return false;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            if (a[i].pitch != b[i].pitch || a[i].velocity != b[i].velocity ||
+                a[i].channel != b[i].channel || a[i].startBeat != b[i].startBeat ||
+                a[i].durationBeats != b[i].durationBeats) return false;
+        }
+        return true;
+    };
+    std::vector<MidiNote> committedNotes = notesWithoutSelection(demoPattern.notes());
+
     aura::ui::BottomPanelState panelState;
     aura::ui::SidePanelState leftPanelState;
     aura::ui::SidePanelState rightPanelState;
@@ -399,18 +418,26 @@ int main() {
             mouse.deletePressed = false;   // not for the piano roll
         }
 
+        // No undo / redo while a note is being dragged: finish the gesture first.
+        if (rollState.drag != aura::ui::PianoRollState::Drag::None) {
+            timelineMouse.undoPressed = false;
+            timelineMouse.redoPressed = false;
+        }
+        const std::size_t undoCountBefore = undoStack.undoCount();
+        const std::size_t redoCountBefore = undoStack.redoCount();
+
         // Ruler scrubbing, scrollbars, mouse wheel, clip select / move / trim / split / delete
         aura::ui::TimelineWidget::update(
-            timelineState,
-            timelineMouse,
-            dtSec,
-            layout.timeline,
-            transport,
-            engine.sampleRate(),
-            mixer.trackCount(),
-            &mixer,
-            &undoStack
+            timelineState, timelineMouse, dtSec, layout.timeline, transport,
+            engine.sampleRate(), mixer.trackCount(), &mixer, &undoStack
         );
+
+        // An undo / redo may have changed the notes. Take them as the new baseline so the edit
+        // detector below does not record them as a fresh edit.
+        if (undoStack.undoCount() != undoCountBefore || undoStack.redoCount() != redoCountBefore) {
+            committedNotes = notesWithoutSelection(demoPattern.notes());
+            demoPattern.notesMutable() = committedNotes;   // also clears the selection
+        }
 
         aura::ui::SidePanel::update(
             leftPanelState, mouse, layout.leftPanel, layout.leftResizeHandle,
@@ -456,6 +483,14 @@ int main() {
                         draggingBefore ||
                         rollState.drag != aura::ui::PianoRollState::Drag::None) {
                         patternStore.publish(demoPatternId);
+                    }
+                    // A finished edit (drag released, delete, cut, paste) is one undo step.
+                    if (rollState.drag == aura::ui::PianoRollState::Drag::None &&
+                        !sameNotes(demoPattern.notes(), committedNotes)) {
+                        std::vector<MidiNote> after = notesWithoutSelection(demoPattern.notes());
+                        undoStack.execute(std::make_unique<SetPatternNotesCommand>(
+                            patternStore, demoPatternId, committedNotes, after, "Edit Notes", true));
+                        committedNotes = std::move(after);
                     }
                 } else {
                     aura::ui::MixerWidget::update(mixerState, mouse, dtSec, content, mixer, engine);
