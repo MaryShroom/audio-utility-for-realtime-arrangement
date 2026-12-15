@@ -228,6 +228,46 @@ void drawWaveform(
     }
 }
 
+// ---- Track header controls (record-arm, mute, solo are visual only for now) ----
+constexpr float kBtnS = 18.0f;      // square button size
+constexpr float kBtnGap = 4.0f;
+constexpr float kMeterBarH = 7.0f;  // one channel bar
+constexpr float kMeterGap = 2.0f;   // gap between L and R
+
+void drawHeaderButton(const Painter& paint, const TextPainter& words, RectPx r, const RectPx& clip,
+                      const char* label, bool on) noexcept {
+    paint.fill(r, clip, on ? theme::kInk : theme::kPaper);
+    paint.outline(r, clip, theme::kInk);
+    if (label != nullptr) words.centred(label, r, clip, on ? theme::kPaper : theme::kInk);
+}
+
+// Record-arm: a round dot drawn with stacked rows (no circle helper needed). Not clickable yet.
+void drawRecordDot(const Painter& paint, RectPx r, const RectPx& clip) noexcept {
+    paint.fill(r, clip, theme::kPaper);
+    paint.outline(r, clip, theme::kSoft);   // soft outline = "inactive / coming later"
+    const float cx = r.x + r.w * 0.5f;
+    const float cy = r.y + r.h * 0.5f;
+    constexpr float kR = 4.0f;
+    for (int dy = -4; dy <= 3; ++dy) {
+        const float yc = static_cast<float>(dy) + 0.5f;
+        const float half = std::floor(std::sqrt(std::max(0.0f, kR * kR - yc * yc)) + 0.5f);
+        if (half <= 0.0f) continue;
+        paint.fill(RectPx{std::floor(cx) - half, std::floor(cy) + static_cast<float>(dy), half * 2.0f, 1.0f},
+                   clip, theme::kLoud);
+    }
+}
+
+void drawHeaderBar(const Painter& paint, RectPx r, float level, const RectPx& clip) noexcept {
+    const float v = (std::isfinite(level) && level > 0.0f) ? std::min(level, 1.0f) : 0.0f;
+    paint.fill(r, clip, theme::kPaper);
+    if (v > 0.0f) {
+        paint.fill(RectPx{r.x, r.y, std::floor((r.w) * v), r.h}, clip,
+                   v > 0.9f ? theme::kLoud : theme::kShade);
+    }
+    paint.outline(r, clip, theme::kInk);
+}
+
+
 } // namespace
 
 // ---- Input ----
@@ -466,7 +506,28 @@ void TimelineWidget::render(
                     EllipsisMode::End
                 );
 
-                words.text(fittedTrackName.c_str(), textX, top + 18.0f, g.heads, theme::kInk);
+                words.text(fittedTrackName.c_str(), textX, top + 6.0f, g.heads, theme::kInk);
+
+                // Bottom row: [rec] [M] [S] + stacked L/R meter.
+                const float rowY = top + kLaneH - kBtnS - 8.0f;
+                float bx = textX;
+                drawRecordDot(paint, RectPx{bx, rowY, kBtnS, kBtnS}, g.heads);
+                bx += kBtnS + kBtnGap;
+                const bool muted = (i < snapshot.tracks.size()) && snapshot.tracks[i].muted;
+                const bool solo = (i < snapshot.tracks.size()) && snapshot.tracks[i].solo;
+                drawHeaderButton(paint, words, RectPx{bx, rowY, kBtnS, kBtnS}, g.heads, "M", muted);
+                bx += kBtnS + kBtnGap;
+                drawHeaderButton(paint, words, RectPx{bx, rowY, kBtnS, kBtnS}, g.heads, "S", solo);
+                bx += kBtnS + 8.0f;
+
+                const float meterW = g.heads.x + kHeadW - kHeadPadRight - bx;
+                if (meterW >= 16.0f) {
+                    const float my = rowY + std::floor((kBtnS - (2.0f * kMeterBarH + kMeterGap)) * 0.5f);
+                    const float pl = (i < snapshot.tracks.size()) ? snapshot.tracks[i].peakLeft : 0.0f;
+                    const float pr = (i < snapshot.tracks.size()) ? snapshot.tracks[i].peakRight : 0.0f;
+                    drawHeaderBar(paint, RectPx{bx, my, meterW, kMeterBarH}, pl, g.heads);
+                    drawHeaderBar(paint, RectPx{bx, my + kMeterBarH + kMeterGap, meterW, kMeterBarH}, pr, g.heads);
+                }
                 fillHairlineH(paint, g.heads.x, top + kLaneH, kHeadW, g.heads, theme::kSoft);
             }
 
