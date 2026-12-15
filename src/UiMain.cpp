@@ -4,6 +4,7 @@
 #include "AudioClip.hpp"
 #include "AuraVersion.hpp"
 #include "MidiClip.hpp"
+#include "MidiTrack.hpp"
 #include "PolySynth.hpp"
 #include "Metronome.hpp"
 #include "UndoStack.hpp"
@@ -93,18 +94,6 @@ int main() {
     mixer.prepare(kPeriodFrames);
     MixerTrack& track1 = mixer.addTrack("Here lies the name");
     MixerTrack& track2 = mixer.addTrack("Another track");
-    mixer.addTrack("QuadBatch& batch");
-    mixer.addTrack("const UiSnapshot& snapshot");
-    mixer.addTrack("const FontAtlas& font");
-    mixer.addTrack("std::vector<GlyphQuadPx>& glyphScratch");
-    mixer.addTrack("RectPx bounds");
-    mixer.addTrack("int viewportW");
-    mixer.addTrack("int viewportH");
-    mixer.addTrack("ScissorGuard::GlEnableFn glEnableFn");
-    mixer.addTrack("ScissorGuard::GlDisableFn glDisableFn");
-    mixer.addTrack("ScissorGuard::GlScissorFn glScissorFn");
-    mixer.addTrack("float scrollPx = 0.0f");
-    mixer.addTrack("const noexcept");
 
     engine.setTransport(&transport);
     engine.setMixer(&mixer);
@@ -142,7 +131,9 @@ int main() {
 
     engine.setMasterGain(1.25f);
 
-    MidiPattern demoPattern;
+    MidiPatternStore patternStore;
+    const std::uint32_t demoPatternId = patternStore.add("Pattern 1");
+    MidiPattern& demoPattern = patternStore.pattern(demoPatternId);
     {
         const std::uint8_t arp[4] = {60, 64, 67, 72};
         for (int i = 0; i < 16; ++i) {
@@ -155,15 +146,17 @@ int main() {
         }
     }
 
-    // One clip placed at the start of the song. It is long enough to cover the whole piano roll,
-    // so every note drawn there is heard. Real clips on the timeline come in the next step.
+    patternStore.publish(demoPatternId);
+
+    // One clip placed at the start of the song, on its own MIDI track. It is long enough to cover
+    // the whole piano roll, so every note drawn there is heard.
     const MidiClipInstance demoInstance{
-        .patternId = 0,
+        .patternId = demoPatternId,
         .startBeat = 0.0,
         .lengthBeats = static_cast<double>(aura::ui::PianoRollWidget::kMaxBeats),
         .offsetBeats = 0.0,
     };
-    MidiPatternBridge demoPatternBridge(demoPattern);
+    mixer.addMidiTrack("MIDI").midi->addInstance(demoInstance);
 
     PolySynth<16> pianoSynth;
     pianoSynth.prepare(static_cast<double>(engine.sampleRate()));
@@ -176,6 +169,7 @@ int main() {
     const double sampleRateHz = static_cast<double>(engine.sampleRate());
 
     bool wasPlaying = false;
+    std::uint64_t lastMidiState = 0;
     std::size_t expectedNextFrame = 0;
 
     engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
@@ -206,10 +200,16 @@ int main() {
                            std::span<float>(scratchR.data(), n)
         );
 
-        const auto& patternSnap = demoPatternBridge.read();
-        const std::size_t eventCount = MidiClipScheduler::collectBlockEventsFromSnapshot(
-            patternSnap,
-            demoInstance,
+        // A MIDI clip was edited, or a MIDI track was muted / soloed / removed: notes that are
+        // sounding now might never get their NoteOff.
+        const std::uint64_t midiState = mixer.midiStateSignature();
+        if (midiState != lastMidiState) {
+            pianoSynth.allNotesOff();
+            lastMidiState = midiState;
+        }
+
+        const std::size_t eventCount = mixer.collectMidiEvents(
+            patternStore,
             transport,
             startFrame,
             n,
@@ -454,7 +454,7 @@ int main() {
                     if (demoPattern.notes().size() != notesBefore ||
                         draggingBefore ||
                         rollState.drag != aura::ui::PianoRollState::Drag::None) {
-                        demoPatternBridge.publish(demoPattern);
+                        patternStore.publish(demoPatternId);
                     }
                 } else {
                     aura::ui::MixerWidget::update(mixerState, mouse, dtSec, content, mixer, engine);

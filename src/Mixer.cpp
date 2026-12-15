@@ -122,6 +122,68 @@ MixerTrack& Mixer::addTrack(std::string name) {
     return *tracks_[index];
 }
 
+MixerTrack& Mixer::addMidiTrack(std::string name) {
+    const std::size_t index = trackCount_.load(std::memory_order_relaxed);   // single writer
+    if (index >= kMaxTracks) throw std::length_error("Mixer: track limit reached");
+
+    auto track = std::make_unique<MixerTrack>(std::move(name));
+    track->kind = TrackKind::Midi;
+    track->midi = std::make_unique<MidiTrack>();
+    tracks_[index] = std::move(track);                                        // build it completely first
+    trackCount_.store(index + 1, std::memory_order_release);                  // then publish
+    return *tracks_[index];
+}
+
+std::size_t Mixer::collectMidiEvents(
+    MidiPatternStore& patterns,
+    const Transport& transport,
+    std::size_t startFrame,
+    std::size_t numFrames,
+    double sampleRate,
+    std::span<MidiEvent> out
+) const noexcept {
+    const std::size_t count = trackCount_.load(std::memory_order_acquire);
+
+    bool anySolo = false;
+    for (std::size_t ti = 0; ti < count; ++ti) {
+        const auto& t = tracks_[ti];
+        if (t && !t->isRemoved() && t->isSolo()) { anySolo = true; break; }
+    }
+
+    std::size_t written = 0;
+    for (std::size_t ti = 0; ti < count && written < out.size(); ++ti) {
+        const auto& t = tracks_[ti];
+        if (!t || !t->isMidi() || t->isRemoved()) continue;
+        if (t->isMuted() || (anySolo && !t->isSolo())) continue;
+
+        written += t->midi->collectEvents(
+            patterns, transport, startFrame, numFrames, sampleRate, out.subspan(written));
+    }
+
+    MidiClipScheduler::sort(out.first(written));   // clips and tracks were collected one by one
+    return written;
+}
+
+std::uint64_t Mixer::midiStateSignature() const noexcept {
+    const std::size_t count = trackCount_.load(std::memory_order_acquire);
+
+    bool anySolo = false;
+    for (std::size_t ti = 0; ti < count; ++ti) {
+        const auto& t = tracks_[ti];
+        if (t && !t->isRemoved() && t->isSolo()) { anySolo = true; break; }
+    }
+
+    std::uint32_t audibleMask = 0;   // bit i set: track i is a MIDI track that is heard
+    std::uint32_t revisions = 0;
+    for (std::size_t ti = 0; ti < count && ti < 32; ++ti) {
+        const auto& t = tracks_[ti];
+        if (!t || !t->isMidi() || t->isRemoved()) continue;
+        revisions += t->midi->revision();
+        if (!t->isMuted() && (!anySolo || t->isSolo())) audibleMask |= (1u << ti);
+    }
+    return (static_cast<std::uint64_t>(audibleMask) << 32) | revisions;
+}
+
 bool Mixer::removeTrack(std::size_t index) noexcept {
     const std::size_t count = trackCount_.load(std::memory_order_acquire);
     if (index >= count || !tracks_[index]) return false;

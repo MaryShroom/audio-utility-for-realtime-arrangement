@@ -76,6 +76,7 @@ set(AURA_ENGINE_SOURCES
     src/Transport.cpp
     src/AudioTrack.cpp
     src/Mixer.cpp
+    src/MidiTrack.cpp
     src/MidiInput.cpp
     src/AudioCapture.cpp
     src/Json.cpp

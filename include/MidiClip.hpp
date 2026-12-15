@@ -116,6 +116,9 @@ public:
         );
     }
 
+    // Puts events in playing order. Use it after merging events from several clips.
+    static void sort(std::span<MidiEvent> ev) noexcept { sortEvents(ev); }
+
 private:
     [[nodiscard]] static std::size_t collectFromNotes(
         std::span<const MidiNote> notes,

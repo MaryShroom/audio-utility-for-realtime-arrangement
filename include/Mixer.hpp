@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioTrack.hpp"
+#include "MidiTrack.hpp"
 #include "ClapHost.hpp"
 #include "MidiInput.hpp"
 #include "Transport.hpp"
@@ -99,8 +100,16 @@ struct ReturnBus {
     [[nodiscard]] float peakRight() const noexcept { return meter.peakRight(); }
 };
 
+enum class TrackKind : std::uint8_t { Audio, Midi };
+
 struct MixerTrack {
     std::unique_ptr<AudioTrack> track;
+
+    // Midi tracks also own an (empty) AudioTrack, so they have the same fader, pan, mute,
+    // solo and meter. `midi` is null on audio tracks.
+    TrackKind kind{TrackKind::Audio};
+    std::unique_ptr<MidiTrack> midi;
+    [[nodiscard]] bool isMidi() const noexcept { return kind == TrackKind::Midi && midi != nullptr; }
     std::array<SendSlot, kMaxSendsPerTrack> sends{};
 
     std::atomic<float> gain{1.0f};
@@ -200,7 +209,26 @@ public:
 
     // Call on control/setup thread when not concurrently iterating from the audio thread.
     MixerTrack& addTrack(std::string name = "Track");
+    // Same as addTrack, but the track holds MIDI clips (see MidiTrack).
+    MixerTrack& addMidiTrack(std::string name = "MIDI");
     void clearTracks();
+
+    // Audio thread. Gathers the NoteOn / NoteOff events of every audible MIDI track for the
+    // block, sorted by time, and returns how many it wrote. Mute and solo work as for audio.
+    // Performs zero heap allocations and zero locks.
+    [[nodiscard]] std::size_t collectMidiEvents(
+        MidiPatternStore& patterns,
+        const Transport& transport,
+        std::size_t startFrame,
+        std::size_t numFrames,
+        double sampleRate,
+        std::span<MidiEvent> out
+    ) const noexcept;
+
+    // Changes whenever a MIDI track's clip list is edited or a MIDI track becomes audible or
+    // silent (mute / solo / removal). Compare with the previous value: when it differs, notes
+    // that are still sounding may never get their NoteOff, so release them.
+    [[nodiscard]] std::uint64_t midiStateSignature() const noexcept;
 
     [[nodiscard]] std::size_t trackCount() const noexcept { return trackCount_.load(std::memory_order_acquire); }
     [[nodiscard]] MixerTrack& trackAt(std::size_t index) {
