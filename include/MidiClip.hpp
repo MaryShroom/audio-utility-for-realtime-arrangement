@@ -21,13 +21,11 @@ struct MidiNote {
     bool selected{false};          // piano roll selection; playback ignores it
 };
 
-class MidiClip {
+// The notes themselves. A pattern has no position: where and how much of it plays is up to
+// the clip instances that point at it (several instances can share one pattern).
+// Note beats are relative to the start of the pattern.
+class MidiPattern {
 public:
-    MidiClip() = default;
-
-    explicit MidiClip(double clipStartBeat, double clipOffsetBeats = 0.0) noexcept
-        : clipStartBeat_(clipStartBeat), clipOffsetBeats_(clipOffsetBeats) {}
-
     void addNote(MidiNote note) {
         notes_.push_back(note);
     }
@@ -36,15 +34,10 @@ public:
         notes_.clear();
     }
 
-    void setClipStartBeat(double beat) noexcept { clipStartBeat_ = beat; }
-    void setClipOffsetBeats(double beat) noexcept { clipOffsetBeats_ = beat; }
-
-    [[nodiscard]] double clipStartBeat() const noexcept { return clipStartBeat_; }
-    [[nodiscard]] double clipOffsetBeats() const noexcept { return clipOffsetBeats_; }
     [[nodiscard]] const std::vector<MidiNote>& notes() const noexcept { return notes_; }
 
     // Editing access for the piano roll. UI thread only. The audio thread plays a snapshot
-    // (MidiClipBridge), so call publish() after editing for the change to be heard.
+    // (MidiPatternBridge), so call publish() after editing for the change to be heard.
     [[nodiscard]] std::vector<MidiNote>& notesMutable() noexcept { return notes_; }
 
     void removeNote(std::size_t index) noexcept {
@@ -55,8 +48,19 @@ public:
 
 private:
     std::vector<MidiNote> notes_;
-    double clipStartBeat_{0.0};
-    double clipOffsetBeats_{0.0};
+};
+
+// One placement of a pattern on the timeline. It plays pattern beats
+// [offsetBeats, offsetBeats + lengthBeats) starting at timeline beat startBeat. Notes that run
+// past the end are cut off at the end. Like AudioClip, an instance lives in its track's list, so
+// it does not store a track.
+struct MidiClipInstance {
+    std::uint32_t patternId{0};   // which pattern; 0 until patterns are kept in a list
+    double startBeat{0.0};        // timeline beat where the clip begins
+    double lengthBeats{4.0};      // how long the clip is on the timeline
+    double offsetBeats{0.0};      // pattern beat that plays at startBeat (trimming the clip's start)
+
+    [[nodiscard]] double endBeat() const noexcept { return startBeat + lengthBeats; }
 };
 
 struct ScheduledMidiEvent {
@@ -64,10 +68,8 @@ struct ScheduledMidiEvent {
     double timelineBeat{0.0};
 };
 
-struct MidiClipSnapshot {
+struct MidiPatternSnapshot {
     std::vector<MidiNote> notes;
-    double clipStartBeat{0.0};
-    double clipOffsetBeats{0.0};
 };
 
 inline constexpr std::size_t kMaxSnapshotNotes = 4096;
@@ -75,7 +77,8 @@ inline constexpr std::size_t kMaxSnapshotNotes = 4096;
 class MidiClipScheduler {
 public:
     [[nodiscard]] static std::size_t collectBlockEvents(
-        const MidiClip& clip,
+        const MidiPattern& pattern,
+        const MidiClipInstance& instance,
         const Transport& transport,
         std::size_t blockStartFrame,
         std::size_t blockFrames,
@@ -83,9 +86,8 @@ public:
         std::span<MidiEvent> outEvents
     ) noexcept {
         return collectFromNotes(
-            clip.notes(),
-            clip.clipStartBeat(),
-            clip.clipOffsetBeats(),
+            pattern.notes(),
+            instance,
             transport,
             blockStartFrame,
             blockFrames,
@@ -95,7 +97,8 @@ public:
     }
 
     [[nodiscard]] static std::size_t collectBlockEventsFromSnapshot(
-        const MidiClipSnapshot& clip,
+        const MidiPatternSnapshot& pattern,
+        const MidiClipInstance& instance,
         const Transport& transport,
         std::size_t blockStartFrame,
         std::size_t blockFrames,
@@ -103,9 +106,8 @@ public:
         std::span<MidiEvent> outEvents
     ) noexcept {
         return collectFromNotes(
-            clip.notes,
-            clip.clipStartBeat,
-            clip.clipOffsetBeats,
+            pattern.notes,
+            instance,
             transport,
             blockStartFrame,
             blockFrames,
@@ -117,8 +119,7 @@ public:
 private:
     [[nodiscard]] static std::size_t collectFromNotes(
         std::span<const MidiNote> notes,
-        double clipStart,
-        double clipOffset,
+        const MidiClipInstance& instance,
         const Transport& transport,
         std::size_t blockStartFrame,
         std::size_t blockFrames,
@@ -153,15 +154,24 @@ private:
             };
         };
 
+        const double clipStart = instance.startBeat;
+        const double clipOffset = instance.offsetBeats;
+        const double clipEndLocal = clipOffset + instance.lengthBeats;   // pattern beat where the clip ends
+        if (instance.lengthBeats <= 0.0) return 0;
+
         for (const MidiNote& note : notes) {
             if (note.durationBeats <= 0.0) continue;
 
             const double noteEndLocal = note.startBeat + note.durationBeats;
-            if (noteEndLocal <= clipOffset) continue;
+            if (noteEndLocal <= clipOffset) continue;        // ended before the clip starts
+            if (note.startBeat >= clipEndLocal) continue;    // starts after the clip ends
 
+            // A note that began before the offset starts at the clip start. One that runs past
+            // the end of the clip is cut off there.
             const double effectiveLocalStart = std::max(note.startBeat, clipOffset);
+            const double effectiveLocalEnd = std::min(noteEndLocal, clipEndLocal);
             const double noteOnBeat = clipStart + (effectiveLocalStart - clipOffset);
-            const double noteOffBeat = clipStart + (noteEndLocal - clipOffset);
+            const double noteOffBeat = clipStart + (effectiveLocalEnd - clipOffset);
 
             const std::uint8_t safeVel = (note.velocity == 0)
             ? 1u
@@ -195,23 +205,23 @@ private:
 };
 
 // Lock-free triple buffer: publish() on the UI thread, read() on the audio thread. No locks, no allocation.
-class MidiClipBridge {
+class MidiPatternBridge {
 public:
-    MidiClipBridge() { init(); }
+    MidiPatternBridge() { init(); }
 
-    explicit MidiClipBridge(const MidiClip& initial) {
+    explicit MidiPatternBridge(const MidiPattern& initial) {
         init();
         for (auto& b : buffers_) fill(b, initial);
     }
 
-    void publish(const MidiClip& clip) {
-        fill(buffers_[back_], clip);
+    void publish(const MidiPattern& pattern) {
+        fill(buffers_[back_], pattern);
         const unsigned old = middle_.exchange(back_ | kDirty, std::memory_order_acq_rel);
         back_ = old & kIndexMask;
     }
 
     // Audio thread only.
-    [[nodiscard]] const MidiClipSnapshot& read() noexcept {
+    [[nodiscard]] const MidiPatternSnapshot& read() noexcept {
         if ((middle_.load(std::memory_order_relaxed) & kDirty) != 0) {
             const unsigned old = middle_.exchange(front_, std::memory_order_acq_rel);
             front_ = old & kIndexMask;
@@ -225,15 +235,13 @@ private:
 
     void init() { for (auto& b : buffers_) b.notes.reserve(kMaxSnapshotNotes); }
 
-    static void fill(MidiClipSnapshot& dst, const MidiClip& src) {
+    static void fill(MidiPatternSnapshot& dst, const MidiPattern& src) {
         const auto& n = src.notes();
         const std::size_t count = std::min(n.size(), kMaxSnapshotNotes);
         dst.notes.assign(n.begin(), n.begin() + static_cast<std::ptrdiff_t>(count)); // no allocation
-        dst.clipStartBeat = src.clipStartBeat();
-        dst.clipOffsetBeats = src.clipOffsetBeats();
     }
 
-    std::array<MidiClipSnapshot, 3> buffers_{};
+    std::array<MidiPatternSnapshot, 3> buffers_{};
     unsigned back_{0};                 // UI thread's private slot
     unsigned front_{1};                // audio thread's private slot
     std::atomic<unsigned> middle_{2};  // slot in transit (+ kDirty when new)

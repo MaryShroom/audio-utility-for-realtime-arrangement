@@ -148,7 +148,7 @@
   - [x] Chevron collapse in each panel header + 3 view toggles in the transport bar (merges with "Manual panel collapse/toggle")
   - [x] Auto-collapse order on small windows: inspector, browser, bottom
 - [ ] **Patterns and MIDI tracks**
-  - [ ] Split `MidiClip` into `MidiPattern` (notes) and clip instances (track, start, length, offset)
+  - [x] Split `MidiClip` into `MidiPattern` (notes) and clip instances (track, start, length, offset)
   - [ ] MIDI track type + pattern instances on the timeline; double-click opens the piano roll (plays through one shared `PolySynth` for now, see "Per-track synths")
   - [ ] CLIPS browser tab: list, drag onto a lane, "Make unique"
 - [ ] **Per-track synths (MIDI tracks with their own instrument)**

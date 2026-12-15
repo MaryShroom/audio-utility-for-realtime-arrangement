@@ -34,7 +34,8 @@ struct OfflineRenderResult {
 [[nodiscard]] OfflineRenderResult renderSessionToWav(
     const ProjectSession& session,
     Mixer& mixer,
-    const MidiClip* midiClip,
+    const MidiPattern* midiPattern,
+    const MidiClipInstance* midiInstance,
     PolySynth<16>* synth,
     Metronome* metronome,
     const OfflineRenderConfig& config,

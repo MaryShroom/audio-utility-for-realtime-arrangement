@@ -109,8 +109,8 @@ RectPx noteRect(const PianoRollState& s, const Geo& g, const MidiNote& n) noexce
     return RectPx{x0, rowTop(s, g, n.pitch) + 1.0f, std::max(3.0f, x1 - x0), kRowH - 2.0f};
 }
 
-int hitNote(const PianoRollState& s, const Geo& g, const MidiClip& clip, float mx, float my) noexcept {
-    const auto& notes = clip.notes();
+int hitNote(const PianoRollState& s, const Geo& g, const MidiPattern& pattern, float mx, float my) noexcept {
+    const auto& notes = pattern.notes();
     // Selected notes are drawn on top, so they win. Otherwise the last drawn wins.
     for (const bool wantSelected : {true, false}) {
         for (std::size_t i = notes.size(); i-- > 0;) {
@@ -133,8 +133,8 @@ std::uint8_t velocityFromY(const Geo& g, float y) noexcept {
 
 // Notes in a chord share a start beat, so their bars sit on top of each other. Among the bars under
 // the mouse, pick the one whose top edge is closest to the click height (ties: selected, then last).
-int hitVelocityBar(const PianoRollState& s, const Geo& g, const MidiClip& clip, float mx, float my) noexcept {
-    const auto& notes = clip.notes();
+int hitVelocityBar(const PianoRollState& s, const Geo& g, const MidiPattern& pattern, float mx, float my) noexcept {
+    const auto& notes = pattern.notes();
     const float usable = std::max(1.0f, g.vel.h - 2.0f * kVelPad);
     const float baseY = g.vel.y + g.vel.h - kVelPad;
     int best = PianoRollState::kNoNote;
@@ -151,21 +151,21 @@ int hitVelocityBar(const PianoRollState& s, const Geo& g, const MidiClip& clip, 
     return best;
 }
 
-void deselectAll(MidiClip& clip) noexcept {
-    for (MidiNote& n : clip.notesMutable()) n.selected = false;
+void deselectAll(MidiPattern& pattern) noexcept {
+    for (MidiNote& n : pattern.notesMutable()) n.selected = false;
 }
 
-void deleteSelected(PianoRollState& s, MidiClip& clip) noexcept {
-    std::erase_if(clip.notesMutable(), [](const MidiNote& n) { return n.selected; });
+void deleteSelected(PianoRollState& s, MidiPattern& pattern) noexcept {
+    std::erase_if(pattern.notesMutable(), [](const MidiNote& n) { return n.selected; });
     // Note indices have shifted, so never leave a stale one behind.
     s.drag = Drag::None;
     s.dragNote = PianoRollState::kNoNote;
 }
 
-void copySelected(PianoRollState& s, const MidiClip& clip) {
+void copySelected(PianoRollState& s, const MidiPattern& pattern) {
     double first = static_cast<double>(kMaxBeats);
     double end = 0.0;
-    for (const MidiNote& n : clip.notes()) {
+    for (const MidiNote& n : pattern.notes()) {
         if (!n.selected) continue;
         first = std::min(first, n.startBeat);
         end = std::max(end, n.startBeat + n.durationBeats);
@@ -173,7 +173,7 @@ void copySelected(PianoRollState& s, const MidiClip& clip) {
     if (end <= 0.0) return;   // nothing selected: keep the old clipboard
 
     s.clipboard.clear();
-    for (const MidiNote& n : clip.notes()) {
+    for (const MidiNote& n : pattern.notes()) {
         if (!n.selected) continue;
         s.clipboard.push_back(n);
         s.clipboard.back().startBeat -= first;
@@ -182,10 +182,10 @@ void copySelected(PianoRollState& s, const MidiClip& clip) {
 }
 
 // Pasted notes keep their pitch and become the selection, so they can be dragged straight away.
-void paste(PianoRollState& s, MidiClip& clip, double atBeat) {
+void paste(PianoRollState& s, MidiPattern& pattern, double atBeat) {
     if (s.clipboard.empty()) return;
-    deselectAll(clip);
-    auto& notes = clip.notesMutable();
+    deselectAll(pattern);
+    auto& notes = pattern.notesMutable();
     for (MidiNote n : s.clipboard) {
         n.startBeat += atBeat;
         if (notes.size() >= kMaxSnapshotNotes) break;
@@ -197,8 +197,8 @@ void paste(PianoRollState& s, MidiClip& clip, double atBeat) {
 
 // Moves, resizes or changes the velocity of every selected note by the same amount as the
 // note under the mouse (the anchor). Always works from dragOrigin, so rounding cannot pile up.
-void dragSelected(PianoRollState& s, const Geo& g, MidiClip& clip, const MouseInputState& m, double step) noexcept {
-    auto& notes = clip.notesMutable();
+void dragSelected(PianoRollState& s, const Geo& g, MidiPattern& pattern, const MouseInputState& m, double step) noexcept {
+    auto& notes = pattern.notesMutable();
     if (s.dragNote < 0 || static_cast<std::size_t>(s.dragNote) >= notes.size() ||
         s.dragOrigin.size() != notes.size()) return;
     const MidiNote& anchor = s.dragOrigin[static_cast<std::size_t>(s.dragNote)];
@@ -245,7 +245,7 @@ void dragSelected(PianoRollState& s, const Geo& g, MidiClip& clip, const MouseIn
 }
 
 // Everything already selected before the drag stays selected, plus whatever the box touches.
-void boxSelect(PianoRollState& s, const Geo& g, MidiClip& clip, const MouseInputState& m) noexcept {
+void boxSelect(PianoRollState& s, const Geo& g, MidiPattern& pattern, const MouseInputState& m) noexcept {
     s.boxX1 = m.x - g.grid.x + s.scrollX;
     s.boxY1 = m.y - g.grid.y + s.scrollY;
     const float left = std::min(s.boxX0, s.boxX1) + g.grid.x - s.scrollX;
@@ -253,7 +253,7 @@ void boxSelect(PianoRollState& s, const Geo& g, MidiClip& clip, const MouseInput
     const float top = std::min(s.boxY0, s.boxY1) + g.grid.y - s.scrollY;
     const float bottom = std::max(s.boxY0, s.boxY1) + g.grid.y - s.scrollY;
 
-    auto& notes = clip.notesMutable();
+    auto& notes = pattern.notesMutable();
     if (s.dragOrigin.size() != notes.size()) return;
     for (std::size_t i = 0; i < notes.size(); ++i) {
         const RectPx r = noteRect(s, g, notes[i]);
@@ -284,14 +284,14 @@ void PianoRollWidget::update(
     const MouseInputState& m,
     float dtSec,
     RectPx bounds,
-    MidiClip& clip
+    MidiPattern& pattern
 ) noexcept {
     s.pxPerBeat = std::clamp(s.pxPerBeat, kMinPxPerBeat, kMaxPxPerBeat);
     if (s.snapIndex > 2) s.snapIndex = 1;
     Geo g = computeGeo(bounds, s.pxPerBeat);
     clampScroll(s, g);
 
-    if (s.dragNote >= static_cast<int>(clip.notes().size())) {
+    if (s.dragNote >= static_cast<int>(pattern.notes().size())) {
         s.drag = Drag::None;
         s.dragNote = PianoRollState::kNoNote;
     }
@@ -324,30 +324,30 @@ void PianoRollWidget::update(
     // ---- Keyboard ----
     if (s.drag == Drag::None) {
         if (m.selectAllPressed) {
-            for (MidiNote& n : clip.notesMutable()) n.selected = true;
+            for (MidiNote& n : pattern.notesMutable()) n.selected = true;
         }
-        if (m.deselectPressed) deselectAll(clip);
-        if (m.copyPressed || m.cutPressed) copySelected(s, clip);
-        if (m.cutPressed || m.deletePressed) deleteSelected(s, clip);
+        if (m.deselectPressed) deselectAll(pattern);
+        if (m.copyPressed || m.cutPressed) copySelected(s, pattern);
+        if (m.cutPressed || m.deletePressed) deleteSelected(s, pattern);
         if (m.pastePressed) {
             // Paste at the mouse if it is over the grid, otherwise right after the copied notes.
             const double at = pointInRect(g.grid, m.x, m.y)
                 ? snapFloor(beatAtX(s, g, m.x), step)
                 : s.clipboardEndBeat;
-            paste(s, clip, at);
+            paste(s, pattern, at);
         }
     }
 
     // ---- Right click: delete the note under the mouse, or the whole selection if it is in it ----
     if (m.rightPressed && s.drag == Drag::None && pointInRect(g.grid, m.x, m.y)) {
-        const int hit = hitNote(s, g, clip, m.x, m.y);
+        const int hit = hitNote(s, g, pattern, m.x, m.y);
         if (hit != PianoRollState::kNoNote) {
-            auto& notes = clip.notesMutable();
+            auto& notes = pattern.notesMutable();
             if (!notes[static_cast<std::size_t>(hit)].selected) {
-                deselectAll(clip);
+                deselectAll(pattern);
                 notes[static_cast<std::size_t>(hit)].selected = true;
             }
-            deleteSelected(s, clip);
+            deleteSelected(s, pattern);
         }
     }
 
@@ -365,16 +365,16 @@ void PianoRollWidget::update(
             const bool onThumb = m.y >= vt.start && m.y <= vt.start + vt.len;
             s.grabOffsetPx = onThumb ? m.y - vt.start : vt.len * 0.5f;
         } else if (pointInRect(g.grid, m.x, m.y)) {
-            const int hit = hitNote(s, g, clip, m.x, m.y);
+            const int hit = hitNote(s, g, pattern, m.x, m.y);
             const double mouseBeat = beatAtX(s, g, m.x);
-            auto& notes = clip.notesMutable();
+            auto& notes = pattern.notesMutable();
             if (hit != PianoRollState::kNoNote) {
                 MidiNote& n = notes[static_cast<std::size_t>(hit)];
                 if (m.ctrlHeld) {
                     n.selected = !n.selected;   // Ctrl+click: add to or remove from the selection
                 } else {
                     // Clicking a selected note keeps the group, so it can be dragged together.
-                    if (!n.selected) { deselectAll(clip); n.selected = true; }
+                    if (!n.selected) { deselectAll(pattern); n.selected = true; }
                     const RectPx r = noteRect(s, g, n);
                     const float handle = std::min(7.0f, r.w * 0.4f);
                     s.dragNote = hit;
@@ -400,26 +400,26 @@ void PianoRollWidget::update(
                 n.startBeat = std::clamp(snapFloor(mouseBeat, step), 0.0, static_cast<double>(kMaxBeats) - step);
                 n.durationBeats = step;
                 n.selected = true;
-                deselectAll(clip);
+                deselectAll(pattern);
                 notes.push_back(n);
                 s.dragNote = static_cast<int>(notes.size()) - 1;
                 s.drag = Drag::Resize;
                 s.dragOrigin = notes;
             }
         } else if (pointInRect(g.vel, m.x, m.y)) {
-            const int hit = hitVelocityBar(s, g, clip, m.x, m.y);
+            const int hit = hitVelocityBar(s, g, pattern, m.x, m.y);
             if (hit != PianoRollState::kNoNote) {
-                auto& notes = clip.notesMutable();
+                auto& notes = pattern.notesMutable();
                 MidiNote& n = notes[static_cast<std::size_t>(hit)];
-                if (!n.selected) { deselectAll(clip); n.selected = true; }
+                if (!n.selected) { deselectAll(pattern); n.selected = true; }
                 s.dragNote = hit;
                 s.drag = Drag::Velocity;
                 s.dragOrigin = notes;
             } else {
-                deselectAll(clip);   // click on empty lane space deselects
+                deselectAll(pattern);   // click on empty lane space deselects
             }
         } else if (pointInRect(g.ruler, m.x, m.y) || pointInRect(g.keys, m.x, m.y)) {
-            deselectAll(clip);       // click on ruler / keys deselects
+            deselectAll(pattern);       // click on ruler / keys deselects
         }
     }
 
@@ -431,9 +431,9 @@ void PianoRollWidget::update(
             s.dragNote = PianoRollState::kNoNote;
         } else {
             if (s.drag == Drag::Move || s.drag == Drag::Resize || s.drag == Drag::Velocity) {
-                dragSelected(s, g, clip, m, step);
+                dragSelected(s, g, pattern, m, step);
             } else if (s.drag == Drag::Box) {
-                boxSelect(s, g, clip, m);
+                boxSelect(s, g, pattern, m);
             } else if (s.drag == Drag::HScroll) {
                 const Thumb t = thumbFor(g.hbar.x, g.hbar.w, s.scrollX, g.maxScrollX, g.grid.w, g.totalW);
                 const float range = g.hbar.w - t.len;
@@ -468,7 +468,7 @@ void PianoRollWidget::update(
 void PianoRollWidget::render(
     QuadBatch& batch,
     const PianoRollState& s,
-    const MidiClip& clip,
+    const MidiPattern& pattern,
     double playheadBeats,
     int beatsPerBar,
     const FontAtlas& font,
@@ -528,7 +528,7 @@ void PianoRollWidget::render(
                 }
 
                 // ---- Notes (selected one last so it sits on top) ----
-                const auto& notes = clip.notes();
+                const auto& notes = pattern.notes();
                 auto drawNote = [&](std::size_t i, bool selected) {
                     const MidiNote& n = notes[i];
                     const RectPx r = noteRect(view, g, n);
@@ -616,7 +616,7 @@ void PianoRollWidget::render(
 
                 const float usable = std::max(1.0f, g.vel.h - 2.0f * kVelPad);
                 const float baseY = g.vel.y + g.vel.h - kVelPad;
-                const auto& notes = clip.notes();
+                const auto& notes = pattern.notes();
                 auto drawBar = [&](std::size_t i, bool selected) {
                     const MidiNote& n = notes[i];
                     const float x = std::floor(xAtBeat(view, g, n.startBeat));

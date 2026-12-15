@@ -66,7 +66,8 @@ std::size_t inferSessionTotalFrames(const ProjectSession& session, unsigned int 
 OfflineRenderResult renderSessionToWav(
     const ProjectSession& session,
     Mixer& mixer,
-    const MidiClip* midiClip,
+    const MidiPattern* midiPattern,
+    const MidiClipInstance* midiInstance,
     PolySynth<16>* synth,
     Metronome* metronome,
     const OfflineRenderConfig& config,
@@ -141,9 +142,11 @@ OfflineRenderResult renderSessionToWav(
         std::fill_n(mixRight.begin(), nFrames, 0.0f);
 
         std::size_t eventCount = 0;
-        if (synth != nullptr && config.renderSynth && midiClip != nullptr) {
+        if (synth != nullptr && config.renderSynth &&
+            midiPattern != nullptr && midiInstance != nullptr) {
             eventCount = MidiClipScheduler::collectBlockEvents(
-                *midiClip,
+                *midiPattern,
+                *midiInstance,
                 offlineTransport,
                 blockStartFrame,
                 nFrames,

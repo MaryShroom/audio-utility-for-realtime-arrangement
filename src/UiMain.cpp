@@ -142,7 +142,7 @@ int main() {
 
     engine.setMasterGain(1.25f);
 
-    MidiClip demoClip;
+    MidiPattern demoPattern;
     {
         const std::uint8_t arp[4] = {60, 64, 67, 72};
         for (int i = 0; i < 16; ++i) {
@@ -151,11 +151,19 @@ int main() {
             n.velocity = static_cast<std::uint8_t>(70 + (i % 4) * 15);
             n.startBeat = i * 1.0;
             n.durationBeats = 0.5;
-            demoClip.addNote(n);
+            demoPattern.addNote(n);
         }
     }
 
-    MidiClipBridge demoClipBridge(demoClip);
+    // One clip placed at the start of the song. It is long enough to cover the whole piano roll,
+    // so every note drawn there is heard. Real clips on the timeline come in the next step.
+    const MidiClipInstance demoInstance{
+        .patternId = 0,
+        .startBeat = 0.0,
+        .lengthBeats = static_cast<double>(aura::ui::PianoRollWidget::kMaxBeats),
+        .offsetBeats = 0.0,
+    };
+    MidiPatternBridge demoPatternBridge(demoPattern);
 
     PolySynth<16> pianoSynth;
     pianoSynth.prepare(static_cast<double>(engine.sampleRate()));
@@ -198,9 +206,10 @@ int main() {
                            std::span<float>(scratchR.data(), n)
         );
 
-        const auto& clipSnap = demoClipBridge.read();
+        const auto& patternSnap = demoPatternBridge.read();
         const std::size_t eventCount = MidiClipScheduler::collectBlockEventsFromSnapshot(
-            clipSnap,
+            patternSnap,
+            demoInstance,
             transport,
             startFrame,
             n,
@@ -437,15 +446,15 @@ int main() {
 
         if (layout.mixerVisible) {
             const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer, panelState.collapsed);
-            const std::size_t notesBefore = demoClip.notes().size();
+            const std::size_t notesBefore = demoPattern.notes().size();
             const bool draggingBefore = (rollState.drag != aura::ui::PianoRollState::Drag::None);
             if (!panelState.collapsed && content.h > 0.0f) {
                 if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
-                    aura::ui::PianoRollWidget::update(rollState, mouse, dtSec, content, demoClip);
-                    if (demoClip.notes().size() != notesBefore ||
+                    aura::ui::PianoRollWidget::update(rollState, mouse, dtSec, content, demoPattern);
+                    if (demoPattern.notes().size() != notesBefore ||
                         draggingBefore ||
                         rollState.drag != aura::ui::PianoRollState::Drag::None) {
-                        demoClipBridge.publish(demoClip);
+                        demoPatternBridge.publish(demoPattern);
                     }
                 } else {
                     aura::ui::MixerWidget::update(mixerState, mouse, dtSec, content, mixer, engine);
@@ -484,7 +493,7 @@ int main() {
             mouse.scrubbingTimeline;
 
         renderer.render(window, snapshot, metronome.isEnabled(), rawMouse, &timelineState, &mixer,
-                        &mixerState, &panelState, &rollState, &demoClip,
+                        &mixerState, &panelState, &rollState, &demoPattern, &demoInstance,
                         &leftPanelState, &rightPanelState, &settings, settingsState.open);
         window.endFrame();
 

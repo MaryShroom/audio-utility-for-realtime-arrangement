@@ -7,7 +7,7 @@
 
 #include <vector>
 
-class MidiClip;
+class MidiPattern;
 
 namespace aura::ui {
 
@@ -28,7 +28,7 @@ class QuadBatch;
 // Left click empty grid: new note (drag to set its length). Left click a note: select and move it,
 // drag its right edge to resize. Right click or Delete: remove. Wheel: scroll. Ctrl+wheel: zoom.
 // Ctrl+click: add to selection. Ctrl+drag on empty grid: box select. Ctrl+A/C/X/V: all, copy, cut, paste.
-// Edits the clip directly, so this is UI thread only.
+// Edits the pattern directly, so this is UI thread only.
 class PianoRollWidget {
 public:
     static constexpr float kRulerH = 18.0f;
@@ -44,14 +44,14 @@ public:
         const MouseInputState& mouse,
         float dtSec,
         RectPx bounds,
-        MidiClip& clip
+        MidiPattern& pattern
     ) noexcept;
 
-    // playheadBeats is relative to the start of the clip.
+    // playheadBeats is relative to the start of the pattern.
     void render(
         QuadBatch& batch,
         const PianoRollState& state,
-        const MidiClip& clip,
+        const MidiPattern& pattern,
         double playheadBeats,
         int beatsPerBar,
         const FontAtlas& font,

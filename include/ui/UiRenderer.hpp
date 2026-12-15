@@ -16,7 +16,8 @@
 #include <cstdint>
 #include <vector>
 
-class MidiClip;
+class MidiPattern;
+struct MidiClipInstance;
 
 namespace aura::ui {
 
@@ -52,7 +53,8 @@ public:
         const MixerState* mixerState = nullptr,
         const BottomPanelState* panelState = nullptr,
         const PianoRollState* rollState = nullptr,
-        const MidiClip* rollClip = nullptr,
+        const MidiPattern* rollPattern = nullptr,
+        const MidiClipInstance* rollInstance = nullptr,
         const SidePanelState* leftPanelState = nullptr,
         const SidePanelState* rightPanelState = nullptr,
         const AppSettings* settings = nullptr,
