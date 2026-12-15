@@ -166,7 +166,7 @@ int main() {
     pianoSynth.setAdsr(0.005f, 0.08f, 0.65f, 0.12f);
     pianoSynth.setMasterGain(0.35f);
 
-    std::array<MidiEvent, 256> midiBlockEvents{};
+    std::array<MidiEvent, 2048> midiBlockEvents{};
     std::vector<float> synthScratch(kPeriodFrames, 0.0f);
     const double sampleRateHz = static_cast<double>(engine.sampleRate());
 

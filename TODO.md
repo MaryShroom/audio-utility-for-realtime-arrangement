@@ -141,7 +141,7 @@
   - [x] Manual panel collapse/toggle (button or key for mixer / browser / inspector)
   - [x] Implement fragment-shader / edge-AA + premultiplied alpha blending for `QuadBatch` (smooth anti-aliased circles, pointers, and edges while preserving crisp 1px borders, text, and `ScissorGuard` draw order)
 - [ ] **Timeline track controls (corner under track list)**
-  - [ ] Add `+ Track` button and menu (Add audio track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu *(Remove needs "Safe track removal" in Misc)*
+  - [ ] Add `+ Track` button and menu (Add audio track, Add MIDI track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
   - [ ] Horizontal zoom slider next to it
 - [x] **Panel layout**
   - [x] Resizable splitters (browser | timeline | inspector, timeline / bottom panel); double-click grip = collapse
@@ -149,7 +149,9 @@
   - [x] Auto-collapse order on small windows: inspector, browser, bottom
 - [ ] **Patterns and MIDI tracks**
   - [x] Split `MidiClip` into `MidiPattern` (notes) and clip instances (track, start, length, offset)
-  - [ ] MIDI track type + pattern instances on the timeline; double-click opens the piano roll (plays through one shared `PolySynth` for now, see "Per-track synths")
+  - [x] MIDI track type (`MidiTrack`, `MidiPatternStore`), played through one shared `PolySynth` for now (see "Per-track synths")
+  - [x] MIDI clips on the timeline: drawn with a note preview, select, move, trim, split (`S`), duplicate (`Ctrl+D`), delete, undo / redo
+  - [ ] Double-click a MIDI clip opens the piano roll on that clip's pattern (replaces the demo pattern)
   - [ ] CLIPS browser tab: list, drag onto a lane, "Make unique"
 - [ ] **Per-track synths (MIDI tracks with their own instrument)**
   - [ ] Give each MIDI track its own `PolySynth`, created only for MIDI tracks, instead of the one shared `pianoSynth` in `UiMain` (replaces the shared-synth step above)
@@ -158,6 +160,11 @@
   - [ ] Separate voices per track: no voice stealing, and a NoteOff on one track can't cut a note on another
   - [ ] Per-track synth settings (waveform, ADSR) stored with the track and in the project file
   - [ ] Release a track's own notes on stop or mute without touching other tracks
+- [ ] **Pattern store limits**
+  - [ ] Replace the per-pattern 3 x 4096-note reserve in `MidiPatternBridge` (384 KB each) with snapshots sized to the pattern's real note count, built on the UI thread and swapped in the way `MidiTrack` swaps its clip list
+  - [ ] Raise `kMaxPatterns` (256 or 999, as in FL Studio) once memory per pattern follows its note count; the store itself is only an array of pointers
+  - [ ] Drop the silent 4096-note truncation in the snapshot (the piano roll still caps at `kMaxNotes`; decide whether to lift that too)
+  - [ ] Do this when patterns can be created from the UI (CLIPS browser or "new MIDI clip"), since nothing makes a second pattern yet
 - [ ] **Theme**
   - [ ] Runtime `Theme` struct replacing the `AuraTheme.hpp` constants and inline colours
   - [ ] Settings: Paper / Dark / Blueprint
@@ -197,9 +204,10 @@
 - [x] **Frame pacing**
   - [x] Idle-frame throttle (350 ms hold window, 33 ms idle wait)
   - [x] App settings: max FPS and idle wait (replaces the fixed 33 ms idle wait)
-- [x] **Piano roll follow-ups**
+- [ ] **Piano roll follow-ups**
   - [x] Play the edited `MidiClip` live (needs a thread-safe note hand-off to the audio thread, then `MidiClipScheduler` -> `PolySynth`)
   - [x] Clip selection (the piano roll edits one demo clip made in `UiMain`), multi-select, note copy/paste
+  - [ ] Notes drawn in the piano roll past the end of their clip are silent, and the roll gives no marker for the clip's end
 
 ---
 
