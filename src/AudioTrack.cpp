@@ -4,20 +4,42 @@
 #include <utility>
 
 AudioTrack::AudioTrack(std::string name)
-    : name_(std::move(name)) {}
+    : name_(std::move(name)), live_(new ClipList{}) {}
+
+AudioTrack::~AudioTrack() {
+    delete live_.load(std::memory_order_acquire);
+}
 
 void AudioTrack::setName(std::string name) {
     name_ = std::move(name);
 }
 
 void AudioTrack::addClip(AudioClip clip) {
-    if (clip.isValid()) {
-        clips_.push_back(clip);
-    }
+    if (!clip.isValid()) return;
+    std::vector<AudioClip> next = clips();
+    next.push_back(clip);
+    publish(std::move(next));
 }
 
-void AudioTrack::clearClips() noexcept {
-    clips_.clear();
+void AudioTrack::clearClips() {
+    publish({});
+}
+
+void AudioTrack::setClips(std::vector<AudioClip> clips) {
+    publish(std::move(clips));
+}
+
+void AudioTrack::publish(std::vector<AudioClip> clips) {
+    const ClipList* next = new ClipList{std::move(clips)};
+    const ClipList* old = live_.exchange(next, std::memory_order_seq_cst);
+    retired_.emplace_back(old);
+    reclaimRetired();
+}
+
+// Frees every replaced list the audio thread is not reading.
+void AudioTrack::reclaimRetired() {
+    const ClipList* inUse = hazard_.load(std::memory_order_seq_cst);
+    std::erase_if(retired_, [inUse](const std::unique_ptr<const ClipList>& l) { return l.get() != inUse; });
 }
 
 void AudioTrack::renderStereo(
@@ -31,7 +53,19 @@ void AudioTrack::renderStereo(
         return;
     }
 
-    for (const AudioClip& clip : clips_) {
+    // Announce which list is being read (hazard pointer), so the control thread cannot free it.
+    const ClipList* list = nullptr;
+    do {
+        list = live_.load(std::memory_order_seq_cst);
+        hazard_.store(list, std::memory_order_seq_cst);
+    } while (list != live_.load(std::memory_order_seq_cst));
+
+    struct Release {
+        std::atomic<const ClipList*>& h;
+        ~Release() { h.store(nullptr, std::memory_order_release); }
+    } release{hazard_};
+
+    for (const AudioClip& clip : list->clips) {
         if (!clip.isValid()) {
             continue;
         }

@@ -14,6 +14,8 @@
 #include "ui/TimelineWidget.hpp"
 
 #include "AudioClip.hpp"
+#include "ClipCommands.hpp"
+#include "UndoStack.hpp"
 #include "Mixer.hpp"
 #include "Transport.hpp"
 #include "ui/QuadBatch.hpp"
@@ -24,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 
 namespace aura::ui {
@@ -38,6 +41,15 @@ constexpr float kClipHeaderH = 12.0f;   // title bar at the top of a clip
 constexpr float kClipTextPad = 5.0f;
 
 using Drag = TimelineState::Drag;
+
+// ---- Clip editing helpers ----
+constexpr float kTrimEdgePx = 5.0f;     // grab zone at each end of a clip
+constexpr float kMinTrimClipPx = 24.0f; // narrower clips can only be moved
+constexpr double kSnapBeats = 0.25;     // clips snap to a 16th note
+
+bool isClipDrag(Drag d) noexcept {
+    return d == Drag::ClipMove || d == Drag::ClipTrimStart || d == Drag::ClipTrimEnd;
+}
 
 // ---- Geometry: where every part of the timeline is. update() and render() both use this. ----
 
@@ -289,9 +301,35 @@ void TimelineWidget::update(
     Transport& transport,
     unsigned int sampleRate,
     std::size_t trackCount,
-    Mixer* mixer
+    Mixer* mixer,
+    UndoStack* undo
 ) noexcept {
     const Geo g = computeGeo(bounds, trackCount);
+
+    // Clip editing works in frames; the screen is in pixels (kBeatPx per beat).
+    const double sr = sampleRate > 0 ? static_cast<double>(sampleRate) : 48000.0;
+    const double framesPerBeat = sr * 60.0 / std::max(20.0, transport.bpm());
+    const std::size_t editTracks = (mixer != nullptr) ? std::min(trackCount, mixer->trackCount()) : 0;
+    const float scrollXc = std::clamp(s.scrollX, 0.0f, g.maxScrollX);
+    const float scrollYc = std::clamp(s.scrollY, 0.0f, g.maxScrollY);
+    const auto frameAtX = [&](float x) {
+        return std::max(0.0, static_cast<double>(x - g.lanes.x + scrollXc) / kBeatPx * framesPerBeat);
+    };
+    const auto snapFrame = [&](double f) {
+        const double step = framesPerBeat * kSnapBeats;
+        return static_cast<std::size_t>(std::max(0.0, std::round(f / step) * step));
+    };
+    const std::size_t maxFrame = static_cast<std::size_t>(framesPerBeat * static_cast<double>(kBeats));
+
+    // Forget a selection that no longer exists (track removed, list shortened).
+    if (s.selTrack >= 0) {
+        const bool trackOk = static_cast<std::size_t>(s.selTrack) < editTracks;
+        const bool clipOk = trackOk && s.selClip >= 0 &&
+            static_cast<std::size_t>(s.selClip) < mixer->trackAt(static_cast<std::size_t>(s.selTrack)).track->clips().size();
+        if (!trackOk) s.selTrack = -1;
+        if (!clipOk) s.selClip = -1;
+    }
+
     s.targetScrollX = std::clamp(s.targetScrollX, 0.0f, g.maxScrollX);
     s.targetScrollY = std::clamp(s.targetScrollY, 0.0f, g.maxScrollY);
 
@@ -335,6 +373,39 @@ void TimelineWidget::update(
             const bool onHandle = m.x >= t.start && m.x <= t.start + t.len;
             s.grabOffset = onHandle ? m.x - t.start : t.len * 0.5f;
             s.drag = Drag::HScroll;
+        } else if (editTracks > 0 && pointInRect(g.lanes, m.x, m.y)) {
+            // Click in the lanes: select the clip under the mouse and start moving / trimming it.
+            s.selTrack = -1;
+            s.selClip = -1;
+            const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
+            const int ti = static_cast<int>(std::floor(row));
+            if (row >= 0.0f && static_cast<std::size_t>(ti) < editTracks) {
+                s.selTrack = ti;
+                const float laneTop = g.lanes.y - scrollYc + static_cast<float>(ti) * kLaneH;
+                const auto& clips = mixer->trackAt(static_cast<std::size_t>(ti)).track->clips();
+                if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
+                    for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {   // top-most first
+                        const AudioClip& c = clips[static_cast<std::size_t>(ci)];
+                        const float x1 = g.lanes.x - scrollXc + static_cast<float>(
+                            static_cast<double>(c.timelineStartFrame) / framesPerBeat) * kBeatPx;
+                        const float x2 = g.lanes.x - scrollXc + static_cast<float>(
+                            static_cast<double>(c.timelineEndFrame()) / framesPerBeat) * kBeatPx;
+                        if (m.x < x1 || m.x > x2) continue;
+
+                        s.selClip = ci;
+                        Drag zone = Drag::ClipMove;
+                        if (x2 - x1 >= kMinTrimClipPx) {
+                            if (m.x - x1 < kTrimEdgePx) zone = Drag::ClipTrimStart;
+                            else if (x2 - m.x < kTrimEdgePx) zone = Drag::ClipTrimEnd;
+                        }
+                        s.drag = zone;
+                        s.dragBefore = clips;
+                        s.grabFrames = frameAtX(m.x) - static_cast<double>(c.timelineStartFrame);
+                        s.dragChanged = false;
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -345,6 +416,31 @@ void TimelineWidget::update(
             const float beat = (m.x - g.ruler.x + s.scrollX) / kBeatPx;
             const double clamped = std::clamp(static_cast<double>(beat), 0.0, static_cast<double>(kBeats) - 0.01);
             transport.seek(transport.beatsToFrames(clamped, static_cast<double>(sampleRate)));
+        } else if (isClipDrag(s.drag) && s.selTrack >= 0 && s.selClip >= 0 &&
+                   static_cast<std::size_t>(s.selClip) < s.dragBefore.size() && mixer != nullptr) {
+            std::vector<AudioClip> work = s.dragBefore;
+            const AudioClip& orig = s.dragBefore[static_cast<std::size_t>(s.selClip)];
+            AudioClip& c = work[static_cast<std::size_t>(s.selClip)];
+            const double mouseFrame = frameAtX(m.x);
+            if (s.drag == Drag::ClipMove) {
+                const double want = mouseFrame - s.grabFrames;
+                std::size_t start = snapFrame(want);
+                if (start + orig.lengthFrames > maxFrame) start = maxFrame > orig.lengthFrames ? maxFrame - orig.lengthFrames : 0;
+                c.timelineStartFrame = start;
+            } else if (s.drag == Drag::ClipTrimStart) {
+                AudioClip t = orig;
+                if (t.trimStartTo(snapFrame(mouseFrame))) c = t;
+            } else {
+                AudioClip t = orig;
+                if (t.trimEndTo(std::min(snapFrame(mouseFrame), maxFrame))) c = t;
+            }
+            const bool changed = c.timelineStartFrame != orig.timelineStartFrame ||
+                                 c.lengthFrames != orig.lengthFrames ||
+                                 c.sourceOffsetFrame != orig.sourceOffsetFrame;
+            if (changed || s.dragChanged) {
+                mixer->trackAt(static_cast<std::size_t>(s.selTrack)).track->setClips(std::move(work));
+                s.dragChanged = true;
+            }
         } else if (s.drag == Drag::VScroll && g.maxScrollY > 0.0f) {
             const Thumb t = thumbFor(g.vbar.y, g.vbar.h, s.scrollY, g.maxScrollY, g.lanes.h, g.totalH);
             const float range = g.vbar.h - t.len;
@@ -362,7 +458,88 @@ void TimelineWidget::update(
         }
     }
 
+    // Mouse released after moving / trimming a clip: record it for undo (the list is already live).
+    if (!m.leftDown && isClipDrag(s.drag)) {
+        if (s.dragChanged && mixer != nullptr && s.selTrack >= 0 &&
+            static_cast<std::size_t>(s.selTrack) < editTracks && undo != nullptr) {
+            AudioTrack& tr = *mixer->trackAt(static_cast<std::size_t>(s.selTrack)).track;
+            const char* label = s.drag == Drag::ClipMove ? "Move Clip" : "Trim Clip";
+            undo->execute(std::make_unique<SetTrackClipsCommand>(tr, std::move(s.dragBefore), tr.clips(), label));
+        }
+        s.dragBefore.clear();
+        s.dragChanged = false;
+    }
     if (!m.leftDown) s.drag = Drag::None;
+
+    // ---- Keyboard: undo / redo, delete, split, duplicate (UiMain only passes these when the
+    // mouse is over the timeline, except undo / redo). ----
+    if (s.drag == Drag::None && undo != nullptr) {
+        if (m.undoPressed && undo->undo()) { s.selClip = -1; }
+        if (m.redoPressed && undo->redo()) { s.selClip = -1; }
+    }
+    if (s.drag == Drag::None && mixer != nullptr) {
+        const auto commit = [&](std::size_t ti, std::vector<AudioClip> before, std::vector<AudioClip> after, const char* label) {
+            AudioTrack& tr = *mixer->trackAt(ti).track;
+            if (undo != nullptr) {
+                undo->execute(std::make_unique<SetTrackClipsCommand>(tr, std::move(before), std::move(after), label));
+            } else {
+                tr.setClips(std::move(after));
+            }
+        };
+        const bool haveSel = s.selTrack >= 0 && s.selClip >= 0;
+
+        if (m.deletePressed && haveSel) {
+            const std::size_t ti = static_cast<std::size_t>(s.selTrack);
+            std::vector<AudioClip> before = mixer->trackAt(ti).track->clips();
+            std::vector<AudioClip> after = before;
+            after.erase(after.begin() + s.selClip);
+            commit(ti, std::move(before), std::move(after), "Delete Clip");
+            s.selClip = -1;
+        }
+
+        if (m.duplicatePressed && haveSel) {
+            const std::size_t ti = static_cast<std::size_t>(s.selTrack);
+            std::vector<AudioClip> before = mixer->trackAt(ti).track->clips();
+            const AudioClip& src = before[static_cast<std::size_t>(s.selClip)];
+            const AudioClip copy = src.duplicate(src.timelineEndFrame());
+            if (copy.timelineEndFrame() <= maxFrame) {
+                std::vector<AudioClip> after = before;
+                after.insert(after.begin() + s.selClip + 1, copy);
+                commit(ti, std::move(before), std::move(after), "Duplicate Clip");
+                s.selClip += 1;
+            }
+        }
+
+        if (m.splitPressed) {
+            // Split the selected clip, or the clip under the playhead on the track under the mouse.
+            const std::size_t frame = transport.positionFrames();
+            int ti = s.selTrack;
+            if (ti < 0 && pointInRect(g.lanes, m.x, m.y)) {
+                const int row = static_cast<int>(std::floor((m.y - g.lanes.y + scrollYc) / kLaneH));
+                if (row >= 0 && static_cast<std::size_t>(row) < editTracks) ti = row;
+            }
+            if (ti >= 0 && static_cast<std::size_t>(ti) < editTracks) {
+                std::vector<AudioClip> before = mixer->trackAt(static_cast<std::size_t>(ti)).track->clips();
+                int idx = (ti == s.selTrack) ? s.selClip : -1;
+                if (idx < 0) {
+                    for (std::size_t ci = 0; ci < before.size(); ++ci) {
+                        if (before[ci].containsFrame(frame)) { idx = static_cast<int>(ci); break; }
+                    }
+                }
+                if (idx >= 0) {
+                    AudioClip left = before[static_cast<std::size_t>(idx)];
+                    if (const auto right = left.splitAt(frame)) {
+                        std::vector<AudioClip> after = before;
+                        after[static_cast<std::size_t>(idx)] = left;
+                        after.insert(after.begin() + idx + 1, *right);
+                        commit(static_cast<std::size_t>(ti), std::move(before), std::move(after), "Split Clip");
+                        s.selTrack = ti;
+                        s.selClip = idx;
+                    }
+                }
+            }
+        }
+    }
 
     glideTo(s.scrollX, s.targetScrollX, dtSec);
     glideTo(s.scrollY, s.targetScrollY, dtSec);
@@ -441,7 +618,11 @@ void TimelineWidget::render(
 
                     fillHairlineH(paint, originX, top + kLaneH, g.totalW, view, theme::kSoft);
 
-                    for (const AudioClip& clip : mixer->trackAt(i).track->clips()) {
+                    const auto& trackClips = mixer->trackAt(i).track->clips();
+                    for (std::size_t ci = 0; ci < trackClips.size(); ++ci) {
+                        const AudioClip& clip = trackClips[ci];
+                        const bool selected = static_cast<int>(i) == state.selTrack &&
+                                              static_cast<int>(ci) == state.selClip;
                         const float x1 = originX + static_cast<float>(
                             static_cast<double>(clip.timelineStartFrame) / framesPerBeat) * kBeatPx;
                         const float x2 = originX + static_cast<float>(
@@ -451,8 +632,11 @@ void TimelineWidget::render(
                         const RectPx box{x1, top + kClipInsetY, x2 - x1, kLaneH - 2.0f * kClipInsetY};
                         const RectPx header{box.x, box.y, box.w, kClipHeaderH};
                         paint.fill(box, view, theme::kPaper);
-                        paint.fill(header, view, theme::kGrid);
+                        paint.fill(header, view, selected ? theme::kInk : theme::kGrid);
                         paint.outline(box, view, theme::kInk);
+                        if (selected && box.w > 4.0f && box.h > 4.0f) {
+                            paint.outline(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, view, theme::kInk);
+                        }
 
                         // Name: cut off at the clip's edges, and kept in view while the clip
                         // is partly scrolled off to the left.
@@ -466,7 +650,7 @@ void TimelineWidget::render(
                                 name.c_str(),
                                 std::floor(std::max(box.x, view.x) + kClipTextPad),
                                 std::floor(header.y + 1.0f),
-                                textArea, theme::kInk
+                                textArea, selected ? theme::kPaper : theme::kInk
                                 );
                             }
 

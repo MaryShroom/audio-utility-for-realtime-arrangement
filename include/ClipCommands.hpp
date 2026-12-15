@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioClip.hpp"
+#include "AudioTrack.hpp"
 #include "UndoStack.hpp"
 
 #include <string>
@@ -40,5 +41,31 @@ private:
     std::size_t index_{0};
     AudioClip before_;
     AudioClip after_;
+    std::string label_;
+};
+
+// Replaces a whole track's clip list (move, trim, split, delete, duplicate). Undo puts the old
+// list back. The track must outlive the command: clear the undo stack when tracks are removed.
+class SetTrackClipsCommand final : public Command {
+public:
+    SetTrackClipsCommand(
+        AudioTrack& track,
+        std::vector<AudioClip> before,
+        std::vector<AudioClip> after,
+        std::string cmdLabel
+    )
+        : track_(&track),
+          before_(std::move(before)),
+          after_(std::move(after)),
+          label_(std::move(cmdLabel)) {}
+
+    [[nodiscard]] std::string label() const override { return label_; }
+    void execute() override { track_->setClips(after_); }
+    void undo() override { track_->setClips(before_); }
+
+private:
+    AudioTrack* track_;
+    std::vector<AudioClip> before_;
+    std::vector<AudioClip> after_;
     std::string label_;
 };

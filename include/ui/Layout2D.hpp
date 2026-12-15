@@ -811,6 +811,10 @@ struct MouseInputState {
     bool toggleLeftPressed{false};    // F1
     bool toggleBottomPressed{false};  // F2
     bool toggleRightPressed{false};   // F3
+    bool undoPressed{false};       // Ctrl+Z
+    bool redoPressed{false};       // Ctrl+Shift+Z or Ctrl+Y
+    bool splitPressed{false};      // S
+    bool duplicatePressed{false};  // Ctrl+D
 };
 
 // Converts a mouse X inside `scrubRect` into a beat position clamped to [0, maxBeats].

@@ -13,6 +13,7 @@
 
 class Mixer;
 class Transport;
+class UndoStack;
 
 namespace aura::ui {
 
@@ -40,7 +41,8 @@ public:
         Transport& transport,
         unsigned int sampleRate,
         std::size_t trackCount,
-        Mixer* mixer
+        Mixer* mixer,
+        UndoStack* undo
     ) noexcept;
 
     void render(

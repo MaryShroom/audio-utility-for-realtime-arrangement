@@ -159,6 +159,28 @@
 
 ---
 
+## Wire existing engine features into the UI
+*The engine already has these; they need a way to reach them from the UI.*
+
+- [x] **Clip editing on the timeline**
+  - [x] Select, move (snap to 1/16) and delete clips; clip list swaps atomically so editing works during playback
+  - [x] Trim start/end by dragging clip edges, split at the playhead (`S`), duplicate (`Ctrl+D`)
+  - [x] Undo / redo (`Ctrl+Z`, `Ctrl+Shift+Z`) through `UndoStack` for clip edits
+  - [ ] Drag a clip to another track
+  - [ ] Fade handles on clips (`fadeInFrames` / `fadeOutFrames`)
+  - [ ] Undo / redo for piano roll edits and track add/remove
+- [ ] **Automation lanes**
+  - [ ] Show / edit `AutomationLane` breakpoints under a track (volume, pan)
+- [ ] **Project save / load**
+  - [ ] Save / Open / Save As (`Ctrl+S`, `Ctrl+O`) through `ProjectSerializer`
+- [ ] **Recording**
+  - [ ] Wire the record-arm button and a record transport button to `AudioRecorder`
+- [ ] **Export**
+  - [ ] "Render…" menu item (`OfflineRenderer`) with progress
+- [ ] **Sends and plugins**
+  - [ ] Send knobs on mixer strips and return-bus strips
+  - [ ] Plugin chain in the inspector (add, bypass, open CLAP plugin)
+  
 ## Misc
 *Engine and housekeeping tasks that don't belong to a specific phase.*
 

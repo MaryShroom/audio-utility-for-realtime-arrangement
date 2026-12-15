@@ -88,6 +88,10 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.toggleLeftPressed = false;
     mouse_.toggleBottomPressed = false;
     mouse_.toggleRightPressed = false;
+    mouse_.undoPressed = false;
+    mouse_.redoPressed = false;
+    mouse_.splitPressed = false;
+    mouse_.duplicatePressed = false;
 
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
@@ -127,9 +131,18 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_ESCAPE) {
                         mouse_.deselectPressed = true;
                     }
+                    if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_s && (ev.key.keysym.mod & KMOD_CTRL) == 0) {
+                        mouse_.splitPressed = true;   // S
+                    }
                     if (ev.key.repeat == 0 && (ev.key.keysym.mod & KMOD_CTRL) != 0) {
                         const bool shift = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
 
+                        if (ev.key.keysym.sym == SDLK_z) {
+                            if (shift) mouse_.redoPressed = true;     // Ctrl+Shift+Z
+                            else mouse_.undoPressed = true;           // Ctrl+Z
+                        }
+                        if (ev.key.keysym.sym == SDLK_y) mouse_.redoPressed = true;        // Ctrl+Y
+                        if (ev.key.keysym.sym == SDLK_d) mouse_.duplicatePressed = true;   // Ctrl+D
                         if (ev.key.keysym.sym == SDLK_c) mouse_.copyPressed = true;
                         if (ev.key.keysym.sym == SDLK_x) mouse_.cutPressed = true;
                         if (ev.key.keysym.sym == SDLK_v) mouse_.pastePressed = true;

@@ -6,6 +6,7 @@
 #include "MidiClip.hpp"
 #include "PolySynth.hpp"
 #include "Metronome.hpp"
+#include "UndoStack.hpp"
 
 #include "ui/Layout2D.hpp"
 #include "ui/UiRenderer.hpp"
@@ -262,6 +263,7 @@ int main() {
 
     aura::ui::MixerState mixerState;
     aura::ui::TimelineState timelineState;
+    UndoStack undoStack;
     aura::ui::BottomPanelState panelState;
     aura::ui::SidePanelState leftPanelState;
     aura::ui::SidePanelState rightPanelState;
@@ -375,16 +377,29 @@ int main() {
         if (mouse.toggleBottomPressed && !bottomAutoFolded) panelState.collapsed = !panelState.collapsed;
         if (mouse.toggleRightPressed && !rightAutoFolded) rightPanelState.collapsed = !rightPanelState.collapsed;
 
-        // Ruler scrubbing, scrollbars and mouse wheel
+        // Clip editing keys go to whatever is under the mouse: the timeline, or the piano roll.
+        // Undo / redo are global.
+        const bool overTimeline = aura::ui::pointInRect(layout.timeline, mouse.x, mouse.y);
+        aura::ui::MouseInputState timelineMouse = mouse;
+        if (!overTimeline) {
+            timelineMouse.deletePressed = false;
+            timelineMouse.splitPressed = false;
+            timelineMouse.duplicatePressed = false;
+        } else {
+            mouse.deletePressed = false;   // not for the piano roll
+        }
+
+        // Ruler scrubbing, scrollbars, mouse wheel, clip select / move / trim / split / delete
         aura::ui::TimelineWidget::update(
             timelineState,
-            mouse,
+            timelineMouse,
             dtSec,
             layout.timeline,
             transport,
             engine.sampleRate(),
             mixer.trackCount(),
-            &mixer
+            &mixer,
+            &undoStack
         );
 
         aura::ui::SidePanel::update(
