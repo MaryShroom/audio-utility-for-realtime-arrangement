@@ -256,6 +256,24 @@ namespace aura::ui {
         strokePx(batch, w2, tip, thick, 0.0f, ext, clip, viewportW, viewportH, style);
     }
 
+    void drawSettingsIcon(
+        QuadBatch& batch, RectPx slot, int viewportW, int viewportH, IconStyle style
+    ) noexcept {
+        if (!isValidSlot(slot, viewportW, viewportH)) return;
+
+        const float x = std::round(slot.x + (slot.w - 14.0f) * 0.5f);
+        const float y = std::round(slot.y + (slot.h - 12.0f) * 0.5f);
+        constexpr float kKnobX[3] = {8.0f, 2.0f, 6.0f};
+
+        for (int i = 0; i < 3; ++i) {
+            const float rowY = y + 1.0f + static_cast<float>(i) * 4.0f;
+            addRectPx(batch, RectPx{x, rowY, 14.0f, 1.0f}, viewportW, viewportH,
+                      style.r, style.g, style.b);
+            addRectPx(batch, RectPx{x + kKnobX[i], rowY - 1.0f, 3.0f, 3.0f}, viewportW, viewportH,
+                      style.r, style.g, style.b);
+        }
+    }
+
     void drawPanelToggleIcon(
         QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
         PanelEdge edge, bool open, IconStyle style

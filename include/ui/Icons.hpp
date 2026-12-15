@@ -39,6 +39,10 @@ namespace aura::ui {
     void drawChevronIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                          ChevronDir dir, IconStyle style = {}) noexcept;
 
+    // Three little sliders, for the settings button.
+    void drawSettingsIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                          IconStyle style = {}) noexcept;
+
     // Tiny window-layout glyph for the view toggles: a frame with one edge strip.
     // `open` fills the strip (panel shown); closed leaves it hollow (panel folded away).
     void drawPanelToggleIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,

@@ -13,6 +13,9 @@ struct TransportButtonRects {
     RectPx stop{};
     RectPx metronome{};
 
+    // Opens the settings dropdown; sits just left of the view toggles.
+    RectPx settings{};
+
     // View toggles at the right end of the bar: left panel, bottom panel, right panel.
     // Empty when the bar is too narrow for them.
     RectPx viewLeft{};
@@ -43,7 +46,8 @@ public:
         int viewportW,
         int viewportH,
         const MouseInputState& mouse = {},
-        PanelVisibility views = {}
+        PanelVisibility views = {},
+        bool settingsOpen = false
     ) const noexcept;
 };
 

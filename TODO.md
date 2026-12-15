@@ -165,12 +165,12 @@
 - [x] **Track list safety**
   - [x] `Mixer` supports adding tracks safely while the audio thread runs (fixed 32-slot array + atomic count)
   - [x] Safe track removal (a `removed` flag the audio thread skips, with memory freed only while the engine is stopped, or an immutable track list swap)
-- [ ] **Frame pacing**
+- [x] **Frame pacing**
   - [x] Idle-frame throttle (350 ms hold window, 33 ms idle wait)
-  - [ ] App settings: max FPS and idle wait (replaces the fixed 33 ms idle wait)
-- [ ] **Piano roll follow-ups**
+  - [x] App settings: max FPS and idle wait (replaces the fixed 33 ms idle wait)
+- [x] **Piano roll follow-ups**
   - [x] Play the edited `MidiClip` live (needs a thread-safe note hand-off to the audio thread, then `MidiClipScheduler` -> `PolySynth`)
-  - [ ] Clip selection (the piano roll edits one demo clip made in `UiMain`), multi-select, note copy/paste
+  - [x] Clip selection (the piano roll edits one demo clip made in `UiMain`), multi-select, note copy/paste
 
 ---
 

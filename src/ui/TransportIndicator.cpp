@@ -55,11 +55,13 @@ TransportButtonRects TransportIndicator::computeButtonRects(
     constexpr float kViewW = 24.0f;
     constexpr float kViewGap = 3.0f;
     constexpr float kViewMargin = 10.0f;
+    constexpr float kSettingsGap = 7.0f;   // sets the settings button apart from the toggles
     constexpr float kMinBarW = 520.0f;
     if (bounds.w >= kMinBarW && bounds.h >= kRowH + 4.0f) {
         const float viewY = bounds.y + (bounds.h - kRowH) * 0.5f;
         const float total = 3.0f * kViewW + 2.0f * kViewGap;
         const float startX = bounds.x + bounds.w - kViewMargin - total;
+        out.settings = RectPx{startX - kSettingsGap - kViewW, viewY, kViewW, kRowH};
         out.viewLeft = RectPx{startX, viewY, kViewW, kRowH};
         out.viewBottom = RectPx{startX + (kViewW + kViewGap), viewY, kViewW, kRowH};
         out.viewRight = RectPx{startX + 2.0f * (kViewW + kViewGap), viewY, kViewW, kRowH};
@@ -75,7 +77,8 @@ void TransportIndicator::render(
     int viewportW,
     int viewportH,
     const MouseInputState& mouse,
-    PanelVisibility views
+    PanelVisibility views,
+    bool settingsOpen
 ) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) return;
 
@@ -124,6 +127,9 @@ void TransportIndicator::render(
 
     drawMetronomeIcon(batch, buttons.metronome, viewportW, viewportH, metronomeEnabled,
                       drawButton(buttons.metronome, metronomeEnabled, theme::kPaper));
+
+    drawSettingsIcon(batch, buttons.settings, viewportW, viewportH,
+                     drawButton(buttons.settings, settingsOpen, theme::kPaper));
 
     drawPanelToggleIcon(batch, buttons.viewLeft, viewportW, viewportH, PanelEdge::Left, views.left,
                         drawButton(buttons.viewLeft, false, theme::kPaper));

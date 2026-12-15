@@ -116,6 +116,9 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                         (ev.key.keysym.sym == SDLK_DELETE || ev.key.keysym.sym == SDLK_BACKSPACE)) {
                         mouse_.deletePressed = true;
                     }
+                    if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_ESCAPE) {
+                        mouse_.deselectPressed = true;
+                    }
                     if (ev.key.repeat == 0 && (ev.key.keysym.mod & KMOD_CTRL) != 0) {
                         const bool shift = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
 

@@ -39,6 +39,8 @@ public:
     void endFrame() noexcept;
     void paceFrame(std::uint64_t frameStartTicksMs) const noexcept;
 
+    void setTargetFps(std::uint32_t fps) noexcept { if (fps > 0) targetFps_ = fps; }
+
     [[nodiscard]] const MouseInputState& mouseState() const noexcept { return mouse_; }
 
 private:

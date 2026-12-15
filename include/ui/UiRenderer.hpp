@@ -11,6 +11,7 @@
 #include "ui/BottomPanel.hpp"
 #include "ui/SidePanel.hpp"
 #include "ui/PianoRollWidget.hpp"
+#include "ui/SettingsDropdown.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -53,7 +54,9 @@ public:
         const PianoRollState* rollState = nullptr,
         const MidiClip* rollClip = nullptr,
         const SidePanelState* leftPanelState = nullptr,
-        const SidePanelState* rightPanelState = nullptr
+        const SidePanelState* rightPanelState = nullptr,
+        const AppSettings* settings = nullptr,
+        bool settingsOpen = false
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }

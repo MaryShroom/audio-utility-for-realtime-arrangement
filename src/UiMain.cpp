@@ -16,6 +16,7 @@
 #include "ui/BottomPanel.hpp"
 #include "ui/SidePanel.hpp"
 #include "ui/PianoRollWidget.hpp"
+#include "ui/SettingsDropdown.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -229,12 +230,17 @@ int main() {
 
     engine.start();
 
+    const auto settingsPath = aura::ui::AppSettings::defaultPath();
+    aura::ui::AppSettings settings = aura::ui::AppSettings::load(settingsPath);
+    aura::ui::SettingsDropdownState settingsState;
+    bool settingsHoldsMouse = false;   // the click that closed the dropdown is still held down
+
     aura::ui::SnapshotBridge bridge;
     aura::ui::UiWindow window(aura::ui::UiConfig{
         .title = "Audio Utility for Realtime Arrangement - v" AURA_VERSION_STR,
         .width = 800,
         .height = 600,
-        .targetFps = 60,
+        .targetFps = static_cast<std::uint32_t>(settings.maxFps),
         .vsync = true,
     });
     aura::ui::UiRenderer renderer;
@@ -253,7 +259,6 @@ int main() {
     int activeCursorMode = 0; // 0 = default, 1 = vertical (SIZENS), 2 = horizontal (SIZEWE)
 
     constexpr std::uint64_t kInputHoldMs = 350u;
-    constexpr int kIdlePollTimeoutMs = 33;
 
     aura::ui::MixerState mixerState;
     aura::ui::TimelineState timelineState;
@@ -315,6 +320,26 @@ int main() {
                 std::max(1, window.drawableWidth()),
                 std::max(1, window.drawableHeight())
             );
+
+        // Settings dropdown gets the input first. While it is open, and until the button that
+        // closed it is released, everything else sees no mouse or keys.
+        const aura::ui::MouseInputState rawMouse = mouse;
+        const bool settingsWasOpen = settingsState.open;
+        if (aura::ui::SettingsDropdown::update(settingsState, rawMouse, transportButtons.settings,
+                                               std::max(1, window.drawableWidth()), settings)) {
+            window.setTargetFps(static_cast<std::uint32_t>(settings.maxFps));
+            if (!settings.save(settingsPath)) {
+                std::cerr << "Could not save settings to " << settingsPath << '\n';
+            }
+        }
+        const bool blockInput = settingsWasOpen || settingsState.open ||
+            (settingsHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
+        settingsHoldsMouse = blockInput && rawMouse.leftDown;
+        if (blockInput) {
+            mouse = aura::ui::MouseInputState{};
+            mouse.x = -10000.0f;
+            mouse.y = -10000.0f;
+        }
 
         if (mouse.leftPressed) {
             if (aura::ui::pointInRect(transportButtons.play, mouse.x, mouse.y)) {
@@ -400,9 +425,9 @@ int main() {
             rightPanelState.resizing ||
             mouse.scrubbingTimeline;
 
-        renderer.render(window, snapshot, metronome.isEnabled(), mouse, &timelineState, &mixer,
+        renderer.render(window, snapshot, metronome.isEnabled(), rawMouse, &timelineState, &mixer,
                         &mixerState, &panelState, &rollState, &demoClip,
-                        &leftPanelState, &rightPanelState);
+                        &leftPanelState, &rightPanelState, &settings, settingsState.open);
         window.endFrame();
 
         const bool overVertHandle =
@@ -437,12 +462,12 @@ int main() {
         anyMeterActive ||
         (nowAfterRenderMs <= activeHoldUntilMs);
 
-        pollTimeoutMs = keepHighFps ? 0 : kIdlePollTimeoutMs;
+        pollTimeoutMs = keepHighFps ? 0 : settings.idleWaitMs;
 
         window.paceFrame(frameStartMs);
 
-        prevMouseX = mouse.x;
-        prevMouseY = mouse.y;
+        prevMouseX = rawMouse.x;
+        prevMouseY = rawMouse.y;
     }
 
     engine.stop();
