@@ -400,6 +400,15 @@ void TimelineWidget::update(
                         }
                         s.drag = zone;
                         s.dragBefore = clips;
+                        s.dragSrcTrack = ti;
+                        s.dragSrcClip = ci;
+                        s.dragCurTrack = ti;
+                        s.dragLists.clear();
+                        if (zone == Drag::ClipMove) {
+                            for (std::size_t k = 0; k < editTracks; ++k) {
+                                s.dragLists.push_back(mixer->trackAt(k).track->clips());
+                            }
+                        }
                         s.grabFrames = frameAtX(m.x) - static_cast<double>(c.timelineStartFrame);
                         s.dragChanged = false;
                         break;
@@ -416,30 +425,62 @@ void TimelineWidget::update(
             const float beat = (m.x - g.ruler.x + s.scrollX) / kBeatPx;
             const double clamped = std::clamp(static_cast<double>(beat), 0.0, static_cast<double>(kBeats) - 0.01);
             transport.seek(transport.beatsToFrames(clamped, static_cast<double>(sampleRate)));
-        } else if (isClipDrag(s.drag) && s.selTrack >= 0 && s.selClip >= 0 &&
-                   static_cast<std::size_t>(s.selClip) < s.dragBefore.size() && mixer != nullptr) {
-            std::vector<AudioClip> work = s.dragBefore;
-            const AudioClip& orig = s.dragBefore[static_cast<std::size_t>(s.selClip)];
-            AudioClip& c = work[static_cast<std::size_t>(s.selClip)];
+        } else if (isClipDrag(s.drag) && s.dragSrcTrack >= 0 && s.dragSrcClip >= 0 &&
+                   static_cast<std::size_t>(s.dragSrcClip) < s.dragBefore.size() && mixer != nullptr) {
+            const std::size_t src = static_cast<std::size_t>(s.dragSrcTrack);
+            const std::size_t srcClip = static_cast<std::size_t>(s.dragSrcClip);
+            const AudioClip& orig = s.dragBefore[srcClip];
             const double mouseFrame = frameAtX(m.x);
+
             if (s.drag == Drag::ClipMove) {
-                const double want = mouseFrame - s.grabFrames;
-                std::size_t start = snapFrame(want);
+                std::size_t start = snapFrame(mouseFrame - s.grabFrames);
                 if (start + orig.lengthFrames > maxFrame) start = maxFrame > orig.lengthFrames ? maxFrame - orig.lengthFrames : 0;
-                c.timelineStartFrame = start;
-            } else if (s.drag == Drag::ClipTrimStart) {
-                AudioClip t = orig;
-                if (t.trimStartTo(snapFrame(mouseFrame))) c = t;
+
+                // Track under the mouse (above the first or below the last lane = nearest track).
+                const int row = static_cast<int>(std::floor((m.y - g.lanes.y + scrollYc) / kLaneH));
+                const std::size_t dst = static_cast<std::size_t>(std::clamp(row, 0, static_cast<int>(editTracks) - 1));
+
+                // Left a track it was only passing over: put that track back as it was.
+                if (static_cast<int>(dst) != s.dragCurTrack && s.dragCurTrack != s.dragSrcTrack) {
+                    const std::size_t prev = static_cast<std::size_t>(s.dragCurTrack);
+                    if (prev < s.dragLists.size()) mixer->trackAt(prev).track->setClips(s.dragLists[prev]);
+                }
+                s.dragCurTrack = static_cast<int>(dst);
+
+                AudioClip moved = orig;
+                moved.timelineStartFrame = start;
+                if (dst == src) {
+                    std::vector<AudioClip> work = s.dragBefore;
+                    work[srcClip] = moved;
+                    mixer->trackAt(src).track->setClips(std::move(work));
+                    s.selTrack = s.dragSrcTrack;
+                    s.selClip = s.dragSrcClip;
+                } else if (dst < s.dragLists.size()) {
+                    std::vector<AudioClip> srcWork = s.dragBefore;
+                    srcWork.erase(srcWork.begin() + s.dragSrcClip);
+                    std::vector<AudioClip> dstWork = s.dragLists[dst];
+                    dstWork.push_back(moved);
+                    s.selTrack = static_cast<int>(dst);
+                    s.selClip = static_cast<int>(dstWork.size()) - 1;
+                    mixer->trackAt(src).track->setClips(std::move(srcWork));
+                    mixer->trackAt(dst).track->setClips(std::move(dstWork));
+                }
+                if (dst != src || start != orig.timelineStartFrame || s.dragChanged) s.dragChanged = true;
             } else {
                 AudioClip t = orig;
-                if (t.trimEndTo(std::min(snapFrame(mouseFrame), maxFrame))) c = t;
-            }
-            const bool changed = c.timelineStartFrame != orig.timelineStartFrame ||
-                                 c.lengthFrames != orig.lengthFrames ||
-                                 c.sourceOffsetFrame != orig.sourceOffsetFrame;
-            if (changed || s.dragChanged) {
-                mixer->trackAt(static_cast<std::size_t>(s.selTrack)).track->setClips(std::move(work));
-                s.dragChanged = true;
+                const bool ok = (s.drag == Drag::ClipTrimStart)
+                    ? t.trimStartTo(snapFrame(mouseFrame))
+                    : t.trimEndTo(std::min(snapFrame(mouseFrame), maxFrame));
+                const AudioClip& c = ok ? t : orig;
+                const bool changed = c.timelineStartFrame != orig.timelineStartFrame ||
+                                     c.lengthFrames != orig.lengthFrames ||
+                                     c.sourceOffsetFrame != orig.sourceOffsetFrame;
+                if (changed || s.dragChanged) {
+                    std::vector<AudioClip> work = s.dragBefore;
+                    work[srcClip] = c;
+                    mixer->trackAt(src).track->setClips(std::move(work));
+                    s.dragChanged = true;
+                }
             }
         } else if (s.drag == Drag::VScroll && g.maxScrollY > 0.0f) {
             const Thumb t = thumbFor(g.vbar.y, g.vbar.h, s.scrollY, g.maxScrollY, g.lanes.h, g.totalH);
@@ -458,15 +499,25 @@ void TimelineWidget::update(
         }
     }
 
-    // Mouse released after moving / trimming a clip: record it for undo (the list is already live).
+    // Mouse released after moving / trimming a clip: record it for undo (the lists are already live).
     if (!m.leftDown && isClipDrag(s.drag)) {
-        if (s.dragChanged && mixer != nullptr && s.selTrack >= 0 &&
-            static_cast<std::size_t>(s.selTrack) < editTracks && undo != nullptr) {
-            AudioTrack& tr = *mixer->trackAt(static_cast<std::size_t>(s.selTrack)).track;
-            const char* label = s.drag == Drag::ClipMove ? "Move Clip" : "Trim Clip";
-            undo->execute(std::make_unique<SetTrackClipsCommand>(tr, std::move(s.dragBefore), tr.clips(), label));
+        if (s.dragChanged && mixer != nullptr && s.dragSrcTrack >= 0 &&
+            static_cast<std::size_t>(s.dragSrcTrack) < editTracks && undo != nullptr) {
+            AudioTrack& srcTr = *mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).track;
+            if (s.dragCurTrack != s.dragSrcTrack && s.dragCurTrack >= 0 &&
+                static_cast<std::size_t>(s.dragCurTrack) < s.dragLists.size()) {
+                AudioTrack& dstTr = *mixer->trackAt(static_cast<std::size_t>(s.dragCurTrack)).track;
+                std::vector<SetTracksClipsCommand::Entry> entries;
+                entries.push_back({&srcTr, std::move(s.dragBefore), srcTr.clips()});
+                entries.push_back({&dstTr, s.dragLists[static_cast<std::size_t>(s.dragCurTrack)], dstTr.clips()});
+                undo->execute(std::make_unique<SetTracksClipsCommand>(std::move(entries), "Move Clip To Track"));
+            } else {
+                const char* label = s.drag == Drag::ClipMove ? "Move Clip" : "Trim Clip";
+                undo->execute(std::make_unique<SetTrackClipsCommand>(srcTr, std::move(s.dragBefore), srcTr.clips(), label));
+            }
         }
         s.dragBefore.clear();
+        s.dragLists.clear();
         s.dragChanged = false;
     }
     if (!m.leftDown) s.drag = Drag::None;

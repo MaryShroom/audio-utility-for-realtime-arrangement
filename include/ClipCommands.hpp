@@ -69,3 +69,24 @@ private:
     std::vector<AudioClip> after_;
     std::string label_;
 };
+
+// Several tracks changed by one edit (a clip moved from one track to another). Undo restores all.
+class SetTracksClipsCommand final : public Command {
+public:
+    struct Entry {
+        AudioTrack* track;
+        std::vector<AudioClip> before;
+        std::vector<AudioClip> after;
+    };
+
+    SetTracksClipsCommand(std::vector<Entry> entries, std::string cmdLabel)
+        : entries_(std::move(entries)), label_(std::move(cmdLabel)) {}
+
+    [[nodiscard]] std::string label() const override { return label_; }
+    void execute() override { for (Entry& e : entries_) e.track->setClips(e.after); }
+    void undo() override { for (Entry& e : entries_) e.track->setClips(e.before); }
+
+private:
+    std::vector<Entry> entries_;
+    std::string label_;
+};

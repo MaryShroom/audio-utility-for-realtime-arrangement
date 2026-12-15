@@ -166,7 +166,7 @@
   - [x] Select, move (snap to 1/16) and delete clips; clip list swaps atomically so editing works during playback
   - [x] Trim start/end by dragging clip edges, split at the playhead (`S`), duplicate (`Ctrl+D`)
   - [x] Undo / redo (`Ctrl+Z`, `Ctrl+Shift+Z`) through `UndoStack` for clip edits
-  - [ ] Drag a clip to another track
+  - [x] Drag a clip to another track
   - [ ] Fade handles on clips (`fadeInFrames` / `fadeOutFrames`)
   - [ ] Undo / redo for piano roll edits and track add/remove
 - [ ] **Automation lanes**

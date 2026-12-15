@@ -26,6 +26,10 @@ namespace aura::ui {
         // the clip the mouse grabbed it (in frames), and whether anything moved yet.
         std::vector<AudioClip> dragBefore;
         double grabFrames{0.0};
+        int dragSrcTrack{-1};     // where the dragged clip started
+        int dragSrcClip{-1};
+        int dragCurTrack{-1};     // the track it is over now (differs from dragSrcTrack when moved across)
+        std::vector<std::vector<AudioClip>> dragLists;   // every track's list at the start of a move
         bool dragChanged{false};
     };
 
