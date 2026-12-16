@@ -818,6 +818,9 @@ struct MouseInputState {
     bool duplicatePressed{false};  // Ctrl+D: duplicate. A MIDI clip gets its own copy of the notes.
     bool duplicateSharedPressed{false};  // Ctrl+Shift+D: a MIDI clip's copy shares the notes
     bool makeUniquePressed{false};       // U: give a shared MIDI clip its own copy of the notes
+    bool zoomInPressed{false};           // Ctrl+= / Ctrl+Plus: timeline zoom in (repeats while held)
+    bool zoomOutPressed{false};          // Ctrl+-: timeline zoom out (repeats while held)
+    bool zoomResetPressed{false};        // Ctrl+0: timeline zoom back to the default
 
     // Typing, for text boxes. Only filled while text input is on (UiWindow::setTextInput).
     char text[32]{};               // characters typed this frame, UTF-8, NUL-terminated

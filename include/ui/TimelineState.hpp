@@ -14,6 +14,7 @@ namespace aura::ui {
     struct TimelineState {
         enum class Drag : std::uint8_t { None, Ruler, VScroll, HScroll, ClipMove, ClipTrimStart, ClipTrimEnd, FadeIn, FadeOut };
 
+        float pxPerBeat{20.0f};   // horizontal zoom: width of one beat in pixels
         float scrollX{0.0f};      // pixels scrolled to the right
         float scrollY{0.0f};      // pixels scrolled down
         float targetScrollX{0.0f};// where scrollX is gliding to

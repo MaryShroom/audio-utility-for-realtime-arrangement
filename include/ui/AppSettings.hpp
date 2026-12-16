@@ -18,6 +18,7 @@ struct AppSettings {
     bool bottomCollapsed{false};
     int bottomTab{0};     // 0 = mixer, 1 = piano roll
     int snapIndex{1};     // piano roll snap: 0 = 1/4, 1 = 1/8, 2 = 1/16
+    int timelineZoom{20}; // timeline zoom, in pixels per beat
 
     bool operator==(const AppSettings&) const = default;
 

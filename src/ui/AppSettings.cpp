@@ -46,6 +46,7 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         take("bottom_height", 0, 4000, out.bottomHeight);
         take("bottom_tab", 0, 1, out.bottomTab);
         take("snap", 0, 2, out.snapIndex);
+        take("timeline_zoom", 4, 160, out.timelineZoom);
         const auto takeFlag = [&](const char* name, bool& dst) {
             if (key == name && (value == 0 || value == 1)) dst = (value == 1);
         };
@@ -72,7 +73,8 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "right_collapsed=" << (rightCollapsed ? 1 : 0) << '\n'
         << "bottom_collapsed=" << (bottomCollapsed ? 1 : 0) << '\n'
         << "bottom_tab=" << bottomTab << '\n'
-        << "snap=" << snapIndex << '\n';
+        << "snap=" << snapIndex << '\n'
+        << "timeline_zoom=" << timelineZoom << '\n';
     return static_cast<bool>(out.flush());
 }
 

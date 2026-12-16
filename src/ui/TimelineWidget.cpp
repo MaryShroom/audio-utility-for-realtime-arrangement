@@ -86,7 +86,7 @@ struct Geo {
     float maxScrollY{0.0f};
 };
 
-Geo computeGeo(RectPx b, std::size_t trackCount) noexcept {
+Geo computeGeo(RectPx b, std::size_t trackCount, float beatPx) noexcept {
     constexpr float sb = TimelineWidget::kScrollbarSize;
     Geo g{};
 
@@ -97,7 +97,7 @@ Geo computeGeo(RectPx b, std::size_t trackCount) noexcept {
         std::max(0.0f, b.h - TimelineWidget::kTitleH - TimelineWidget::kRulerH - 1.0f),
     };
 
-    g.totalW = static_cast<float>(TimelineWidget::kBeats) * TimelineWidget::kBeatPx;
+    g.totalW = static_cast<float>(TimelineWidget::kBeats) * beatPx;
     g.totalH = static_cast<float>(trackCount) * TimelineWidget::kLaneH;
 
     // The vertical scrollbar is always there. The horizontal one only if the content is wider.
@@ -272,6 +272,7 @@ void drawMidiNotes(
     const MidiPattern* pattern,
     RectPx area,
     float clipLeftX,
+    float beatPx,
     const RectPx& visible
 ) noexcept {
     RectPx drawIn{};
@@ -306,8 +307,8 @@ void drawMidiNotes(
         const double e = std::min(n.startBeat + n.durationBeats, to);
         if (e <= s) continue;
 
-        const float x = clipLeftX + static_cast<float>(s - from) * TimelineWidget::kBeatPx;
-        const float w = std::max(1.0f, static_cast<float>(e - s) * TimelineWidget::kBeatPx - 1.0f);
+        const float x = clipLeftX + static_cast<float>(s - from) * beatPx;
+        const float w = std::max(1.0f, static_cast<float>(e - s) * beatPx - 1.0f);
         if (x + w < drawIn.x || x > drawIn.x + drawIn.w) continue;   // off screen
 
         const float y = bottom - static_cast<float>(static_cast<int>(n.pitch) - lowest + 1) * rowH;
@@ -450,16 +451,57 @@ void TimelineWidget::update(
     UndoStack* undo,
     MidiPatternStore* patterns
 ) noexcept {
-    const Geo g = computeGeo(bounds, trackCount);
-
-    // Clip editing works in frames; the screen is in pixels (kBeatPx per beat).
+    // Clip editing works in frames; the screen is in pixels (s.pxPerBeat per beat).
     const double sr = sampleRate > 0 ? static_cast<double>(sampleRate) : 48000.0;
     const double framesPerBeat = sr * 60.0 / std::max(20.0, transport.bpm());
+
+    // Zoom: Ctrl + wheel, Ctrl + / Ctrl - / Ctrl 0. The point under the mouse stays where it is
+    // (or the playhead, when the mouse is not over the lanes).
+    s.pxPerBeat = std::clamp(s.pxPerBeat, kMinBeatPx, kMaxBeatPx);
+    {
+        float factor = 1.0f;
+        if (m.ctrlHeld && m.wheelY != 0.0f && pointInRect(computeGeo(bounds, trackCount, s.pxPerBeat).outer, m.x, m.y)) {
+            factor *= std::pow(kZoomStep, m.wheelY);
+        }
+        if (m.zoomInPressed) factor *= kZoomStep;
+        if (m.zoomOutPressed) factor /= kZoomStep;
+        float target = std::clamp(s.pxPerBeat * factor, kMinBeatPx, kMaxBeatPx);
+        if (m.zoomResetPressed) target = kBeatPx;
+
+        if (s.drag == TimelineState::Drag::None && target != s.pxPerBeat) {
+            const Geo before = computeGeo(bounds, trackCount, s.pxPerBeat);
+            const float oldScroll = std::clamp(s.scrollX, 0.0f, before.maxScrollX);
+            float anchorX = 0.0f;       // offset inside the lanes
+            double anchorBeat = 0.0;
+            if (pointInRect(before.lanes, m.x, m.y) || pointInRect(before.ruler, m.x, m.y)) {
+                anchorX = m.x - before.lanes.x;
+                anchorBeat = static_cast<double>(anchorX + oldScroll) / static_cast<double>(s.pxPerBeat);
+            } else {
+                const double playBeat = transport.framesToBeats(transport.positionFrames(), sr);
+                const float px = static_cast<float>(playBeat * static_cast<double>(s.pxPerBeat)) - oldScroll;
+                if (px >= 0.0f && px <= before.lanes.w) {
+                    anchorX = px;
+                    anchorBeat = playBeat;
+                } else {
+                    anchorX = before.lanes.w * 0.5f;
+                    anchorBeat = static_cast<double>(anchorX + oldScroll) / static_cast<double>(s.pxPerBeat);
+                }
+            }
+            s.pxPerBeat = target;
+            const Geo after = computeGeo(bounds, trackCount, s.pxPerBeat);
+            s.scrollX = std::clamp(static_cast<float>(anchorBeat * static_cast<double>(target)) - anchorX,
+                                   0.0f, after.maxScrollX);
+            s.targetScrollX = s.scrollX;
+        }
+    }
+    const float beatPx = s.pxPerBeat;
+    const Geo g = computeGeo(bounds, trackCount, beatPx);
+
     const std::size_t editTracks = (mixer != nullptr) ? std::min(trackCount, mixer->trackCount()) : 0;
     const float scrollXc = std::clamp(s.scrollX, 0.0f, g.maxScrollX);
     const float scrollYc = std::clamp(s.scrollY, 0.0f, g.maxScrollY);
     const auto frameAtX = [&](float x) {
-        return std::max(0.0, static_cast<double>(x - g.lanes.x + scrollXc) / kBeatPx * framesPerBeat);
+        return std::max(0.0, static_cast<double>(x - g.lanes.x + scrollXc) / beatPx * framesPerBeat);
     };
     const auto snapFrame = [&](double f) {
         const double step = framesPerBeat * kSnapBeats;
@@ -467,7 +509,7 @@ void TimelineWidget::update(
     };
     const std::size_t maxFrame = static_cast<std::size_t>(framesPerBeat * static_cast<double>(kBeats));
     const auto beatAtX = [&](float x) {
-        return std::max(0.0, static_cast<double>(x - g.lanes.x + scrollXc) / kBeatPx);
+        return std::max(0.0, static_cast<double>(x - g.lanes.x + scrollXc) / beatPx);
     };
     const auto snapBeat = [](double b) { return std::round(b / kSnapBeats) * kSnapBeats; };
 
@@ -499,7 +541,7 @@ void TimelineWidget::update(
     s.targetScrollY = std::clamp(s.targetScrollY, 0.0f, g.maxScrollY);
 
     // Mouse wheel over the lanes: wheel scrolls up/down, shift + wheel scrolls left/right
-    if (pointInRect(g.outer, m.x, m.y)) {
+    if (!m.ctrlHeld && pointInRect(g.outer, m.x, m.y)) {
         // A notch moves at most a quarter of what is visible, so small windows don't jump.
         const float stepX = scrollStep(kWheelStepX, g.lanes.w);
         const float stepY = scrollStep(kWheelStepY, g.lanes.h);
@@ -594,8 +636,8 @@ void TimelineWidget::update(
                         const auto& insts = mixer->trackAt(static_cast<std::size_t>(ti)).midi->instances();
                         for (int ci = static_cast<int>(insts.size()) - 1; ci >= 0; --ci) {   // top-most first
                             const MidiClipInstance& c = insts[static_cast<std::size_t>(ci)];
-                            const float x1 = g.lanes.x - scrollXc + static_cast<float>(c.startBeat) * kBeatPx;
-                            const float x2 = g.lanes.x - scrollXc + static_cast<float>(c.endBeat()) * kBeatPx;
+                            const float x1 = g.lanes.x - scrollXc + static_cast<float>(c.startBeat) * beatPx;
+                            const float x2 = g.lanes.x - scrollXc + static_cast<float>(c.endBeat()) * beatPx;
                             if (m.x < x1 || m.x > x2) continue;
 
                             s.selClip = ci;
@@ -623,17 +665,17 @@ void TimelineWidget::update(
                     for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {   // top-most first
                         const AudioClip& c = clips[static_cast<std::size_t>(ci)];
                         const float x1 = g.lanes.x - scrollXc + static_cast<float>(
-                            static_cast<double>(c.timelineStartFrame) / framesPerBeat) * kBeatPx;
+                            static_cast<double>(c.timelineStartFrame) / framesPerBeat) * beatPx;
                         const float x2 = g.lanes.x - scrollXc + static_cast<float>(
-                            static_cast<double>(c.timelineEndFrame()) / framesPerBeat) * kBeatPx;
+                            static_cast<double>(c.timelineEndFrame()) / framesPerBeat) * beatPx;
                         if (m.x < x1 || m.x > x2) continue;
 
                         s.selClip = ci;
                         Drag zone = Drag::ClipMove;
                         double refFrame = 0.0;
                         const float areaTop = laneTop + kClipInsetY + kClipHeaderH;
-                        const float inPx = static_cast<float>(static_cast<double>(c.fadeInFrames) / framesPerBeat) * kBeatPx;
-                        const float outPx = static_cast<float>(static_cast<double>(c.fadeOutFrames) / framesPerBeat) * kBeatPx;
+                        const float inPx = static_cast<float>(static_cast<double>(c.fadeInFrames) / framesPerBeat) * beatPx;
+                        const float outPx = static_cast<float>(static_cast<double>(c.fadeOutFrames) / framesPerBeat) * beatPx;
                         if (x2 - x1 >= kMinFadeClipPx && pointInRectPad(fadeInHandle(x1, areaTop, inPx), m.x, m.y, 2.0f)) {
                             zone = Drag::FadeIn;
                             refFrame = static_cast<double>(c.timelineStartFrame + c.fadeInFrames);
@@ -672,7 +714,7 @@ void TimelineWidget::update(
     const bool held = m.leftDown || m.leftPressed;
     if (held) {
         if (s.drag == Drag::Ruler) {
-            const float beat = (m.x - g.ruler.x + s.scrollX) / kBeatPx;
+            const float beat = (m.x - g.ruler.x + s.scrollX) / beatPx;
             const double clamped = std::clamp(static_cast<double>(beat), 0.0, static_cast<double>(kBeats) - 0.01);
             transport.seek(transport.beatsToFrames(clamped, static_cast<double>(sampleRate)));
         } else if (isClipDrag(s.drag) && s.dragSrcTrack >= 0 && s.dragSrcClip >= 0 && mixer != nullptr &&
@@ -855,9 +897,9 @@ void TimelineWidget::update(
                     for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {
                         const AudioClip& c = clips[static_cast<std::size_t>(ci)];
                         const float x1 = g.lanes.x - scrollXc + static_cast<float>(
-                            static_cast<double>(c.timelineStartFrame) / framesPerBeat) * kBeatPx;
+                            static_cast<double>(c.timelineStartFrame) / framesPerBeat) * beatPx;
                         const float x2 = g.lanes.x - scrollXc + static_cast<float>(
-                            static_cast<double>(c.timelineEndFrame()) / framesPerBeat) * kBeatPx;
+                            static_cast<double>(c.timelineEndFrame()) / framesPerBeat) * beatPx;
                         if (m.x >= x1 && m.x <= x2) { s.hoverTrack = ti; s.hoverClip = ci; break; }
                     }
                 }
@@ -1056,16 +1098,17 @@ void TimelineWidget::render(
             const TextPainter smallWords{paint, smallFont, glyphScratch};
 
             const std::size_t tracks = (mixer != nullptr) ? mixer->trackCount() : 0;
-            const Geo g = computeGeo(bounds, tracks);
+            const float beatPx = std::clamp(state.pxPerBeat, kMinBeatPx, kMaxBeatPx);
+            const Geo g = computeGeo(bounds, tracks, beatPx);
             const float scrollX = std::clamp(state.scrollX, 0.0f, g.maxScrollX);
             const float scrollY = std::clamp(state.scrollY, 0.0f, g.maxScrollY);
 
             // Musical time -> pixels
             const double sampleRate = snapshot.sampleRate > 0 ? static_cast<double>(snapshot.sampleRate) : 48000.0;
             const double framesPerBeat = sampleRate * 60.0 / std::max(20.0, snapshot.bpm);
-            const double framesPerPixel = framesPerBeat / kBeatPx;
+            const double framesPerPixel = framesPerBeat / beatPx;
             const int beatsPerBar = std::max(1, snapshot.beatsPerBar);
-            const float playheadPx = static_cast<float>(snapshot.songPosBeats * kBeatPx);
+            const float playheadPx = static_cast<float>(snapshot.songPosBeats * beatPx);
 
             // 1. Panel, title
             paint.fill(bounds, bounds, theme::kPaper);
@@ -1089,10 +1132,11 @@ void TimelineWidget::render(
                 const float originX = view.x - scrollX;   // where beat 0 / track 0 is on screen
                 const float originY = view.y - scrollY;
 
-                const int firstBeat = std::max(0, static_cast<int>(std::floor(scrollX / kBeatPx)));
-                const int lastBeat = std::min(kBeats, static_cast<int>(std::ceil((scrollX + view.w) / kBeatPx)));
+                const int firstBeat = std::max(0, static_cast<int>(std::floor(scrollX / beatPx)));
+                const int lastBeat = std::min(kBeats, static_cast<int>(std::ceil((scrollX + view.w) / beatPx)));
                 for (int beat = firstBeat; beat <= lastBeat; ++beat) {
-                    const float x = originX + static_cast<float>(beat) * kBeatPx;
+                    if (beatPx < 8.0f && beat % beatsPerBar != 0) continue;   // too dense: bar lines only
+                    const float x = originX + static_cast<float>(beat) * beatPx;
                     fillHairlineV(paint, x, originY, g.totalH, view, (beat % beatsPerBar == 0) ? theme::kSoft : theme::kGrid);
                 }
 
@@ -1109,8 +1153,8 @@ void TimelineWidget::render(
                             const MidiClipInstance& inst = insts[ci];
                             const bool selected = static_cast<int>(i) == state.selTrack &&
                                                   static_cast<int>(ci) == state.selClip;
-                            const float x1 = originX + static_cast<float>(inst.startBeat) * kBeatPx;
-                            const float x2 = originX + static_cast<float>(inst.endBeat()) * kBeatPx;
+                            const float x1 = originX + static_cast<float>(inst.startBeat) * beatPx;
+                            const float x2 = originX + static_cast<float>(inst.endBeat()) * beatPx;
                             if (x2 < view.x || x1 > view.x + view.w) continue;       // off screen
 
                             const RectPx box{x1, top + kClipInsetY, x2 - x1, kLaneH - 2.0f * kClipInsetY};
@@ -1149,7 +1193,7 @@ void TimelineWidget::render(
 
                             RectPx body{box.x + 1.0f, header.y + header.h, box.w - 2.0f, box.y + box.h - header.y - header.h - 1.0f};
                             drawMidiNotes(paint, inst, known ? &patterns->pattern(inst.patternId) : nullptr,
-                                          body, x1, view);
+                                          body, x1, beatPx, view);
                         }
                         continue;
                     }
@@ -1160,9 +1204,9 @@ void TimelineWidget::render(
                         const bool selected = static_cast<int>(i) == state.selTrack &&
                                               static_cast<int>(ci) == state.selClip;
                         const float x1 = originX + static_cast<float>(
-                            static_cast<double>(clip.timelineStartFrame) / framesPerBeat) * kBeatPx;
+                            static_cast<double>(clip.timelineStartFrame) / framesPerBeat) * beatPx;
                         const float x2 = originX + static_cast<float>(
-                            static_cast<double>(clip.timelineEndFrame()) / framesPerBeat) * kBeatPx;
+                            static_cast<double>(clip.timelineEndFrame()) / framesPerBeat) * beatPx;
                         if (x2 < view.x || x1 > view.x + view.w) continue;       // off screen
 
                         const RectPx box{x1, top + kClipInsetY, x2 - x1, kLaneH - 2.0f * kClipInsetY};
@@ -1198,8 +1242,8 @@ void TimelineWidget::render(
                         const bool hovered = state.drag == Drag::None &&
                             static_cast<int>(i) == state.hoverTrack && static_cast<int>(ci) == state.hoverClip;
                         if ((selected || hovered) && box.w >= kMinFadeClipPx) {
-                            const float inPx = static_cast<float>(static_cast<double>(clip.fadeInFrames) / framesPerBeat) * kBeatPx;
-                            const float outPx = static_cast<float>(static_cast<double>(clip.fadeOutFrames) / framesPerBeat) * kBeatPx;
+                            const float inPx = static_cast<float>(static_cast<double>(clip.fadeInFrames) / framesPerBeat) * beatPx;
+                            const float outPx = static_cast<float>(static_cast<double>(clip.fadeOutFrames) / framesPerBeat) * beatPx;
                             const RectPx hin = fadeInHandle(x1, areaTop, inPx);
                             const RectPx hout = fadeOutHandle(x2, areaTop, outPx);
                             const bool dragIn = selected && state.drag == Drag::FadeIn;
@@ -1235,9 +1279,12 @@ void TimelineWidget::render(
             // 4. Ruler: bar lines, bar numbers, playhead marker
             {
                 const RectPx& ruler = g.ruler;
-                const int firstBar = std::max(0, static_cast<int>(std::floor(scrollX / (kBeatPx * static_cast<float>(beatsPerBar)))));
-                for (int beat = firstBar * beatsPerBar; beat < kBeats; beat += beatsPerBar) {
-                    const float x = ruler.x + static_cast<float>(beat) * kBeatPx - scrollX;
+                // Zoomed out, only every 2nd / 4th / 8th ... bar gets a number.
+                int barStep = 1;
+                while (barStep < 64 && beatPx * static_cast<float>(beatsPerBar * barStep) < 36.0f) barStep *= 2;
+                const int firstBar = std::max(0, static_cast<int>(std::floor(scrollX / (beatPx * static_cast<float>(beatsPerBar * barStep)))));
+                for (int beat = firstBar * beatsPerBar * barStep; beat < kBeats; beat += beatsPerBar * barStep) {
+                    const float x = ruler.x + static_cast<float>(beat) * beatPx - scrollX;
                     if (x > ruler.x + ruler.w) break;
 
                     char number[16];
@@ -1366,8 +1413,8 @@ RectPx TimelineWidget::addButtonRect(RectPx bounds) noexcept {
     return RectPx{bounds.x + 6.0f, bounds.y + kTitleH + 3.0f, kHeadW - 12.0f, kRulerH - 6.0f};
 }
 
-RectPx TimelineWidget::cornerRect(RectPx bounds, std::size_t trackCount) noexcept {
-    return computeGeo(bounds, trackCount).corner;
+RectPx TimelineWidget::cornerRect(RectPx bounds, std::size_t trackCount, float beatPx) noexcept {
+    return computeGeo(bounds, trackCount, beatPx).corner;
 }
 
 } // namespace aura::ui

@@ -337,6 +337,7 @@ int main() {
     panelState.tab = settings.bottomTab == 1 ? aura::ui::BottomPanelState::Tab::PianoRoll
                                              : aura::ui::BottomPanelState::Tab::Mixer;
     rollState.snapIndex = static_cast<std::uint8_t>(settings.snapIndex);
+    timelineState.pxPerBeat = static_cast<float>(settings.timelineZoom);
 
     std::uint64_t prevFrameMs = SDL_GetTicks64();
     std::uint64_t activeHoldUntilMs = prevFrameMs + kInputHoldMs;
@@ -832,6 +833,7 @@ int main() {
             now.bottomCollapsed = panelState.collapsed;
             now.bottomTab = panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll ? 1 : 0;
             now.snapIndex = std::min<int>(rollState.snapIndex, 2);
+            now.timelineZoom = static_cast<int>(std::lround(timelineState.pxPerBeat));
             if (!(now == settings)) {
                 settings = now;
                 if (!settings.save(settingsPath))

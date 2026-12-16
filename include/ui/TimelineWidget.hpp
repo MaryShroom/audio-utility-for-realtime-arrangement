@@ -27,7 +27,10 @@ public:
     static constexpr float kRulerH = 24.0f;
     static constexpr float kLaneH = 54.0f;       // height of one track
     static constexpr float kHeadW = 156.0f;      // width of the track names column
-    static constexpr float kBeatPx = 20.0f;      // width of one beat
+    static constexpr float kBeatPx = 20.0f;      // width of one beat at the default zoom
+    static constexpr float kMinBeatPx = 4.0f;    // zoomed all the way out
+    static constexpr float kMaxBeatPx = 160.0f;  // zoomed all the way in
+    static constexpr float kZoomStep = 1.25f;    // one key press
     static constexpr int   kBeats = 128;           // length of the timeline
     static constexpr float kScrollbarSize = 13.0f;
     static constexpr float kWheelStepX = 60.0f;
@@ -38,7 +41,8 @@ public:
     [[nodiscard]] static RectPx addButtonRect(RectPx bounds) noexcept;
 
     // The strip under the track names (beside the horizontal scrollbar). Empty if there is none.
-    [[nodiscard]] static RectPx cornerRect(RectPx bounds, std::size_t trackCount) noexcept;
+    [[nodiscard]] static RectPx cornerRect(RectPx bounds, std::size_t trackCount,
+                                           float beatPx = kBeatPx) noexcept;
 
     // Mouse input: ruler scrubbing, scrollbars, mouse wheel. Call once per frame before render().
     static void update(

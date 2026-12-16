@@ -114,6 +114,9 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.duplicatePressed = false;
     mouse_.duplicateSharedPressed = false;
     mouse_.makeUniquePressed = false;
+    mouse_.zoomInPressed = false;
+    mouse_.zoomOutPressed = false;
+    mouse_.zoomResetPressed = false;
     mouse_.text[0] = '\0';
     mouse_.backspaceKey = false;
     mouse_.deleteKey = false;
@@ -187,6 +190,12 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     }
                     if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_u && (ev.key.keysym.mod & KMOD_CTRL) == 0) {
                         mouse_.makeUniquePressed = true;   // U
+                    }
+                    if ((ev.key.keysym.mod & KMOD_CTRL) != 0) {   // these repeat while held
+                        const auto k = ev.key.keysym.sym;
+                        if (k == SDLK_EQUALS || k == SDLK_PLUS || k == SDLK_KP_PLUS) mouse_.zoomInPressed = true;
+                        if (k == SDLK_MINUS || k == SDLK_KP_MINUS) mouse_.zoomOutPressed = true;
+                        if (ev.key.repeat == 0 && (k == SDLK_0 || k == SDLK_KP_0)) mouse_.zoomResetPressed = true;
                     }
                     if (ev.key.repeat == 0 && (ev.key.keysym.mod & KMOD_CTRL) != 0) {
                         const bool shift = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
