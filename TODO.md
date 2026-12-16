@@ -126,30 +126,12 @@
 - [ ] **Additional Plugin Formats** *(after core DAW & UI workflow is working)*
   - [ ] Add LV2 plugin hosting support
   - [ ] Add VST3 plugin hosting support
-- [x] **Extended CLAP Hosting**
-  - [x] Forward MIDI/note events (`clap_event_note`) and `Transport` state (`clap_event_transport`) to CLAP plugins per audio block
-  - [x] Sync reported CLAP plugin latency with `LatencyCompensator` (`syncClapPluginLatency`)
-  - [x] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
-  - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
-- [x] **UI Polish & Additional Widgets**
-  - [x] Route live audio/track levels through `Mixer` tracks so per-track and master peak meters animate dynamically in the UI
-  - [x] Add UV / textured quad support and four-rectangle box outlines to `QuadBatch` / `Layout2D` for glyph rendering and widget borders
-  - [x] Add bar:beat.ticks, BPM, playhead time, and track/strip labels using `FontAtlas`
-  - [x] Mouse hit-testing for transport buttons, timeline (ruler scrub, scrollbars, wheel) and mixer (faders, pan dials, M/S, master)
-  - [x] Transport play / pause / stop / seek interaction
-  - [x] Mixer auto-collapses when the window is too short (`computeMainLayout` + `mixerVisible`)
-  - [x] Manual panel collapse/toggle (button or key for mixer / browser / inspector)
-  - [x] Implement fragment-shader / edge-AA + premultiplied alpha blending for `QuadBatch` (smooth anti-aliased circles, pointers, and edges while preserving crisp 1px borders, text, and `ScissorGuard` draw order)
 - [ ] **Timeline track controls (corner under track list)**
   - [x] Add `+ Track` button and menu (Add audio track, Add MIDI track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
   - [ ] Horizontal zoom slider next to it
-- [x] **Panel layout**
-  - [x] Resizable splitters (browser | timeline | inspector, timeline / bottom panel); double-click grip = collapse
-  - [x] Chevron collapse in each panel header + 3 view toggles in the transport bar (merges with "Manual panel collapse/toggle")
-  - [x] Auto-collapse order on small windows: inspector, browser, bottom
 - [ ] **Patterns and MIDI tracks**
   - [x] Split `MidiClip` into `MidiPattern` (notes) and clip instances (track, start, length, offset)
-  - [x] MIDI track type (`MidiTrack`, `MidiPatternStore`), played through one shared `PolySynth` for now (see "Per-track synths")
+  - [x] MIDI track type (`MidiTrack`, `MidiPatternStore`), played through individual `PolySynth` (see "Per-track synths")
   - [x] MIDI clips on the timeline: drawn with a note preview, select, move, trim, split (`S`), duplicate (`Ctrl+D`), delete, undo / redo
   - [x] Double-click a MIDI clip opens the piano roll on that clip's pattern (replaces the demo pattern)
   - [ ] CLIPS browser tab: list, drag onto a lane, "Make unique"
@@ -176,15 +158,6 @@
 ## Wire existing engine features into the UI
 *The engine already has these; they need a way to reach them from the UI.*
 
-- [x] **Clip editing on the timeline**
-  - [x] Select, move (snap to 1/16) and delete clips; clip list swaps atomically so editing works during playback
-  - [x] Trim start/end by dragging clip edges, split at the playhead (`S`), duplicate (`Ctrl+D`)
-  - [x] Undo / redo (`Ctrl+Z`, `Ctrl+Shift+Z`) through `UndoStack` for clip edits
-  - [x] Drag a clip to another track
-  - [x] Fade handles on clips (`fadeInFrames` / `fadeOutFrames`)
-  - [x] Undo / redo for piano roll edits
-  - [x] Undo / redo for track rename
-  - [x] Undo / redo for track add, duplicate, remove and colour
 - [ ] **Automation lanes**
   - [ ] Show / edit `AutomationLane` breakpoints under a track (volume, pan)
 - [ ] **Project save / load**
@@ -200,6 +173,47 @@
 ## Misc
 *Engine and housekeeping tasks that don't belong to a specific phase.*
 
+- [ ] _(nothing logged yet)_
+
+---
+
+## Issues
+*Known bugs and rough edges. Move an item to Done / delete it once fixed.*
+
+- [ ] _(nothing logged yet)_
+
+---
+
+## Done
+*Anything done under Features, Wire existing engine features into the UI, Misc and Issues. Skipped phases list*
+
+- [x] **Extended CLAP Hosting**
+  - [x] Forward MIDI/note events (`clap_event_note`) and `Transport` state (`clap_event_transport`) to CLAP plugins per audio block
+  - [x] Sync reported CLAP plugin latency with `LatencyCompensator` (`syncClapPluginLatency`)
+  - [x] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
+  - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
+- [x] **UI Polish & Additional Widgets**
+  - [x] Route live audio/track levels through `Mixer` tracks so per-track and master peak meters animate dynamically in the UI
+  - [x] Add UV / textured quad support and four-rectangle box outlines to `QuadBatch` / `Layout2D` for glyph rendering and widget borders
+  - [x] Add bar:beat.ticks, BPM, playhead time, and track/strip labels using `FontAtlas`
+  - [x] Mouse hit-testing for transport buttons, timeline (ruler scrub, scrollbars, wheel) and mixer (faders, pan dials, M/S, master)
+  - [x] Transport play / pause / stop / seek interaction
+  - [x] Mixer auto-collapses when the window is too short (`computeMainLayout` + `mixerVisible`)
+  - [x] Manual panel collapse/toggle (button or key for mixer / browser / inspector)
+  - [x] Implement fragment-shader / edge-AA + premultiplied alpha blending for `QuadBatch` (smooth anti-aliased circles, pointers, and edges while preserving crisp 1px borders, text, and `ScissorGuard` draw order)
+- [x] **Panel layout**
+  - [x] Resizable splitters (browser | timeline | inspector, timeline / bottom panel); double-click grip = collapse
+  - [x] Chevron collapse in each panel header + 3 view toggles in the transport bar (merges with "Manual panel collapse/toggle")
+  - [x] Auto-collapse order on small windows: inspector, browser, bottom
+- [x] **Clip editing on the timeline**
+  - [x] Select, move (snap to 1/16) and delete clips; clip list swaps atomically so editing works during playback
+  - [x] Trim start/end by dragging clip edges, split at the playhead (`S`), duplicate (`Ctrl+D`)
+  - [x] Undo / redo (`Ctrl+Z`, `Ctrl+Shift+Z`) through `UndoStack` for clip edits
+  - [x] Drag a clip to another track
+  - [x] Fade handles on clips (`fadeInFrames` / `fadeOutFrames`)
+  - [x] Undo / redo for piano roll edits
+  - [x] Undo / redo for track rename
+  - [x] Undo / redo for track add, duplicate, remove and colour
 - [x] **Track list safety**
   - [x] `Mixer` supports adding tracks safely while the audio thread runs (fixed 32-slot array + atomic count)
   - [x] Safe track removal (a `removed` flag the audio thread skips, with memory freed only while the engine is stopped, or an immutable track list swap)
@@ -210,10 +224,3 @@
   - [x] Play the edited `MidiClip` live (needs a thread-safe note hand-off to the audio thread, then `MidiClipScheduler` -> `PolySynth`)
   - [x] Clip selection (the piano roll edits one demo clip made in `UiMain`), multi-select, note copy/paste
   - [x] Notes drawn in the piano roll past the end of their clip are silent, and the roll gives no marker for the clip's end
-
----
-
-## Issues
-*Known bugs and rough edges. Move an item to Done / delete it once fixed.*
-
-- [ ] _(nothing logged yet)_
