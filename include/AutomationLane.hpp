@@ -95,8 +95,55 @@ public:
     // Fills `outValues` with per-sample interpolated values starting at `startFrame`.
     void evaluateBlock(std::size_t startFrame, std::size_t numFrames, std::span<float> outValues) const noexcept {
         const std::size_t count = std::min(numFrames, outValues.size());
+        if (count == 0) return;
+        if (points_.empty()) {
+            std::fill_n(outValues.begin(), count, defaultValue_);
+            return;
+        }
+
+        // Locate initial upper_bound once for startFrame, then advance sequentially as frame increases.
+        std::size_t idx = static_cast<std::size_t>(
+            std::upper_bound(
+                points_.begin(), points_.end(), startFrame,
+                [](std::size_t f, const AutomationPoint& pt) noexcept { return f < pt.frame; }
+            ) - points_.begin()
+        );
+
         for (std::size_t i = 0; i < count; ++i) {
-            outValues[i] = valueAtFrame(startFrame + i);
+            const std::size_t frame = startFrame + i;
+            if (frame <= points_.front().frame) {
+                outValues[i] = points_.front().value;
+                continue;
+            }
+            if (frame >= points_.back().frame) {
+                outValues[i] = points_.back().value;
+                continue;
+            }
+
+            while (idx < points_.size() && points_[idx].frame <= frame) {
+                ++idx;
+            }
+            if (idx == 0) {
+                outValues[i] = points_.front().value;
+                continue;
+            }
+            if (idx >= points_.size()) {
+                outValues[i] = points_.back().value;
+                continue;
+            }
+
+            const AutomationPoint& p1 = points_[idx];
+            const AutomationPoint& p0 = points_[idx - 1];
+            if (p1.frame <= p0.frame) {
+                outValues[i] = p1.value;
+                continue;
+            }
+
+            const double span = static_cast<double>(p1.frame - p0.frame);
+            const double alpha = static_cast<double>(frame - p0.frame) / span;
+            outValues[i] = static_cast<float>(
+                static_cast<double>(p0.value) + alpha * static_cast<double>(p1.value - p0.value)
+            );
         }
     }
 

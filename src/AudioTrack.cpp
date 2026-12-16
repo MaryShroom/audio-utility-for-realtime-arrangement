@@ -7,7 +7,8 @@ AudioTrack::AudioTrack(std::string name)
     : name_(std::move(name)), live_(new ClipList{}) {}
 
 AudioTrack::~AudioTrack() {
-    delete live_.load(std::memory_order_acquire);
+    const ClipList* current = live_.exchange(nullptr, std::memory_order_acq_rel);
+    delete current;
 }
 
 void AudioTrack::setName(std::string name) {
@@ -76,9 +77,7 @@ void AudioTrack::renderStereo(
 
         const std::size_t overlapStart = std::max(startFrame, clipStart);
         const std::size_t overlapEnd = std::min(blockEnd, clipEnd);
-        if (overlapStart >= overlapEnd) {
-            continue;
-        }
+        if (overlapStart >= overlapEnd) continue;
 
         const unsigned int srcChannels = clip.data->channels();
         const std::size_t srcFrameCount = clip.data->frameCount();
@@ -86,15 +85,26 @@ void AudioTrack::renderStereo(
 
         for (std::size_t frame = overlapStart; frame < overlapEnd; ++frame) {
             const std::size_t outIdx = frame - startFrame;
-            const std::size_t srcFrame = clip.sourceOffsetFrame + (frame - clipStart);
-            if (srcFrame >= srcFrameCount) {
-                break;
-            }
+            const std::size_t rel = frame - clipStart;
+            const std::size_t srcFrame = clip.sourceOffsetFrame + rel;
+            if (srcFrame >= srcFrameCount) break;
 
-            const float env = clip.envelopeGainAtTimelineFrame(frame);
-            if (env <= 0.0f) {
-                continue;
+            float env = 1.0f;
+            if (clip.fadeInFrames > 0 && rel < clip.fadeInFrames) {
+                const float t = static_cast<float>(rel) / static_cast<float>(clip.fadeInFrames);
+                env *= (clip.fadeCurve == FadeCurve::Cosine)
+                           ? 0.5f * (1.0f - std::cos(std::numbers::pi_v<float> * t))
+                           : t;
             }
+            if (clip.fadeOutFrames > 0 && rel + clip.fadeOutFrames > clip.lengthFrames) {
+                const std::size_t fromEnd = clip.lengthFrames - rel;
+                const float t = static_cast<float>(fromEnd) / static_cast<float>(clip.fadeOutFrames);
+                env *= (clip.fadeCurve == FadeCurve::Cosine)
+                           ? 0.5f * (1.0f - std::cos(std::numbers::pi_v<float> * t))
+                           : t;
+            }
+            env = std::clamp(env, 0.0f, 1.0f);
+            if (env <= 0.0f) continue;
 
             const std::size_t baseIdx = srcFrame * static_cast<std::size_t>(srcChannels);
             if (srcChannels == 1) {

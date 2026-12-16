@@ -24,7 +24,7 @@ public:
     FadeCurve fadeCurve{FadeCurve::Cosine};
 
     [[nodiscard]] std::size_t endFrame() const noexcept {
-        return timelineStartFrame + lengthFrames;
+        return timelineEndFrame();
     }
 
     [[nodiscard]] bool isValid() const noexcept {
