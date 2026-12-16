@@ -196,7 +196,18 @@ public:
     Mixer() = default;
 
     // Call on control/setup thread before real-time rendering to reserve scratch capacity.
-    void prepare(std::size_t maxFrames);
+    // `sampleRate` is for the synths of the MIDI tracks (existing ones are re-prepared).
+    void prepare(std::size_t maxFrames, double sampleRate = 48000.0);
+
+    // Where the MIDI tracks read their clips and the playhead from. Set before the audio engine
+    // starts; without it MIDI tracks stay silent. The objects must outlive the mixer's use.
+    void setMidiSource(MidiPatternStore* patterns, const Transport* transport) noexcept {
+        midiPatterns_ = patterns;
+        midiTransport_ = transport;
+    }
+
+    // Audio thread. Cuts the voices of every MIDI track: call it when playback stops.
+    void silenceMidiTracks() noexcept;
 
     // Optional per-block MIDI, Transport, and steady-clock context for hosted CLAP plugins.
     void setBlockContext(
@@ -226,24 +237,6 @@ public:
     [[nodiscard]] std::unique_ptr<MixerTrack> detachLastTrack();
     MixerTrack& attachTrack(std::unique_ptr<MixerTrack> track);
     void clearTracks();
-
-    // Audio thread. Gathers the NoteOn / NoteOff events of every audible MIDI track for the
-    // block, sorted by time, into `out`. Mute and solo work as for audio. If `out` is too small,
-    // notes are missed but NoteOffs are kept first; the result says when that happened and when
-    // a NoteOff was lost anyway (then silence the synth). Zero heap allocations and zero locks.
-    [[nodiscard]] MidiCollectResult collectMidiEvents(
-        MidiPatternStore& patterns,
-        const Transport& transport,
-        std::size_t startFrame,
-        std::size_t numFrames,
-        double sampleRate,
-        std::span<MidiEvent> out
-    ) const noexcept;
-
-    // Changes whenever a MIDI track's clip list is edited or a MIDI track becomes audible or
-    // silent (mute / solo / removal). Compare with the previous value: when it differs, notes
-    // that are still sounding may never get their NoteOff, so release them.
-    [[nodiscard]] std::uint64_t midiStateSignature() const noexcept;
 
     [[nodiscard]] std::size_t trackCount() const noexcept { return trackCount_.load(std::memory_order_acquire); }
     [[nodiscard]] MixerTrack& trackAt(std::size_t index) {
@@ -298,6 +291,10 @@ private:
     std::atomic<std::size_t> trackCount_{0};
     std::vector<float> scratchLeft_;
     std::vector<float> scratchRight_;
+    std::vector<float> scratchMono_;   // a MIDI track's synth output before it goes to the strip
+    double sampleRate_{48000.0};
+    MidiPatternStore* midiPatterns_{nullptr};
+    const Transport* midiTransport_{nullptr};
 
     std::array<ReturnBus, kMaxReturnBuses> returnBuses_{};
 

@@ -39,7 +39,58 @@ void MidiPatternStore::giveOwnPatterns(std::vector<MidiClipInstance>& clips) {
     }
 }
 
-MidiTrack::MidiTrack() : live_(new InstanceList{}) {}
+MidiTrack::MidiTrack(double sampleRate) : live_(new InstanceList{}), events_(kMaxBlockEvents) {
+    prepare(sampleRate);
+    synth_.setWaveform(SynthWaveform::Triangle);
+    synth_.setAdsr(0.005f, 0.08f, 0.65f, 0.12f);
+    synth_.setMasterGain(0.5f);   // the track's centre pan takes 3 dB off: this keeps the old level
+}
+
+void MidiTrack::prepare(double sampleRate) noexcept {
+    sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
+    synth_.prepare(sampleRate_);
+}
+
+void MidiTrack::silence() noexcept {
+    synth_.reset();
+    expectedNextFrame_ = static_cast<std::size_t>(-1);
+    lastAudible_ = false;
+    silenceNext_ = false;
+}
+
+void MidiTrack::renderBlock(
+    MidiPatternStore& patterns,
+    const Transport& transport,
+    std::size_t blockStartFrame,
+    std::size_t numFrames,
+    bool audible,
+    std::span<float> outMono
+) noexcept {
+    const std::size_t n = std::min(numFrames, outMono.size());
+    std::fill_n(outMono.begin(), n, 0.0f);
+
+    const bool jumped = blockStartFrame != expectedNextFrame_;   // scrub / seek: old NoteOffs never come
+    expectedNextFrame_ = blockStartFrame + numFrames;
+
+    if (!audible) {
+        if (lastAudible_) synth_.reset();
+        lastAudible_ = false;
+        silenceNext_ = false;
+        return;
+    }
+
+    const std::uint32_t rev = revision();
+    if (jumped || rev != lastRevision_ || silenceNext_) synth_.allNotesOff();   // notes may miss their NoteOff
+    lastRevision_ = rev;
+    lastAudible_ = true;
+
+    MidiEventSink sink{std::span<MidiEvent>(events_.data(), events_.size())};
+    collectEvents(patterns, transport, blockStartFrame, n, sampleRate_, sink);
+    MidiClipScheduler::sort(sink.events());   // instances were collected one by one
+    silenceNext_ = sink.lostNoteOff();        // takes effect at the start of the next block
+
+    synth_.renderBlock(outMono.first(n), n, sink.events());
+}
 
 MidiTrack::~MidiTrack() {
     delete live_.load(std::memory_order_acquire);

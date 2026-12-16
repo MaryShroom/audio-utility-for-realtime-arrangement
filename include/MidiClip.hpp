@@ -100,13 +100,6 @@ private:
     bool lostNoteOff_{false};
 };
 
-// What a block's event collection produced.
-struct MidiCollectResult {
-    std::size_t count{0};        // events written, sorted
-    bool overflowed{false};      // the buffer was full: some notes were missed
-    bool lostNoteOff{false};     // a NoteOff was lost: a note may be stuck, silence the synth
-};
-
 struct ScheduledMidiEvent {
     MidiEvent event{};
     double timelineBeat{0.0};

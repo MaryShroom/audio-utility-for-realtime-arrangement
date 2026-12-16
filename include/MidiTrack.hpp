@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MidiClip.hpp"
+#include "PolySynth.hpp"
 #include "Transport.hpp"
 
 #include <array>
@@ -68,7 +69,8 @@ private:
 // exactly like AudioTrack's clip list, so it can be edited while playing.
 class MidiTrack {
 public:
-    MidiTrack();
+    // `sampleRate` is the rate the track's synth runs at.
+    explicit MidiTrack(double sampleRate = 48000.0);
     ~MidiTrack();
     MidiTrack(const MidiTrack&) = delete;
     MidiTrack& operator=(const MidiTrack&) = delete;
@@ -101,6 +103,29 @@ public:
         MidiEventSink& sink
     ) const noexcept;
 
+    // Not while the audio thread is running (setup, or after the engine is stopped).
+    void prepare(double sampleRate) noexcept;
+
+    // Audio thread. This track's own synth: plays the block's clips into `outMono` (overwritten,
+    // `numFrames` long). Call it for every block that is played, also when the track is not
+    // `audible` (muted, or another track is soloed): then it renders silence and cuts the voices
+    // once. Notes are also released when the clip list changes, when the playhead jumps and
+    // when a NoteOff could not be kept. No heap allocations, no locks.
+    void renderBlock(
+        MidiPatternStore& patterns,
+        const Transport& transport,
+        std::size_t blockStartFrame,
+        std::size_t numFrames,
+        bool audible,
+        std::span<float> outMono
+    ) noexcept;
+
+    // Audio thread. Cuts every voice (the transport stopped).
+    void silence() noexcept;
+
+    // Synth settings. Every track has the same ones for now. Not while rendering.
+    [[nodiscard]] PolySynth<16>& synth() noexcept { return synth_; }
+
 private:
     struct InstanceList {
         std::vector<MidiClipInstance> instances;
@@ -113,4 +138,14 @@ private:
     mutable std::atomic<const InstanceList*> hazard_{nullptr};   // the list the audio thread is reading
     std::vector<std::unique_ptr<const InstanceList>> retired_;   // replaced lists, freed once unused
     std::atomic<std::uint32_t> revision_{1};
+
+    // Audio thread only
+    static constexpr std::size_t kMaxBlockEvents = 2048;
+    PolySynth<16> synth_;
+    std::vector<MidiEvent> events_;          // this block's events, allocated once in the constructor
+    double sampleRate_{48000.0};
+    std::uint32_t lastRevision_{0};
+    std::size_t expectedNextFrame_{static_cast<std::size_t>(-1)};
+    bool lastAudible_{false};
+    bool silenceNext_{false};                // a NoteOff was lost last block
 };

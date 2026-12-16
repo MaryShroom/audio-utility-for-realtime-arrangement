@@ -84,9 +84,16 @@ struct PanGains {
 }
 } // namespace
 
-void Mixer::prepare(std::size_t maxFrames) {
+void Mixer::prepare(std::size_t maxFrames, double sampleRate) {
     scratchLeft_.assign(maxFrames, 0.0f);
     scratchRight_.assign(maxFrames, 0.0f);
+    scratchMono_.assign(maxFrames, 0.0f);
+    sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
+
+    const std::size_t count = trackCount_.load(std::memory_order_relaxed);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (tracks_[i] && tracks_[i]->isMidi()) tracks_[i]->midi->prepare(sampleRate_);
+    }
 
     for (auto& bus : returnBuses_) {
         bus.accumLeft.assign(maxFrames, 0.0f);
@@ -128,7 +135,7 @@ MixerTrack& Mixer::addMidiTrack(std::string name) {
 
     auto track = std::make_unique<MixerTrack>(std::move(name));
     track->kind = TrackKind::Midi;
-    track->midi = std::make_unique<MidiTrack>();
+    track->midi = std::make_unique<MidiTrack>(sampleRate_);
     tracks_[index] = std::move(track);                                        // build it completely first
     trackCount_.store(index + 1, std::memory_order_release);                  // then publish
     return *tracks_[index];
@@ -146,7 +153,7 @@ MixerTrack& Mixer::duplicateTrack(std::size_t index, const std::string& nameSuff
     copy->kind = src.kind;
     copy->colour = src.colour;
     if (src.isMidi()) {
-        copy->midi = std::make_unique<MidiTrack>();
+        copy->midi = std::make_unique<MidiTrack>(sampleRate_);
         copy->midi->setInstances(src.midi->instances());
     }
     copy->track->setClips(src.track->clips());
@@ -183,53 +190,12 @@ MixerTrack& Mixer::attachTrack(std::unique_ptr<MixerTrack> track) {
     return *tracks_[index];
 }
 
-MidiCollectResult Mixer::collectMidiEvents(
-    MidiPatternStore& patterns,
-    const Transport& transport,
-    std::size_t startFrame,
-    std::size_t numFrames,
-    double sampleRate,
-    std::span<MidiEvent> out
-) const noexcept {
+void Mixer::silenceMidiTracks() noexcept {
     const std::size_t count = trackCount_.load(std::memory_order_acquire);
-
-    bool anySolo = false;
     for (std::size_t ti = 0; ti < count; ++ti) {
         const auto& t = tracks_[ti];
-        if (t && !t->isRemoved() && t->isSolo()) { anySolo = true; break; }
+        if (t && t->isMidi()) t->midi->silence();
     }
-
-    MidiEventSink sink(out);
-    for (std::size_t ti = 0; ti < count; ++ti) {
-        const auto& t = tracks_[ti];
-        if (!t || !t->isMidi() || t->isRemoved()) continue;
-        if (t->isMuted() || (anySolo && !t->isSolo())) continue;
-
-        t->midi->collectEvents(patterns, transport, startFrame, numFrames, sampleRate, sink);
-    }
-
-    MidiClipScheduler::sort(sink.events());   // clips and tracks were collected one by one
-    return MidiCollectResult{sink.size(), sink.overflowed(), sink.lostNoteOff()};
-}
-
-std::uint64_t Mixer::midiStateSignature() const noexcept {
-    const std::size_t count = trackCount_.load(std::memory_order_acquire);
-
-    bool anySolo = false;
-    for (std::size_t ti = 0; ti < count; ++ti) {
-        const auto& t = tracks_[ti];
-        if (t && !t->isRemoved() && t->isSolo()) { anySolo = true; break; }
-    }
-
-    std::uint32_t audibleMask = 0;   // bit i set: track i is a MIDI track that is heard
-    std::uint32_t revisions = 0;
-    for (std::size_t ti = 0; ti < count && ti < 32; ++ti) {
-        const auto& t = tracks_[ti];
-        if (!t || !t->isMidi() || t->isRemoved()) continue;
-        revisions += t->midi->revision();
-        if (!t->isMuted() && (!anySolo || t->isSolo())) audibleMask |= (1u << ti);
-    }
-    return (static_cast<std::uint64_t>(audibleMask) << 32) | revisions;
 }
 
 bool Mixer::removeTrack(std::size_t index) noexcept {
@@ -311,7 +277,18 @@ void Mixer::renderMaster(
 
         const bool muted = mTrack->isMuted();
         const bool soloed = mTrack->isSolo();
-        if (muted || (anySolo && !soloed)) continue;
+        const bool audible = !(muted || (anySolo && !soloed));
+
+        // A MIDI track's synth runs every block, even when silent, so it keeps track of the
+        // playhead and cuts its voices when the track is muted.
+        const bool midiPlays = mTrack->isMidi() && midiPatterns_ != nullptr && midiTransport_ != nullptr;
+        if (midiPlays) {
+            mTrack->midi->renderBlock(
+                *midiPatterns_, *midiTransport_, startFrame, framesToRender, audible,
+                std::span<float>(scratchMono_.data(), framesToRender));
+        }
+
+        if (!audible) continue;
 
         ClapPluginInstance* trackPlugin = mTrack->getClapPlugin();
         const bool hasActivePlugin = canRunClapPlugin(trackPlugin);
@@ -340,6 +317,13 @@ void Mixer::renderMaster(
 
         if (mTrack->track) {
             mTrack->track->renderStereo(startFrame, framesToRender, trackL, trackR);
+        }
+
+        if (midiPlays) {   // the synth is mono: the same signal on both sides, before the pan
+            for (std::size_t i = 0; i < framesToRender; ++i) {
+                trackL[i] += scratchMono_[i];
+                trackR[i] += scratchMono_[i];
+            }
         }
 
         if (hasActivePlugin) {

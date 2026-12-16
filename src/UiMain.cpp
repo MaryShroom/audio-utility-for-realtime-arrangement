@@ -5,7 +5,6 @@
 #include "AuraVersion.hpp"
 #include "MidiClip.hpp"
 #include "MidiTrack.hpp"
-#include "PolySynth.hpp"
 #include "Metronome.hpp"
 #include "UndoStack.hpp"
 #include "ClipCommands.hpp"
@@ -97,7 +96,7 @@ int main() {
     transport.setTimeSignature(4, 4);
 
     Mixer mixer;
-    mixer.prepare(kPeriodFrames);
+    mixer.prepare(kPeriodFrames, static_cast<double>(engine.sampleRate()));
     MixerTrack& track1 = mixer.addTrack("Here lies the name");
     MixerTrack& track2 = mixer.addTrack("Another track");
 
@@ -165,26 +164,16 @@ int main() {
     MixerTrack& midiTrack = mixer.addMidiTrack("MIDI");
     midiTrack.midi->addInstance(demoInstance);
 
-    PolySynth<16> pianoSynth;
-    pianoSynth.prepare(static_cast<double>(engine.sampleRate()));
-    pianoSynth.setWaveform(SynthWaveform::Triangle);
-    pianoSynth.setAdsr(0.005f, 0.08f, 0.65f, 0.12f);
-    pianoSynth.setMasterGain(0.35f);
-
-    std::array<MidiEvent, 2048> midiBlockEvents{};
-    std::vector<float> synthScratch(kPeriodFrames, 0.0f);
-    const double sampleRateHz = static_cast<double>(engine.sampleRate());
+    // The MIDI tracks play their own synths inside the mixer.
+    mixer.setMidiSource(&patternStore, &transport);
 
     bool wasPlaying = false;
-    std::uint64_t lastMidiState = 0;
-    bool silenceSynth = false;   // a NoteOff was lost last block: release everything
-    std::size_t expectedNextFrame = 0;
 
     engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
         std::fill(interleavedSamples.begin(), interleavedSamples.end(), 0.0f);
         const bool isPlaying = transport.isPlaying();
         if (!isPlaying) {
-            if (wasPlaying) pianoSynth.reset();
+            if (wasPlaying) mixer.silenceMidiTracks();
 
             wasPlaying = false;
             return;
@@ -193,13 +182,9 @@ int main() {
 
         const std::size_t n = std::min<std::size_t>(
             frames,
-            std::min({scratchL.size(), scratchR.size(), synthScratch.size(), clickScratch.size()})
+            std::min({scratchL.size(), scratchR.size(), clickScratch.size()})
         );
         const std::size_t startFrame = transport.advance(n);
-
-        // the playhead jumped (scrub/seek), so old NoteOffs will never arrive
-        if (startFrame != expectedNextFrame) pianoSynth.allNotesOff();
-        expectedNextFrame = startFrame + n;
 
         mixer.renderMaster(
             startFrame,
@@ -208,41 +193,13 @@ int main() {
                            std::span<float>(scratchR.data(), n)
         );
 
-        // A MIDI clip was edited, or a MIDI track was muted / soloed / removed: notes that are
-        // sounding now might never get their NoteOff.
-        const std::uint64_t midiState = mixer.midiStateSignature();
-        if (midiState != lastMidiState || silenceSynth) {
-            pianoSynth.allNotesOff();
-            lastMidiState = midiState;
-            silenceSynth = false;
-        }
-
-        const MidiCollectResult midiResult = mixer.collectMidiEvents(
-            patternStore,
-            transport,
-            startFrame,
-            n,
-            sampleRateHz,
-            std::span<MidiEvent>(midiBlockEvents.data(), midiBlockEvents.size())
-        );
-
-        const std::size_t eventCount = midiResult.count;
-        silenceSynth = midiResult.lostNoteOff;   // takes effect at the start of the next block
-
-        std::span<float> synthMono(synthScratch.data(), n);
-        pianoSynth.renderBlock(
-            synthMono,
-            n,
-            std::span<const MidiEvent>(midiBlockEvents.data(), eventCount)
-        );
-
         metronome.renderBlock(std::span<float>(clickScratch.data(), n), transport, startFrame, n);
 
         for (std::size_t i = 0; i < n; ++i) {
             const std::size_t base = i * channels;
             const float click = clickScratch[i];
-            const float l = scratchL[i] + synthMono[i] + click;
-            const float r = ((channels > 1) ? scratchR[i] : scratchL[i]) + synthMono[i] + click;
+            const float l = scratchL[i] + click;
+            const float r = ((channels > 1) ? scratchR[i] : scratchL[i]) + click;
             interleavedSamples[base] = l;
             if (channels > 1) interleavedSamples[base + 1] = r;
         }

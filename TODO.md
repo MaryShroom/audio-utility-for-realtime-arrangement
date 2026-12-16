@@ -154,12 +154,12 @@
   - [x] Double-click a MIDI clip opens the piano roll on that clip's pattern (replaces the demo pattern)
   - [ ] CLIPS browser tab: list, drag onto a lane, "Make unique"
 - [ ] **Per-track synths (MIDI tracks with their own instrument)**
-  - [ ] Give each MIDI track its own `PolySynth`, created only for MIDI tracks, instead of the one shared `pianoSynth` in `UiMain` (replaces the shared-synth step above)
-  - [ ] Render each track's synth into that track's buffer inside `Mixer`, so fader, pan, mute, solo and meter work on MIDI tracks
+  - [x] Give each MIDI track its own `PolySynth`, created only for MIDI tracks, instead of the one shared `pianoSynth` in `UiMain` (replaces the shared-synth step above)
+  - [x] Render each track's synth into that track's buffer inside `Mixer`, so fader, pan, mute, solo and meter work on MIDI tracks
   - [ ] Per-track effect slot (CLAP or built-in) that applies only to that instrument; CLAP instruments can be loaded on a track
-  - [ ] Separate voices per track: no voice stealing, and a NoteOff on one track can't cut a note on another
+  - [x] Separate voices per track: no voice stealing, and a NoteOff on one track can't cut a note on another
   - [ ] Per-track synth settings (waveform, ADSR) stored with the track and in the project file
-  - [ ] Release a track's own notes on stop or mute without touching other tracks
+  - [x] Release a track's own notes on stop or mute without touching other tracks
 - [ ] **Pattern store limits**
   - [x] Replace the per-pattern 3 x 4096-note reserve in `MidiPatternBridge` (384 KB each) with snapshots sized to the pattern's real note count, built on the UI thread and swapped in the way `MidiTrack` swaps its clip list
   - [x] Raise `kMaxPatterns` (256 or 999, as in FL Studio) once memory per pattern follows its note count; the store itself is only an array of pointers
@@ -176,7 +176,7 @@
 ## Wire existing engine features into the UI
 *The engine already has these; they need a way to reach them from the UI.*
 
-- [ ] **Clip editing on the timeline**
+- [x] **Clip editing on the timeline**
   - [x] Select, move (snap to 1/16) and delete clips; clip list swaps atomically so editing works during playback
   - [x] Trim start/end by dragging clip edges, split at the playhead (`S`), duplicate (`Ctrl+D`)
   - [x] Undo / redo (`Ctrl+Z`, `Ctrl+Shift+Z`) through `UndoStack` for clip edits
@@ -184,7 +184,7 @@
   - [x] Fade handles on clips (`fadeInFrames` / `fadeOutFrames`)
   - [x] Undo / redo for piano roll edits
   - [x] Undo / redo for track rename
-  - [ ] Undo / redo for track add, duplicate, remove and colour
+  - [x] Undo / redo for track add, duplicate, remove and colour
 - [ ] **Automation lanes**
   - [ ] Show / edit `AutomationLane` breakpoints under a track (volume, pan)
 - [ ] **Project save / load**
