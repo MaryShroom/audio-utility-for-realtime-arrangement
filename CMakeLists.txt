@@ -141,6 +141,7 @@ if(AURA_ENABLE_UI)
         src/ui/TransportIndicator.cpp
         src/ui/FontAtlas.cpp
         src/ui/Icons.cpp
+        src/ui/IconAtlas.cpp
         src/ui/UiRenderer.cpp
         src/ui/UiWindow.cpp
         src/ui/AppSettings.cpp
