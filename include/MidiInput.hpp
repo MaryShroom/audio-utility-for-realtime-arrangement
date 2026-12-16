@@ -95,7 +95,8 @@ public:
     }
 
     void clear() noexcept {
-        head_.store(tail_.load(std::memory_order_acquire), std::memory_order_release);
+        head_.store(0, std::memory_order_relaxed);
+        tail_.store(0, std::memory_order_release);
     }
 
 private:

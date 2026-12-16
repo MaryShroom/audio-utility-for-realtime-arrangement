@@ -80,14 +80,16 @@ void StereoDelay::process(std::span<float> left, std::span<float> right) noexcep
     for (std::size_t i = 0; i < frames; ++i) {
         const std::size_t rIdx = (wIdx + capacity - dSamples) % capacity;
 
-        const float dryL = left[i];
-        const float dryR = right[i];
+        const float dryL = std::isfinite(left[i]) ? left[i] : 0.0f;
+        const float dryR = std::isfinite(right[i]) ? right[i] : 0.0f;
 
-        const float delayedL = leftBuffer_[rIdx];
-        const float delayedR = rightBuffer_[rIdx];
+        const float delayedL = std::isfinite(leftBuffer_[rIdx]) ? leftBuffer_[rIdx] : 0.0f;
+        const float delayedR = std::isfinite(rightBuffer_[rIdx]) ? rightBuffer_[rIdx] : 0.0f;
 
-        leftBuffer_[wIdx] = dryL + delayedL * fb;
-        rightBuffer_[wIdx] = dryR + delayedR * fb;
+        const float nextL = dryL + delayedL * fb;
+        const float nextR = dryR + delayedR * fb;
+        leftBuffer_[wIdx] = std::isfinite(nextL) ? std::clamp(nextL, -8.0f, 8.0f) : 0.0f;
+        rightBuffer_[wIdx] = std::isfinite(nextR) ? std::clamp(nextR, -8.0f, 8.0f) : 0.0f;
 
         left[i] = dryL * dryMix + delayedL * wetMix;
         right[i] = dryR * dryMix + delayedR * wetMix;

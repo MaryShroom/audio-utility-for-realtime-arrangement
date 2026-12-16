@@ -185,19 +185,21 @@ private:
         const double blockEndBeat = transport.framesToBeats(blockStartFrame + blockFrames, sampleRate);
         if (blockEndBeat <= blockStartBeat) return;
 
+        const std::size_t blockEndFrame = blockStartFrame + blockFrames;
+
         auto emitAtBeat = [&](double beat, MidiEventType type, std::uint8_t pitch, std::uint8_t vel, std::uint8_t ch) noexcept {
             if (beat + 1e-9 < blockStartBeat || beat + 1e-9 >= blockEndBeat) return;
 
             const std::size_t eventFrame = transport.beatsToFrames(beat, sampleRate);
-            const std::size_t offset = (eventFrame > blockStartFrame) ? (eventFrame - blockStartFrame) : 0;
-            const std::size_t clampedOffset = std::min(offset, blockFrames - 1);
+            if (eventFrame < blockStartFrame || eventFrame >= blockEndFrame) return;
 
+            const std::size_t offset = eventFrame - blockStartFrame;
             sink.push(MidiEvent{
                 .type = type,
                 .channel = ch,
                 .data1 = pitch,
                 .data2 = vel,
-                .sampleOffset = clampedOffset
+                .sampleOffset = offset
             });
         };
 

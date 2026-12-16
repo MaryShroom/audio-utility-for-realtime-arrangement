@@ -51,7 +51,8 @@ bool MidiInput::open(
 void MidiInput::close() noexcept {
     running_.store(false, std::memory_order_release);
 
-    if (pollThread_.joinable()) pollThread_.join();
+    if (pollThread_.joinable() && pollThread_.get_id() != std::this_thread::get_id())
+        pollThread_.join();
 
     if (seq_ != nullptr) {
         snd_seq_close(seq_);

@@ -72,6 +72,7 @@ void OnePoleFilter::process(std::span<float> left, std::span<float> right) noexc
         }
     }
 
-    zLeft_ = zL;
-    zRight_ = zR;
+    constexpr float kDenormalThreshold = 1.0e-30f;
+    zLeft_ = (std::fabs(zL) < kDenormalThreshold) ? 0.0f : zL;
+    zRight_ = (std::fabs(zR) < kDenormalThreshold) ? 0.0f : zR;
 }
