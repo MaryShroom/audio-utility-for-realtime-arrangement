@@ -33,6 +33,9 @@ public:
     static constexpr float kWheelStepX = 60.0f;
     static constexpr float kWheelStepY = 54.0f;
 
+    // The strip under the track names (beside the horizontal scrollbar). Empty if there is none.
+    [[nodiscard]] static RectPx cornerRect(RectPx bounds, std::size_t trackCount) noexcept;
+
     // Mouse input: ruler scrubbing, scrollbars, mouse wheel. Call once per frame before render().
     static void update(
         TimelineState& state,

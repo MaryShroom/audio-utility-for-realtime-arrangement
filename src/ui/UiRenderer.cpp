@@ -5,6 +5,7 @@
 #include "ui/TextDraw.hpp"
 #include "ui/AuraTheme.hpp"
 #include "MidiClip.hpp"
+#include "Mixer.hpp"
 #include "MidiTrack.hpp"
 
 #include <SDL2/SDL_opengl.h>
@@ -153,7 +154,9 @@ void UiRenderer::render(
     const SidePanelState* rightPanelState,
     const AppSettings* settings,
     bool settingsOpen,
-    const MidiPatternStore* patterns
+    const MidiPatternStore* patterns,
+    const PopupMenuState* trackMenu,
+    std::span<const PopupMenuItem> trackMenuItems
 ) noexcept {
     if (!window.isValid()) return;
 
@@ -308,6 +311,18 @@ void UiRenderer::render(
         scissorFn
     );
 
+    // "+ Track" sits in the strip under the track names.
+    static const PopupMenuState kClosedMenu{};
+    const PopupMenuState& trackMenuState = (trackMenu != nullptr) ? *trackMenu : kClosedMenu;
+    const RectPx trackButton = TimelineWidget::cornerRect(
+        layout.timeline, mixer != nullptr ? mixer->trackCount() : 0);
+    if (trackButton.w > 0.0f) {
+        quadBatch_.begin();
+        PopupMenu::renderButton(quadBatch_, trackMenuState, mouse, smallFontAtlas_, glyphScratch_,
+                                "+ Track", trackButton, w, h);
+        quadBatch_.flush();
+    }
+
     static const SidePanelState kDefaultSidePanel{};
     // Draw what the layout actually shows: a panel can be folded by lack of space even when
     // the user has not collapsed it, and its chevron must match.
@@ -406,6 +421,12 @@ void UiRenderer::render(
         quadBatch_.begin();
         SettingsDropdown::render(quadBatch_, *settings, mouse, fontAtlas_, smallFontAtlas_,
                                  glyphScratch_, buttons.settings, w, h);
+        quadBatch_.flush();
+    }
+
+    if (trackMenuState.open && trackButton.w > 0.0f) {
+        quadBatch_.begin();
+        PopupMenu::render(quadBatch_, mouse, fontAtlas_, glyphScratch_, trackButton, trackMenuItems, w, h);
         quadBatch_.flush();
     }
 

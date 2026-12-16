@@ -1205,4 +1205,8 @@ void TimelineWidget::render(
     );
 }
 
+RectPx TimelineWidget::cornerRect(RectPx bounds, std::size_t trackCount) noexcept {
+    return computeGeo(bounds, trackCount).corner;
+}
+
 } // namespace aura::ui

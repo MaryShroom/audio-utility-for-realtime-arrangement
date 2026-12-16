@@ -20,6 +20,7 @@
 #include "ui/SidePanel.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
+#include "ui/PopupMenu.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -251,6 +252,8 @@ int main() {
     aura::ui::AppSettings settings = aura::ui::AppSettings::load(settingsPath);
     aura::ui::SettingsDropdownState settingsState;
     bool settingsHoldsMouse = false;   // the click that closed the dropdown is still held down
+    aura::ui::PopupMenuState trackMenuState;
+    bool trackMenuHoldsMouse = false;  // same, for the "+ Track" menu
 
     aura::ui::SnapshotBridge bridge;
     aura::ui::UiWindow window(aura::ui::UiConfig{
@@ -393,6 +396,38 @@ int main() {
             (settingsHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
         settingsHoldsMouse = blockInput && rawMouse.leftDown;
         if (blockInput) {
+            mouse = aura::ui::MouseInputState{};
+            mouse.x = -10000.0f;
+            mouse.y = -10000.0f;
+        }
+
+        // "+ Track" menu. Same rule as the settings box: while it is open, and until the click
+        // that closed it is released, nothing else sees the mouse.
+        if (settingsState.open) trackMenuState.open = false;
+        const bool trackMenuFull = mixer.trackCount() >= kMaxTracks;
+        const std::array<aura::ui::PopupMenuItem, 2> trackMenuItems{{
+            {"Add audio track", !trackMenuFull},
+            {"Add MIDI track", !trackMenuFull},
+        }};
+        const bool trackMenuWasOpen = trackMenuState.open;
+        const int trackChoice = aura::ui::PopupMenu::update(
+            trackMenuState, mouse,
+            aura::ui::TimelineWidget::cornerRect(layout.timeline, mixer.trackCount()),
+            trackMenuItems, window.drawableWidth(), window.drawableHeight());
+        if (trackChoice >= 0 && !trackMenuFull) {
+            const std::size_t n = mixer.trackCount() + 1;
+            try {
+                if (trackChoice == 0) mixer.addTrack("Track " + std::to_string(n));
+                else mixer.addMidiTrack("MIDI " + std::to_string(n));
+                timelineState.targetScrollY = 1.0e9f;   // update() clamps it: glide to the new track
+            } catch (const std::exception& e) {
+                std::cerr << "Could not add track: " << e.what() << '\n';
+            }
+        }
+        const bool menuBlocks = trackMenuWasOpen || trackMenuState.open ||
+            (trackMenuHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
+        trackMenuHoldsMouse = menuBlocks && rawMouse.leftDown;
+        if (menuBlocks) {
             mouse = aura::ui::MouseInputState{};
             mouse.x = -10000.0f;
             mouse.y = -10000.0f;
@@ -604,7 +639,8 @@ int main() {
 
         renderer.render(window, snapshot, metronome.isEnabled(), rawMouse, &timelineState, &mixer,
                         &mixerState, &panelState, &rollState, rollPattern, rollPattern != nullptr ? &rollInstance : nullptr,
-                        &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore);
+                        &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
+                        &trackMenuState, trackMenuItems);
         window.endFrame();
 
         const bool overVertHandle =

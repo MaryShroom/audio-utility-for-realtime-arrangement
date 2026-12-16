@@ -12,8 +12,10 @@
 #include "ui/SidePanel.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
+#include "ui/PopupMenu.hpp"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 class MidiPattern;
@@ -71,7 +73,9 @@ public:
         const SidePanelState* rightPanelState = nullptr,
         const AppSettings* settings = nullptr,
         bool settingsOpen = false,
-        const MidiPatternStore* patterns = nullptr
+        const MidiPatternStore* patterns = nullptr,
+        const PopupMenuState* trackMenu = nullptr,
+        std::span<const PopupMenuItem> trackMenuItems = {}
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }
