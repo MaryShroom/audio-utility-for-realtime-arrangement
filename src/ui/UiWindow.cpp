@@ -226,6 +226,17 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                             }
                         }
                     }
+                    // Copy / cut / paste / select all also work inside a text box (the rename box).
+                    if (ev.key.repeat == 0 && (ev.key.keysym.mod & KMOD_CTRL) != 0) {
+                        const bool shift = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
+                        if (ev.key.keysym.sym == SDLK_c) mouse_.copyPressed = true;
+                        if (ev.key.keysym.sym == SDLK_x) mouse_.cutPressed = true;
+                        if (ev.key.keysym.sym == SDLK_v) mouse_.pastePressed = true;
+                        if (ev.key.keysym.sym == SDLK_a) {
+                            if (shift) mouse_.deselectPressed = true;   // Ctrl+Shift+A
+                            else mouse_.selectAllPressed = true;        // Ctrl+A
+                        }
+                    }
                     break;
                 case SDL_MOUSEBUTTONDOWN:
                     if (ev.button.button == SDL_BUTTON_RIGHT) {
