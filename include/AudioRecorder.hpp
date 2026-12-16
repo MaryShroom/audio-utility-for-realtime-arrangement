@@ -174,7 +174,7 @@ public:
 
         sampleRate_ = sampleRate;
         channels_ = channels;
-        dataBytesWritten_ = 0;
+        dataBytesWritten_.store(0, std::memory_order_release);
         droppedSamples_.store(0, std::memory_order_relaxed);
         ring_.clear();
 
@@ -235,7 +235,8 @@ public:
 
     [[nodiscard]] std::uint64_t recordedFrames() const noexcept {
         if (channels_ == 0) return 0;
-        return dataBytesWritten_ / (sizeof(float) * static_cast<std::uint64_t>(channels_));
+        const std::uint64_t bytes = dataBytesWritten_.load(std::memory_order_acquire);
+        return bytes / (sizeof(float) * static_cast<std::uint64_t>(channels_));
     }
 
     [[nodiscard]] std::size_t droppedSamples() const noexcept {
@@ -281,8 +282,9 @@ private:
     }
 
     void finalizeWavHeader() {
+        const std::uint64_t bytes = dataBytesWritten_.load(std::memory_order_acquire);
         const std::uint32_t dataSize = static_cast<std::uint32_t>(
-            std::min<std::uint64_t>(dataBytesWritten_, 0xFFFFFFFFu - 36u)
+            std::min<std::uint64_t>(bytes, 0xFFFFFFFFu - 36u)
         );
         const std::uint32_t riffSize = 36u + dataSize;
 
@@ -310,7 +312,9 @@ private:
         const std::streamsize bytes = static_cast<std::streamsize>(chunk.size() * sizeof(float));
         out_.write(reinterpret_cast<const char*>(chunk.data()), bytes);
         if (out_.good()) {
-            dataBytesWritten_ += static_cast<std::uint64_t>(chunk.size() * sizeof(float));
+            const std::uint64_t added = static_cast<std::uint64_t>(chunk.size() * sizeof(float));
+            const std::uint64_t prev = dataBytesWritten_.load(std::memory_order_relaxed);
+            dataBytesWritten_.store(prev + added, std::memory_order_release);
         }
     }
 
@@ -341,7 +345,7 @@ private:
 
     unsigned int sampleRate_{48000};
     unsigned int channels_{2};
-    std::uint64_t dataBytesWritten_{0};
+    std::atomic<std::uint64_t> dataBytesWritten_{0};
 
     std::atomic<bool> recording_{false};
     std::atomic<std::size_t> droppedSamples_{0};

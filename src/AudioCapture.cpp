@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <cerrno>
 
 AudioCapture::AudioCapture(const CaptureConfig& config, snd_pcm_uframes_t periodFrames)
     : config_(config),
@@ -85,10 +86,14 @@ std::size_t AudioCapture::readFrames(std::span<float> outInterleaved, snd_pcm_uf
             // Buffer overrun: recover cleanly
             snd_pcm_prepare(pcm_);
         } else if (got == -ESTRPIPE) {
-            while (snd_pcm_resume(pcm_) == -EAGAIN) {
-                // Retry suspend recovery
+            constexpr int kMaxResumeRetries = 8;
+            int resumeErr = -EAGAIN;
+            for (int attempt = 0; attempt < kMaxResumeRetries; ++attempt) {
+                resumeErr = snd_pcm_resume(pcm_);
+                if (resumeErr != -EAGAIN) break;
+                snd_pcm_wait(pcm_, 100);
             }
-            snd_pcm_prepare(pcm_);
+            if (resumeErr < 0) snd_pcm_prepare(pcm_);
         }
         return 0;
     }

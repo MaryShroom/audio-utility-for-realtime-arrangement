@@ -26,7 +26,21 @@ AlsaOutput::AlsaOutput(const AudioConfig& config)
         snd_pcm_close(handle_);
         handle_ = nullptr;
         throw std::runtime_error(std::string("Failed to set ALSA params: ") + snd_strerror(err));
-    };
+    }
+
+    snd_pcm_hw_params_t* currentParams = nullptr;
+    snd_pcm_hw_params_alloca(&currentParams);
+    if (snd_pcm_hw_params_current(handle_, currentParams) == 0) {
+        unsigned int negotiatedRate = actualSampleRate_;
+        unsigned int negotiatedChannels = channels_;
+        if (snd_pcm_hw_params_get_rate(currentParams, &negotiatedRate, nullptr) == 0 && negotiatedRate > 0) {
+            actualSampleRate_ = negotiatedRate;
+        }
+        if (snd_pcm_hw_params_get_channels(currentParams, &negotiatedChannels) == 0 && negotiatedChannels > 0) {
+            channels_ = negotiatedChannels;
+        }
+    }
+
 }
 
 AlsaOutput::~AlsaOutput() noexcept {
