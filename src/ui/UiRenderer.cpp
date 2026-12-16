@@ -403,7 +403,9 @@ void UiRenderer::render(
                 const double playheadBeats =
                 snapshot.songPosBeats - rollInstance->startBeat + rollInstance->offsetBeats;
                 pianoRollWidget_.render(
-                    quadBatch_, roll, *rollPattern, playheadBeats, snapshot.beatsPerBar,
+                    quadBatch_, roll, *rollPattern, playheadBeats,
+                    rollInstance->offsetBeats, rollInstance->offsetBeats + rollInstance->lengthBeats,
+                    snapshot.beatsPerBar,
                     fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
             } else {
                 const float mixerScrollPx = (mixerState != nullptr) ? mixerState->scrollPx : 0.0f;

@@ -249,13 +249,15 @@ private:
     }
 };
 
-// Lock-free triple buffer: publish() on the UI thread, read() on the audio thread. No locks, no allocation.
+// Lock-free triple buffer: publish() on the UI thread, read() on the audio thread. No locks, and
+// the audio thread never allocates. publish() may allocate: it writes only the UI thread's own
+// buffer, so each buffer grows to the pattern's real note count (an empty pattern costs nothing)
+// and the audio thread never sees a buffer while it is being resized.
 class MidiPatternBridge {
 public:
-    MidiPatternBridge() { init(); }
+    MidiPatternBridge() = default;
 
     explicit MidiPatternBridge(const MidiPattern& initial) {
-        init();
         for (auto& b : buffers_) fill(b, initial);
     }
 
@@ -278,12 +280,11 @@ private:
     static constexpr unsigned kDirty = 4u;
     static constexpr unsigned kIndexMask = 3u;
 
-    void init() { for (auto& b : buffers_) b.notes.reserve(kMaxSnapshotNotes); }
-
+    // The piano roll already stops at kMaxSnapshotNotes; this is only a safety net.
     static void fill(MidiPatternSnapshot& dst, const MidiPattern& src) {
         const auto& n = src.notes();
         const std::size_t count = std::min(n.size(), kMaxSnapshotNotes);
-        dst.notes.assign(n.begin(), n.begin() + static_cast<std::ptrdiff_t>(count)); // no allocation
+        dst.notes.assign(n.begin(), n.begin() + static_cast<std::ptrdiff_t>(count));
     }
 
     std::array<MidiPatternSnapshot, 3> buffers_{};

@@ -26,6 +26,7 @@ constexpr ColorRgb kScrollGrab{0.75f, 0.75f, 0.75f};
 constexpr ColorRgb kScrollGrabActive{0.49f, 0.49f, 0.49f};
 constexpr ColorRgb kBlackRow{0.925f, 0.925f, 0.918f};
 constexpr ColorRgb kSubLine{0.915f, 0.915f, 0.91f};
+constexpr ColorRgb kOutsideClip{0.875f, 0.875f, 0.868f};   // grid outside the open clip
 
 // ---- Geometry shared by update() and render() ----
 
@@ -543,6 +544,8 @@ void PianoRollWidget::render(
     const PianoRollState& s,
     const MidiPattern& pattern,
     double playheadBeats,
+    double clipStartBeat,
+    double clipEndBeat,
     int beatsPerBar,
     const FontAtlas& font,
     std::vector<GlyphQuadPx>& glyphScratch,
@@ -584,6 +587,18 @@ void PianoRollWidget::render(
                     if (pitch % 12 == 0) paint.hLine(g.grid.x, y + kRowH - 1.0f, g.grid.w, clip2, theme::kGrid);
                 }
 
+                // The part of the pattern the open clip does not play, shaded (grid lines go on top).
+                const float clipX0 = xAtBeat(view, g, clipStartBeat);
+                const float clipX1 = xAtBeat(view, g, clipEndBeat);
+                const auto shadeOutside = [&](float top, float height, const RectPx& clipRect) {
+                    const float left = g.grid.x;
+                    const float right = g.grid.x + g.grid.w;
+                    if (clipX0 > left) paint.fill(RectPx{left, top, std::min(clipX0, right) - left, height}, clipRect, kOutsideClip);
+                    if (clipX1 < right) paint.fill(RectPx{std::max(clipX1, left), top, right - std::max(clipX1, left), height}, clipRect, kOutsideClip);
+                };
+                shadeOutside(g.grid.y, g.grid.h, clip2);
+                shadeOutside(g.vel.y, g.vel.h, g.vel);
+
                 // Vertical lines. If the snap step is too tight for the zoom, use a coarser line step.
                 double lineStep = step;
                 while (lineStep * static_cast<double>(ppb) < 6.0) lineStep *= 2.0;
@@ -606,8 +621,11 @@ void PianoRollWidget::render(
                     const MidiNote& n = notes[i];
                     const RectPx r = noteRect(view, g, n);
                     const float t = static_cast<float>(n.velocity - 1) / 126.0f;
-                    paint.fill(r, clip2, selected ? theme::kLoud : lerp(theme::kSoft, theme::kInk, t));
-                    paint.outline(r, clip2, theme::kInk);
+                    // A note wholly outside the open clip is never played: draw it faded.
+                    const bool silent = n.startBeat >= clipEndBeat || n.startBeat + n.durationBeats <= clipStartBeat;
+                    const ColorRgb fill = selected ? theme::kLoud : lerp(theme::kSoft, theme::kInk, t);
+                    paint.fill(r, clip2, silent ? lerp(fill, kOutsideClip, 0.6f) : fill);
+                    paint.outline(r, clip2, silent ? theme::kSoft : theme::kInk);
                 };
                 for (const bool selectedPass : {false, true}) {   // selected ones last, on top
                     for (std::size_t i = 0; i < notes.size(); ++i) {
@@ -621,6 +639,13 @@ void PianoRollWidget::render(
                         std::fabs(view.boxX1 - view.boxX0),
                         std::fabs(view.boxY1 - view.boxY0)};
                     paint.outline(box, clip2, theme::kInk);
+                }
+
+                // ---- Where the open clip starts and ends ----
+                for (const float x : {std::floor(clipX0), std::floor(clipX1)}) {
+                    paint.vLine(x, g.grid.y, g.grid.h, clip2, theme::kInk);
+                    paint.vLine(x, g.vel.y, g.vel.h, g.vel, theme::kInk);
+                    paint.vLine(x, g.ruler.y, g.ruler.h, g.ruler, theme::kInk);
                 }
 
                 // ---- Playhead ----

@@ -70,12 +70,16 @@ public:
         ScissorGuard::GlScissorFn glScissorFn
     ) const noexcept;
 
-    // playheadBeats is relative to the start of the pattern.
+    // playheadBeats is relative to the start of the pattern. [clipStartBeat, clipEndBeat) is the part
+    // of the pattern the open clip plays: the rest is shaded, and notes wholly outside it are dimmed
+    // because they are silent.
     void render(
         QuadBatch& batch,
         const PianoRollState& state,
         const MidiPattern& pattern,
         double playheadBeats,
+        double clipStartBeat,
+        double clipEndBeat,
         int beatsPerBar,
         const FontAtlas& font,
         std::vector<GlyphQuadPx>& glyphScratch,
