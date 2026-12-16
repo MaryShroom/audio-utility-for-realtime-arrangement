@@ -134,6 +134,37 @@ MixerTrack& Mixer::addMidiTrack(std::string name) {
     return *tracks_[index];
 }
 
+MixerTrack& Mixer::duplicateTrack(std::size_t index, const std::string& nameSuffix) {
+    const std::size_t count = trackCount_.load(std::memory_order_relaxed);   // single writer
+    if (index >= count || !tracks_[index] || tracks_[index]->isRemoved()) {
+        throw std::out_of_range("Mixer::duplicateTrack");
+    }
+    if (count >= kMaxTracks) throw std::length_error("Mixer: track limit reached");
+
+    const MixerTrack& src = *tracks_[index];
+    auto copy = std::make_unique<MixerTrack>(src.track->name() + nameSuffix);
+    copy->kind = src.kind;
+    if (src.isMidi()) {
+        copy->midi = std::make_unique<MidiTrack>();
+        copy->midi->setInstances(src.midi->instances());
+    }
+    copy->track->setClips(src.track->clips());
+    copy->setGain(src.getGain());
+    copy->setPan(src.getPan());
+    copy->setMute(src.isMuted());
+    for (std::size_t i = 0; i < kMaxSendsPerTrack; ++i) {
+        const SendSlot& from = src.sends[i];
+        copy->sends[i].configure(from.busIndex.load(std::memory_order_acquire),
+                                 from.level.load(std::memory_order_acquire),
+                                 from.enabled.load(std::memory_order_acquire),
+                                 from.preFader.load(std::memory_order_acquire));
+    }
+
+    tracks_[count] = std::move(copy);
+    trackCount_.store(count + 1, std::memory_order_release);   // publish
+    return *tracks_[count];
+}
+
 MidiCollectResult Mixer::collectMidiEvents(
     MidiPatternStore& patterns,
     const Transport& transport,

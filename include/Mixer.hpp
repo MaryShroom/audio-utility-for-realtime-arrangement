@@ -211,6 +211,13 @@ public:
     MixerTrack& addTrack(std::string name = "Track");
     // Same as addTrack, but the track holds MIDI clips (see MidiTrack).
     MixerTrack& addMidiTrack(std::string name = "MIDI");
+    // A copy of a track, added at the end: same name plus the given suffix, clips, gain, pan,
+    // mute and sends. Not solo, and not a hosted plugin (an instance cannot be shared). Audio
+    // clips point at the same sample data; MIDI clips use the same patterns. The copy is built
+    // completely before it is published, so the audio thread never sees it half done.
+    // Control (UI) thread only. Throws std::out_of_range for a bad or removed index,
+    // std::length_error when the mixer is full.
+    MixerTrack& duplicateTrack(std::size_t index, const std::string& nameSuffix = " copy");
     void clearTracks();
 
     // Audio thread. Gathers the NoteOn / NoteOff events of every audible MIDI track for the

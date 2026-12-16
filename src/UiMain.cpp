@@ -408,12 +408,12 @@ int main() {
         const bool haveSelTrack = timelineState.selTrack >= 0 &&
             static_cast<std::size_t>(timelineState.selTrack) < mixer.trackCount() &&
             !mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).isRemoved();
-        // Duplicate, Rename and Colour are filled in by the next steps, so they stay greyed for now.
+        // Rename and Colour are filled in by the next steps, so they stay greyed for now.
         const std::array<aura::ui::PopupMenuItem, 6> trackMenuItems{{
             {"Add audio track", !trackMenuFull},
             {"Add MIDI track", !trackMenuFull},
             {"Remove selected", haveSelTrack},
-            {"Duplicate", false},
+            {"Duplicate", haveSelTrack && !trackMenuFull},
             {"Rename", false},
             {"Colour", false},
         }};
@@ -454,6 +454,15 @@ int main() {
             else if (rollTarget.track > static_cast<int>(idx)) --rollTarget.track;
             // Undo commands point at tracks that may be gone.
             undoStack.clear();
+        } else if (trackChoice == 3 && haveSelTrack && !trackMenuFull) {
+            try {
+                mixer.duplicateTrack(static_cast<std::size_t>(timelineState.selTrack));
+                timelineState.selTrack = static_cast<int>(mixer.trackCount()) - 1;   // the copy
+                timelineState.selClip = -1;
+                timelineState.targetScrollY = 1.0e9f;   // glide to it
+            } catch (const std::exception& e) {
+                std::cerr << "Could not duplicate track: " << e.what() << '\n';
+            }
         } else if (trackChoice >= 0 && trackChoice <= 1 && !trackMenuFull) {
             const std::size_t n = mixer.trackCount() + 1;
             try {
