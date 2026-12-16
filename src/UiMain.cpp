@@ -9,6 +9,7 @@
 #include "Metronome.hpp"
 #include "UndoStack.hpp"
 #include "ClipCommands.hpp"
+#include "TrackCommands.hpp"
 
 #include "ui/Layout2D.hpp"
 #include "ui/UiRenderer.hpp"
@@ -475,6 +476,42 @@ int main() {
             }
         };
 
+        // Everything in the UI that points at a track by its number or is in the middle of a mouse or
+        // keyboard action on one. Used when the track list changes.
+        const auto clearTrackEditing = [&]() {
+            timelineState.selClip = -1;
+            timelineState.hoverTrack = -1;
+            timelineState.hoverClip = -1;
+            timelineState.drag = aura::ui::TimelineState::Drag::None;
+            timelineState.dragSrcTrack = -1;
+            timelineState.dragSrcClip = -1;
+            timelineState.dragCurTrack = -1;
+            timelineState.dragBefore.clear();
+            timelineState.midiBefore.clear();
+            timelineState.dragLists.clear();
+            timelineState.dragChanged = false;
+            timelineState.openRollTrack = -1;
+            timelineState.openRollClip = -1;
+            timelineState.renameRequest = -1;
+            timelineState.renameTrack = -1;
+            window.setTextInput(false);
+            mixerState.drag = aura::ui::MixerState::Drag::None;
+            mixerState.activeTrack = 0;
+        };
+        // Called when "add track" is done, undone or redone.
+        const auto trackListChanged = [&](std::size_t index, bool added) {
+            clearTrackEditing();
+            if (added) {
+                timelineState.selTrack = static_cast<int>(index);   // the new track
+                timelineState.targetScrollY = 1.0e9f;               // update() clamps it: glide to it
+            } else {
+                if (timelineState.selTrack == static_cast<int>(index)) {
+                    timelineState.selTrack = index == 0 ? -1 : static_cast<int>(index) - 1;
+                }
+                if (rollTarget.track == static_cast<int>(index)) rollTarget = RollTarget{};
+            }
+        };
+
         bool removeNow = false;
         if (trackMenuPage == TrackMenuPage::Colours && trackChoice >= 0) {
             // A colour was picked.
@@ -501,27 +538,34 @@ int main() {
         } else if (trackMenuPage == TrackMenuPage::Main && trackChoice == kDuplicate &&
                    haveSelTrack && !trackMenuFull) {
             try {
-                MixerTrack& copy = mixer.duplicateTrack(static_cast<std::size_t>(timelineState.selTrack));
-                if (copy.isMidi()) {
-                    // The copy gets its own notes (like Ctrl+D on a clip).
-                    std::vector<MidiClipInstance> insts = copy.midi->instances();
-                    patternStore.giveOwnPatterns(insts);
-                    copy.midi->setInstances(std::move(insts));
-                }
-                timelineState.selTrack = static_cast<int>(mixer.trackCount()) - 1;   // the copy
-                timelineState.selClip = -1;
-                timelineState.targetScrollY = 1.0e9f;   // glide to it
+                const auto source = static_cast<std::size_t>(timelineState.selTrack);
+                undoStack.execute(std::make_unique<AddTrackCommand>(
+                    mixer, engine,
+                    [&mixer, &patternStore, source]() -> MixerTrack& {
+                        MixerTrack& copy = mixer.duplicateTrack(source);
+                        if (copy.isMidi()) {
+                            // The copy gets its own notes (like Ctrl+D on a clip).
+                            std::vector<MidiClipInstance> insts = copy.midi->instances();
+                            patternStore.giveOwnPatterns(insts);
+                            copy.midi->setInstances(std::move(insts));
+                        }
+                        return copy;
+                    },
+                    "Duplicate Track", trackListChanged));
             } catch (const std::exception& e) {
                 std::cerr << "Could not duplicate track: " << e.what() << '\n';
             }
         } else if (trackMenuPage == TrackMenuPage::Main && !trackMenuFull &&
                    (trackChoice == kAddAudio || trackChoice == kAddMidi)) {
             try {
-                if (trackChoice == kAddAudio) mixer.addTrack(freeTrackName("Track "));
-                else mixer.addMidiTrack(freeTrackName("MIDI "));
-                timelineState.selTrack = static_cast<int>(mixer.trackCount()) - 1;   // the new track
-                timelineState.selClip = -1;
-                timelineState.targetScrollY = 1.0e9f;   // update() clamps it: glide to the new track
+                const bool midi = (trackChoice == kAddMidi);
+                std::string name = freeTrackName(midi ? "MIDI " : "Track ");
+                undoStack.execute(std::make_unique<AddTrackCommand>(
+                    mixer, engine,
+                    [&mixer, midi, name = std::move(name)]() -> MixerTrack& {
+                        return midi ? mixer.addMidiTrack(name) : mixer.addTrack(name);
+                    },
+                    midi ? "Add MIDI Track" : "Add Track", trackListChanged));
             } catch (const std::exception& e) {
                 std::cerr << "Could not add track: " << e.what() << '\n';
             }
@@ -539,24 +583,7 @@ int main() {
             // pointed at the old numbering.
             const std::size_t left = mixer.trackCount();
             timelineState.selTrack = left == 0 ? -1 : static_cast<int>(std::min(idx, left - 1));
-            timelineState.selClip = -1;
-            timelineState.hoverTrack = -1;
-            timelineState.hoverClip = -1;
-            timelineState.drag = aura::ui::TimelineState::Drag::None;
-            timelineState.dragSrcTrack = -1;
-            timelineState.dragSrcClip = -1;
-            timelineState.dragCurTrack = -1;
-            timelineState.dragBefore.clear();
-            timelineState.midiBefore.clear();
-            timelineState.dragLists.clear();
-            timelineState.dragChanged = false;
-            timelineState.openRollTrack = -1;
-            timelineState.openRollClip = -1;
-            timelineState.renameRequest = -1;
-            timelineState.renameTrack = -1;
-            window.setTextInput(false);
-            mixerState.drag = aura::ui::MixerState::Drag::None;
-            mixerState.activeTrack = 0;
+            clearTrackEditing();
             // The piano roll follows its track, or closes if that track is the one that went.
             if (rollTarget.track == static_cast<int>(idx)) rollTarget = RollTarget{};
             else if (rollTarget.track > static_cast<int>(idx)) --rollTarget.track;
@@ -633,6 +660,17 @@ int main() {
             timelineState, timelineMouse, dtSec, layout.timeline, transport,
             engine.sampleRate(), mixer.trackCount(), &mixer, &undoStack, &patternStore
         );
+
+        // Ctrl+Z / Ctrl+Shift+Z, asked for by the timeline. Done here, not inside update(), because
+        // an undo can add or take out a whole track.
+        if (timelineState.undoRequested) {
+            if (undoStack.undo()) timelineState.selClip = -1;
+            timelineState.undoRequested = false;
+        }
+        if (timelineState.redoRequested) {
+            if (undoStack.redo()) timelineState.selClip = -1;
+            timelineState.redoRequested = false;
+        }
 
         // "Make Unique" on the clip the piano roll shows: keep showing that clip, now on its own notes.
         if (timelineState.madeUniqueTrack >= 0) {

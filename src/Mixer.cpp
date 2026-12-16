@@ -166,6 +166,23 @@ MixerTrack& Mixer::duplicateTrack(std::size_t index, const std::string& nameSuff
     return *tracks_[count];
 }
 
+std::unique_ptr<MixerTrack> Mixer::detachLastTrack() {
+    const std::size_t count = trackCount_.load(std::memory_order_relaxed);   // single writer
+    if (count == 0) return nullptr;
+    trackCount_.store(count - 1, std::memory_order_release);
+    return std::move(tracks_[count - 1]);
+}
+
+MixerTrack& Mixer::attachTrack(std::unique_ptr<MixerTrack> track) {
+    const std::size_t index = trackCount_.load(std::memory_order_relaxed);   // single writer
+    if (index >= kMaxTracks) throw std::length_error("Mixer: track limit reached");
+    if (!track) throw std::invalid_argument("Mixer::attachTrack");
+    track->meter.reset();                                                    // no stale level from before
+    tracks_[index] = std::move(track);
+    trackCount_.store(index + 1, std::memory_order_release);                  // then publish
+    return *tracks_[index];
+}
+
 MidiCollectResult Mixer::collectMidiEvents(
     MidiPatternStore& patterns,
     const Transport& transport,

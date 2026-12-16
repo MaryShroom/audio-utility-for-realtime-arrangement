@@ -58,6 +58,10 @@ namespace aura::ui {
         float menuX{0.0f};
         float menuY{0.0f};
 
+        // Ctrl+Z / Ctrl+Shift+Z pressed. UiMain runs the undo / redo after update() and clears these.
+        bool undoRequested{false};
+        bool redoRequested{false};
+
         // Renaming a track in place. renameRequest is set by a double-click on a track name (UiMain
         // starts the edit and sets it back to -1). renameTrack is the track being edited (-1 = none);
         // the text and cursor (a byte offset) are what the box shows. renameCommit is set when the

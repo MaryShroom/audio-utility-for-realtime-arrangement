@@ -219,6 +219,12 @@ public:
     // Control (UI) thread only. Throws std::out_of_range for a bad or removed index,
     // std::length_error when the mixer is full.
     MixerTrack& duplicateTrack(std::size_t index, const std::string& nameSuffix = " copy");
+    // Hands a track over to the caller / takes it back (for undoing and redoing "add track").
+    // detachLastTrack() must only be called while the audio engine is stopped: it frees the slot
+    // the audio thread may be reading. attachTrack() is safe at any time, like addTrack().
+    // Control (UI) thread only. attachTrack() throws std::length_error when the mixer is full.
+    [[nodiscard]] std::unique_ptr<MixerTrack> detachLastTrack();
+    MixerTrack& attachTrack(std::unique_ptr<MixerTrack> track);
     void clearTracks();
 
     // Audio thread. Gathers the NoteOn / NoteOff events of every audible MIDI track for the

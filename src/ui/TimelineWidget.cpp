@@ -910,8 +910,10 @@ void TimelineWidget::update(
     // ---- Keyboard: undo / redo, delete, split, duplicate (UiMain only passes these when the
     // mouse is over the timeline, except undo / redo). ----
     if (s.drag == Drag::None && undo != nullptr) {
-        if (m.undoPressed && undo->undo()) { s.selClip = -1; }
-        if (m.redoPressed && undo->redo()) { s.selClip = -1; }
+        // Undo / redo can add or take out whole tracks, which must not happen in the middle of this
+        // update (the track count was read above), so UiMain does it right after.
+        if (m.undoPressed) s.undoRequested = true;
+        if (m.redoPressed) s.redoRequested = true;
     }
     if (s.drag == Drag::None && mixer != nullptr) {
         const auto commit = [&](std::size_t ti, std::vector<AudioClip> before, std::vector<AudioClip> after, const char* label) {
