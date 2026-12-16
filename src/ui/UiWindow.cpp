@@ -154,8 +154,15 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     break;
                 case SDL_TEXTINPUT:
                     if (textInputOn_) {
-                        const std::size_t used = std::strlen(mouse_.text);
-                        std::strncat(mouse_.text, ev.text.text, sizeof(mouse_.text) - 1 - used);
+                        const std::size_t cap = sizeof(mouse_.text) - 1;
+                        std::size_t used = 0;
+                        while (used < cap && mouse_.text[used] != '\0') {
+                            ++used;
+                        }
+                        const std::size_t avail = cap - used;
+                        if (avail > 0) {
+                            std::strncat(mouse_.text, ev.text.text, avail);
+                        }
                     }
                     break;
                 case SDL_KEYDOWN:
@@ -173,10 +180,6 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                             default: break;
                         }
                     }
-                    if (ev.key.repeat == 0 &&
-                        (ev.key.keysym.sym == SDLK_DELETE || ev.key.keysym.sym == SDLK_BACKSPACE)) {
-                        mouse_.deletePressed = true;
-                    }
                     if (ev.key.repeat == 0) {
                         if (ev.key.keysym.sym == SDLK_F1) mouse_.toggleLeftPressed = true;
                         if (ev.key.keysym.sym == SDLK_F2) mouse_.toggleBottomPressed = true;
@@ -185,36 +188,42 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_ESCAPE) {
                         mouse_.deselectPressed = true;
                     }
-                    if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_s && (ev.key.keysym.mod & KMOD_CTRL) == 0) {
-                        mouse_.splitPressed = true;   // S
-                    }
-                    if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_u && (ev.key.keysym.mod & KMOD_CTRL) == 0) {
-                        mouse_.makeUniquePressed = true;   // U
-                    }
-                    if ((ev.key.keysym.mod & KMOD_CTRL) != 0) {   // these repeat while held
-                        const auto k = ev.key.keysym.sym;
-                        if (k == SDLK_EQUALS || k == SDLK_PLUS || k == SDLK_KP_PLUS) mouse_.zoomInPressed = true;
-                        if (k == SDLK_MINUS || k == SDLK_KP_MINUS) mouse_.zoomOutPressed = true;
-                        if (ev.key.repeat == 0 && (k == SDLK_0 || k == SDLK_KP_0)) mouse_.zoomResetPressed = true;
-                    }
-                    if (ev.key.repeat == 0 && (ev.key.keysym.mod & KMOD_CTRL) != 0) {
-                        const bool shift = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
+                    if (!textInputOn_) {
+                        if (ev.key.repeat == 0 &&
+                            (ev.key.keysym.sym == SDLK_DELETE || ev.key.keysym.sym == SDLK_BACKSPACE)) {
+                            mouse_.deletePressed = true;
+                        }
+                        if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_s && (ev.key.keysym.mod & KMOD_CTRL) == 0) {
+                            mouse_.splitPressed = true;   // S
+                        }
+                        if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_u && (ev.key.keysym.mod & KMOD_CTRL) == 0) {
+                            mouse_.makeUniquePressed = true;   // U
+                        }
+                        if ((ev.key.keysym.mod & KMOD_CTRL) != 0) {   // these repeat while held
+                            const auto k = ev.key.keysym.sym;
+                            if (k == SDLK_EQUALS || k == SDLK_PLUS || k == SDLK_KP_PLUS) mouse_.zoomInPressed = true;
+                            if (k == SDLK_MINUS || k == SDLK_KP_MINUS) mouse_.zoomOutPressed = true;
+                            if (ev.key.repeat == 0 && (k == SDLK_0 || k == SDLK_KP_0)) mouse_.zoomResetPressed = true;
+                        }
+                        if (ev.key.repeat == 0 && (ev.key.keysym.mod & KMOD_CTRL) != 0) {
+                            const bool shift = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
 
-                        if (ev.key.keysym.sym == SDLK_z) {
-                            if (shift) mouse_.redoPressed = true;     // Ctrl+Shift+Z
-                            else mouse_.undoPressed = true;           // Ctrl+Z
-                        }
-                        if (ev.key.keysym.sym == SDLK_y) mouse_.redoPressed = true;        // Ctrl+Y
-                        if (ev.key.keysym.sym == SDLK_d) {
-                            if (shift) mouse_.duplicateSharedPressed = true;   // Ctrl+Shift+D
-                            else mouse_.duplicatePressed = true;               // Ctrl+D
-                        }
-                        if (ev.key.keysym.sym == SDLK_c) mouse_.copyPressed = true;
-                        if (ev.key.keysym.sym == SDLK_x) mouse_.cutPressed = true;
-                        if (ev.key.keysym.sym == SDLK_v) mouse_.pastePressed = true;
-                        if (ev.key.keysym.sym == SDLK_a) {
-                            if (shift) mouse_.deselectPressed = true;   // Ctrl+Shift+A
-                            else mouse_.selectAllPressed = true;        // Ctrl+A
+                            if (ev.key.keysym.sym == SDLK_z) {
+                                if (shift) mouse_.redoPressed = true;     // Ctrl+Shift+Z
+                                else mouse_.undoPressed = true;           // Ctrl+Z
+                            }
+                            if (ev.key.keysym.sym == SDLK_y) mouse_.redoPressed = true;        // Ctrl+Y
+                            if (ev.key.keysym.sym == SDLK_d) {
+                                if (shift) mouse_.duplicateSharedPressed = true;   // Ctrl+Shift+D
+                                else mouse_.duplicatePressed = true;               // Ctrl+D
+                            }
+                            if (ev.key.keysym.sym == SDLK_c) mouse_.copyPressed = true;
+                            if (ev.key.keysym.sym == SDLK_x) mouse_.cutPressed = true;
+                            if (ev.key.keysym.sym == SDLK_v) mouse_.pastePressed = true;
+                            if (ev.key.keysym.sym == SDLK_a) {
+                                if (shift) mouse_.deselectPressed = true;   // Ctrl+Shift+A
+                                else mouse_.selectAllPressed = true;        // Ctrl+A
+                            }
                         }
                     }
                     break;

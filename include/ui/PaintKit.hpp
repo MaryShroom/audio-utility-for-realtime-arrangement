@@ -76,10 +76,12 @@ struct TextPainter {
     std::vector<GlyphQuadPx>& scratch;
 
     void text(const char* s, float x, float top, const RectPx& clip, ColorRgb c) const noexcept {
+        if (!font.isValid() || !s || s[0] == '\0') return;
         emitTextPx(paint.batch, font, s, x, top + font.ascent(), paint.vw, paint.vh, c.r, c.g, c.b, scratch, &clip);
     }
 
     void centred(const char* s, RectPx area, const RectPx& clip, ColorRgb c) const noexcept {
+        if (!font.isValid() || !s || s[0] == '\0') return;
         const float w = font.measureTextWidth(s);
         const float lineH = font.ascent() - font.descent();
         text(s, std::floor(area.x + (area.w - w) / 2.0f), std::floor(area.y + (area.h - lineH) / 2.0f), clip, c);

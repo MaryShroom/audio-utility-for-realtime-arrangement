@@ -195,6 +195,8 @@ void QuadBatch::addQuad(
         return;
     }
 
+    if (activeTexture_ != 0 && vertexCount_ > 0) flush();
+
     const float cov = sanitizeCoverage(coverage);
     recordCoverage(cov, hasFractionalCoverage_);
 
@@ -231,6 +233,8 @@ void QuadBatch::addTriangle(
     if (vertexCount_ + kVerticesPerTriangle > kMaxVertices) {
         return;
     }
+
+    if (activeTexture_ != 0 && vertexCount_ > 0) flush();
 
     const float cov = sanitizeCoverage(coverage);
     recordCoverage(cov, hasFractionalCoverage_);

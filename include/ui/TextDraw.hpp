@@ -43,21 +43,22 @@ inline void emitTextPx(
         float u1 = q.u1;
         float v1 = q.v1;
 
+        // Guard zero dimensions before computing UV scale in emitTextPx:
         if (clip != nullptr) {
-            if (rect.w <= 0.0f || rect.h <= 0.0f) continue;
-            const float x0 = std::max(rect.x, clip->x);
-            const float y0 = std::max(rect.y, clip->y);
-            const float x1 = std::min(rect.x + rect.w, clip->x + clip->w);
-            const float y1 = std::min(rect.y + rect.h, clip->y + clip->h);
+            if (q.rect.w <= 0.0f || q.rect.h <= 0.0f) continue;
+            const float x0 = std::max(q.rect.x, clip->x);
+            const float y0 = std::max(q.rect.y, clip->y);
+            const float x1 = std::min(q.rect.x + q.rect.w, clip->x + clip->w);
+            const float y1 = std::min(q.rect.y + q.rect.h, clip->y + clip->h);
             if (x1 <= x0 || y1 <= y0) continue;
 
             // Cut the letter's picture (UV) by the same amount as its rectangle.
-            const float du = (q.u1 - q.u0) / rect.w;
-            const float dv = (q.v1 - q.v0) / rect.h;
-            u0 = q.u0 + (x0 - rect.x) * du;
-            u1 = q.u0 + (x1 - rect.x) * du;
-            v0 = q.v0 + (y0 - rect.y) * dv;
-            v1 = q.v0 + (y1 - rect.y) * dv;
+            const float du = (q.u1 - q.u0) / q.rect.w;
+            const float dv = (q.v1 - q.v0) / q.rect.h;
+            u0 = q.u0 + (x0 - q.rect.x) * du;
+            u1 = q.u0 + (x1 - q.rect.x) * du;
+            v0 = q.v0 + (y0 - q.rect.y) * dv;
+            v1 = q.v0 + (y1 - q.rect.y) * dv;
             rect = RectPx{x0, y0, x1 - x0, y1 - y0};
         }
 

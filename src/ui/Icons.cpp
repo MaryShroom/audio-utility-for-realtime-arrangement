@@ -135,9 +135,12 @@ namespace aura::ui {
         if (!isValidSlot(slot, viewportW, viewportH)) return;
 
         const float h = glyphSize(slot);
-        const float w = std::round(h * 0.86f);
-        // A triangle's weight sits left of its box, so nudge it right to look centred.
-        const float left = std::round(slot.x + (slot.w - w) * 0.5f + w * 0.1f);
+        const float w = std::min(std::round(h * 0.86f), std::max(1.0f, slot.w - 2.0f));
+        // A triangle's weight sits left of its box, so nudge it right to look centred,
+        // while keeping the glyph inside the slot.
+        const float idealLeft = std::round(slot.x + (slot.w - w) * 0.5f + w * 0.1f);
+        const float maxLeft = slot.x + slot.w - w;
+        const float left = std::clamp(idealLeft, slot.x, std::max(slot.x, maxLeft));
         const float top = std::round(slot.y + (slot.h - h) * 0.5f);
 
         emitSoftTriangle(
@@ -203,12 +206,20 @@ namespace aura::ui {
         // Tapered body, drawn as an outline so it matches the rest of the line-art UI.
         strokePx(batch, tl, bl, kLine, 0.5f, 0.5f, clip, viewportW, viewportH, style);
         strokePx(batch, tr, br, kLine, 0.5f, 0.5f, clip, viewportW, viewportH, style);
-        // The foot is axis-aligned, so draw it as a hard 2 px bar instead of a soft line.
+
+        // The foot is axis-aligned, so draw it as a hard 2 px bar instead of a soft line,
+        // clipped to `clip`.
         const float footY = std::round(bottom) - 1.0f;
         const float footL = std::round(bl.x) - 1.0f;
         const float footR = std::round(br.x) + 1.0f;
-        addRectPx(batch, RectPx{footL, footY, footR - footL, 2.0f}, viewportW, viewportH,
-                  style.r, style.g, style.b);
+        const float fx0 = std::max(footL, clip.x);
+        const float fy0 = std::max(footY, clip.y);
+        const float fx1 = std::min(footR, clip.x + clip.w);
+        const float fy1 = std::min(footY + 2.0f, clip.y + clip.h);
+        if (fx1 > fx0 && fy1 > fy0) {
+            addRectPx(batch, RectPx{fx0, fy0, fx1 - fx0, fy1 - fy0}, viewportW, viewportH,
+                      style.r, style.g, style.b);
+        }
 
         // Pendulum: pivots near the base and pokes out above the top.
         // The arm stays inside the body even when tilted, so the outline never gets crossed.

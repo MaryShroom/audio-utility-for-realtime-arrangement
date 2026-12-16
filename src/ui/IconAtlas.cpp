@@ -218,7 +218,8 @@ bool IconAtlas::build(int iconPixelSize) noexcept {
     const int atlasW = cols * cellSize;
     const int atlasH = rows * cellSize;
 
-    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(atlasW * atlasH), 0);
+    const std::size_t atlasPixels = static_cast<std::size_t>(atlasW) * static_cast<std::size_t>(atlasH);
+    std::vector<std::uint8_t> pixels(atlasPixels, 0);
 
     for (std::size_t i = 0; i < kIconCount; ++i) {
         const auto id = static_cast<IconId>(i);
