@@ -122,7 +122,9 @@ public:
         void* cookie = nullptr
     ) noexcept;
 
-    void clearQueuedParamValues() noexcept { queuedParamCount_ = 0; }
+    void clearQueuedParamValues() noexcept {
+        queuedParamCount_.store(0u, std::memory_order_release);
+    }
 
     // Zero-allocation audio-thread processing for stereo buffers with optional MIDI,
     // parameter events, and Transport.
@@ -191,7 +193,7 @@ private:
     std::array<BlockEventRef, kMaxBlockTotalEvents> orderedBlockEvents_{};
     std::uint32_t blockNoteEventCount_{0};
     std::uint32_t blockParamEventCount_{0};
-    std::uint32_t queuedParamCount_{0};
+    std::atomic<std::uint32_t> queuedParamCount_{0};
     std::uint32_t orderedBlockEventCount_{0};
     clap_input_events_t inEvents_{};
     clap_output_events_t outEvents_{};

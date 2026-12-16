@@ -16,6 +16,7 @@ struct OfflineRenderConfig {
     unsigned int sampleRate{48000};
     std::size_t periodFrames{512};
     std::size_t totalFrames{0};
+    std::size_t tailFrames{0};
     bool renderTracks{true};
     bool renderSynth{true};
     bool renderMetronome{false};

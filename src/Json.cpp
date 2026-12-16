@@ -130,31 +130,64 @@ private:
                     case 'r':  out.push_back('\r'); break;
                     case 't':  out.push_back('\t'); break;
                     case 'u': {
-                        if (pos_ + 4 > src_.size()) {
-                            setError("Incomplete \\u escape sequence");
-                            return std::nullopt;
-                        }
-                        unsigned int code = 0;
-                        for (int i = 0; i < 4; ++i) {
-                            const char hex = advance();
-                            code <<= 4;
-                            if (hex >= '0' && hex <= '9') code |= static_cast<unsigned int>(hex - '0');
-                            else if (hex >= 'a' && hex <= 'f') code |= static_cast<unsigned int>(hex - 'a' + 10);
-                            else if (hex >= 'A' && hex <= 'F') code |= static_cast<unsigned int>(hex - 'A' + 10);
-                            else {
-                                setError("Invalid hex digit in \\u escape");
+                        auto parseHex4 = [&]() -> std::optional<unsigned int> {
+                            if (pos_ + 4 > src_.size()) {
+                                setError("Incomplete \\u escape sequence");
                                 return std::nullopt;
                             }
+                            unsigned int val = 0;
+                            for (int i = 0; i < 4; ++i) {
+                                const char hex = advance();
+                                val <<= 4;
+                                if (hex >= '0' && hex <= '9') val |= static_cast<unsigned int>(hex - '0');
+                                else if (hex >= 'a' && hex <= 'f') val |= static_cast<unsigned int>(hex - 'a' + 10);
+                                else if (hex >= 'A' && hex <= 'F') val |= static_cast<unsigned int>(hex - 'A' + 10);
+                                else {
+                                    setError("Invalid hex digit in \\u escape");
+                                    return std::nullopt;
+                                }
+                            }
+                            return val;
+                        };
+
+                        const auto hiOpt = parseHex4();
+                        if (!hiOpt) return std::nullopt;
+                        unsigned int code = *hiOpt;
+
+                        if (code >= 0xD800u && code <= 0xDBFFu) {
+                            if (pos_ + 2 > src_.size() || src_[pos_] != '\\' || src_[pos_ + 1] != 'u') {
+                                setError("Missing low surrogate after high surrogate");
+                                return std::nullopt;
+                            }
+                            advance(); // '\\'
+                            advance(); // 'u'
+                            const auto loOpt = parseHex4();
+                            if (!loOpt) return std::nullopt;
+                            const unsigned int lo = *loOpt;
+                            if (lo < 0xDC00u || lo > 0xDFFFu) {
+                                setError("Invalid low surrogate in \\u escape");
+                                return std::nullopt;
+                            }
+                            code = 0x10000u + (((code - 0xD800u) << 10) | (lo - 0xDC00u));
+                        } else if (code >= 0xDC00u && code <= 0xDFFFu) {
+                            setError("Unexpected lone low surrogate in \\u escape");
+                            return std::nullopt;
                         }
-                        if (code <= 0x7F) {
+
+                        if (code <= 0x7Fu) {
                             out.push_back(static_cast<char>(code));
-                        } else if (code <= 0x7FF) {
-                            out.push_back(static_cast<char>(0xC0 | ((code >> 6) & 0x1F)));
-                            out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+                        } else if (code <= 0x7FFu) {
+                            out.push_back(static_cast<char>(0xC0u | ((code >> 6) & 0x1Fu)));
+                            out.push_back(static_cast<char>(0x80u | (code & 0x3Fu)));
+                        } else if (code <= 0xFFFFu) {
+                            out.push_back(static_cast<char>(0xE0u | ((code >> 12) & 0x0Fu)));
+                            out.push_back(static_cast<char>(0x80u | ((code >> 6) & 0x3Fu)));
+                            out.push_back(static_cast<char>(0x80u | (code & 0x3Fu)));
                         } else {
-                            out.push_back(static_cast<char>(0xE0 | ((code >> 12) & 0x0F)));
-                            out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
-                            out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+                            out.push_back(static_cast<char>(0xF0u | ((code >> 18) & 0x07u)));
+                            out.push_back(static_cast<char>(0x80u | ((code >> 12) & 0x3Fu)));
+                            out.push_back(static_cast<char>(0x80u | ((code >> 6) & 0x3Fu)));
+                            out.push_back(static_cast<char>(0x80u | (code & 0x3Fu)));
                         }
                         break;
                     }

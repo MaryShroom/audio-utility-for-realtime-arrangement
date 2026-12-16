@@ -14,11 +14,16 @@ void UndoStack::setMaxDepth(std::size_t maxDepth) noexcept {
 void UndoStack::trimUndoDepth() noexcept {
     if (maxDepth_ == 0) {
         undoStack_.clear();
+        redoStack_.clear();
         return;
     }
     if (undoStack_.size() > maxDepth_) {
         const std::size_t excess = undoStack_.size() - maxDepth_;
         undoStack_.erase(undoStack_.begin(), undoStack_.begin() + static_cast<std::ptrdiff_t>(excess));
+    }
+    if (redoStack_.size() > maxDepth_) {
+        const std::size_t excess = redoStack_.size() - maxDepth_;
+        redoStack_.erase(redoStack_.begin(), redoStack_.begin() + static_cast<std::ptrdiff_t>(excess));
     }
 }
 
@@ -50,6 +55,7 @@ bool UndoStack::undo() {
     undoStack_.pop_back();
     cmd->undo();
     redoStack_.push_back(std::move(cmd));
+    trimUndoDepth();
     return true;
 }
 

@@ -131,7 +131,7 @@ ClapPluginInstance::ClapPluginInstance(ClapPluginInstance&& other) noexcept
       orderedBlockEvents_(other.orderedBlockEvents_),
       blockNoteEventCount_(std::exchange(other.blockNoteEventCount_, 0u)),
       blockParamEventCount_(std::exchange(other.blockParamEventCount_, 0u)),
-      queuedParamCount_(std::exchange(other.queuedParamCount_, 0u)),
+      queuedParamCount_(other.queuedParamCount_.exchange(0u, std::memory_order_acq_rel)),
       orderedBlockEventCount_(std::exchange(other.orderedBlockEventCount_, 0u)),
       inEvents_(other.inEvents_),
       outEvents_(other.outEvents_) {
@@ -169,7 +169,10 @@ ClapPluginInstance& ClapPluginInstance::operator=(ClapPluginInstance&& other) no
         orderedBlockEvents_ = other.orderedBlockEvents_;
         blockNoteEventCount_ = std::exchange(other.blockNoteEventCount_, 0u);
         blockParamEventCount_ = std::exchange(other.blockParamEventCount_, 0u);
-        queuedParamCount_ = std::exchange(other.queuedParamCount_, 0u);
+        queuedParamCount_.store(
+            other.queuedParamCount_.exchange(0u, std::memory_order_acq_rel),
+            std::memory_order_release
+        );
         orderedBlockEventCount_ = std::exchange(other.orderedBlockEventCount_, 0u);
         inEvents_ = other.inEvents_;
         outEvents_ = other.outEvents_;
@@ -195,7 +198,12 @@ void ClapPluginInstance::release() noexcept {
     }
     latencyExt_ = nullptr;
     factory_ = nullptr;
-    entry_ = nullptr;
+    if (entry_) {
+        if (entry_->deinit) {
+            entry_->deinit();
+        }
+        entry_ = nullptr;
+    }
     if (dlHandle_) {
         dlclose(dlHandle_);
         dlHandle_ = nullptr;
@@ -287,12 +295,10 @@ bool ClapPluginInstance::queueParamValue(
     std::uint32_t sampleOffset,
     void* cookie
 ) noexcept {
-    if (queuedParamCount_ >= kMaxBlockParamEvents) {
-        return false;
-    }
-    if (!std::isfinite(value)) {
-        return false;
-    }
+    if (!std::isfinite(value)) return false;
+
+    const std::uint32_t idx = queuedParamCount_.load(std::memory_order_acquire);
+    if (idx >= kMaxBlockParamEvents) return false;
 
     clap_event_param_value_t ev{};
     ev.header.size = sizeof(clap_event_param_value_t);
@@ -308,7 +314,8 @@ bool ClapPluginInstance::queueParamValue(
     ev.key = -1;
     ev.value = value;
 
-    blockParamEvents_[queuedParamCount_++] = ev;
+    blockParamEvents_[idx] = ev;
+    queuedParamCount_.store(idx + 1u, std::memory_order_release);
     return true;
 }
 
@@ -322,12 +329,12 @@ bool ClapPluginInstance::processStereo(
     std::span<const ClapParamEvent> paramEvents
 ) noexcept {
     if (!plugin_ || !active_ || !plugin_->process) {
-        queuedParamCount_ = 0;
+        queuedParamCount_.store(0u, std::memory_order_release);
         return false;
     }
     const std::size_t n = std::min(left.size(), right.size());
     if (n == 0) {
-        queuedParamCount_ = 0;
+        queuedParamCount_.store(0u, std::memory_order_release);
         return true;
     }
 
@@ -372,7 +379,8 @@ bool ClapPluginInstance::processStereo(
     }
 
     // Clamp any queued parameter events to the current block size
-    std::uint32_t paramCount = std::min<std::uint32_t>(queuedParamCount_, kMaxBlockParamEvents);
+    const std::uint32_t rawQueued = queuedParamCount_.load(std::memory_order_acquire);
+    std::uint32_t paramCount = std::min<std::uint32_t>(rawQueued, kMaxBlockParamEvents);
     for (std::uint32_t i = 0; i < paramCount; ++i) {
         const std::uint32_t clampedTime = std::min<std::uint32_t>(
             blockParamEvents_[i].header.time,
@@ -387,6 +395,7 @@ bool ClapPluginInstance::processStereo(
             };
         }
     }
+    queuedParamCount_.store(0u, std::memory_order_release);
 
     // Append explicit per-block parameter events
     for (const ClapParamEvent& pev : paramEvents) {
@@ -420,7 +429,6 @@ bool ClapPluginInstance::processStereo(
     }
 
     blockParamEventCount_ = paramCount;
-    queuedParamCount_ = 0;
 
     // CLAP requires input events to be sorted by header.time
     std::stable_sort(

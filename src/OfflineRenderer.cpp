@@ -8,6 +8,8 @@
 #include <array>
 #include <span>
 #include <vector>
+#include <cmath>
+#include <limits>
 
 namespace {
 
@@ -30,31 +32,35 @@ void applySessionAutomationForFrame(
 }
 
 std::size_t inferSessionTotalFrames(const ProjectSession& session, unsigned int sampleRate) noexcept {
+    constexpr std::size_t kMaxSafeFrames = (std::numeric_limits<std::size_t>::max)() / 4;
     std::size_t maxFrames = 0;
 
     for (const auto& track : session.tracks) {
         for (const auto& clip : track.clips) {
-            const std::size_t endFrame = clip.timelineStartFrame + clip.lengthFrames;
-            if (endFrame > maxFrames) {
-                maxFrames = endFrame;
+            if (clip.timelineStartFrame <= kMaxSafeFrames &&
+                clip.lengthFrames <= kMaxSafeFrames - clip.timelineStartFrame) {
+                const std::size_t endFrame = clip.timelineStartFrame + clip.lengthFrames;
+                if (endFrame > maxFrames) maxFrames = endFrame;
             }
         }
         for (const auto& lane : track.automationLanes) {
             for (const auto& pt : lane.points()) {
-                if (pt.frame > maxFrames) {
-                    maxFrames = pt.frame;
-                }
+                if (pt.frame <= kMaxSafeFrames && pt.frame > maxFrames) maxFrames = pt.frame;
             }
         }
     }
 
-    const double bpm = (session.transport.bpm > 0.0) ? session.transport.bpm : 120.0;
+    const double bpm = (std::isfinite(session.transport.bpm) && session.transport.bpm > 0.0)
+        ? session.transport.bpm
+        : 120.0;
     const double secondsPerBeat = 60.0 / bpm;
     for (const auto& mc : session.midiClips) {
         const double endBeat = std::max(0.0, mc.startBeat + mc.lengthBeats);
-        const auto endFrame = static_cast<std::size_t>(endBeat * secondsPerBeat * static_cast<double>(sampleRate));
-        if (endFrame > maxFrames) {
-            maxFrames = endFrame;
+        const double framesD = endBeat * secondsPerBeat * static_cast<double>(sampleRate);
+        if (std::isfinite(framesD) && framesD >= 0.0 &&
+            framesD <= static_cast<double>(kMaxSafeFrames)) {
+            const auto endFrame = static_cast<std::size_t>(framesD);
+            if (endFrame > maxFrames) maxFrames = endFrame;
         }
     }
 
@@ -80,9 +86,15 @@ OfflineRenderResult renderSessionToWav(
         return OfflineRenderResult{.ok = false, .renderedFrames = 0, .error = "Invalid sampleRate or periodFrames"};
     }
 
-    const std::size_t totalFrames = (config.totalFrames > 0)
+    const std::size_t baseFrames = (config.totalFrames > 0)
         ? config.totalFrames
         : inferSessionTotalFrames(session, config.sampleRate);
+
+    constexpr std::size_t kMaxTotal = (std::numeric_limits<std::size_t>::max)() / 2;
+    const std::size_t safeTail = std::min(config.tailFrames, kMaxTotal);
+    const std::size_t totalFrames = (baseFrames <= kMaxTotal - safeTail)
+        ? (baseFrames + safeTail)
+        : kMaxTotal;
 
     if (totalFrames == 0) {
         return OfflineRenderResult{.ok = false, .renderedFrames = 0, .error = "Nothing to render (totalFrames is 0)"};

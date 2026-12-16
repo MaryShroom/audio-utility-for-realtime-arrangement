@@ -19,27 +19,25 @@ public:
     )
         : clips_(clips),
           index_(index),
-          before_(clips.at(index)),
+          valid_(index < clips.size()),
+          before_(valid_ ? clips[index] : AudioClip{}),
           after_(std::move(newClip)),
           label_(std::move(cmdLabel)) {}
 
     [[nodiscard]] std::string label() const override { return label_; }
 
     void execute() override {
-        if (index_ < clips_.size()) {
-            clips_[index_] = after_;
-        }
+        if (valid_ && index_ < clips_.size()) clips_[index_] = after_;
     }
 
     void undo() override {
-        if (index_ < clips_.size()) {
-            clips_[index_] = before_;
-        }
+        if (valid_ && index_ < clips_.size()) clips_[index_] = before_;
     }
 
 private:
     std::vector<AudioClip>& clips_;
     std::size_t index_{0};
+    bool valid_{false};
     AudioClip before_;
     AudioClip after_;
     std::string label_;
@@ -61,8 +59,8 @@ public:
           label_(std::move(cmdLabel)) {}
 
     [[nodiscard]] std::string label() const override { return label_; }
-    void execute() override { track_->setClips(after_); }
-    void undo() override { track_->setClips(before_); }
+    void execute() override { if (track_) track_->setClips(after_); }
+    void undo() override { if (track_) track_->setClips(before_); }
 
 private:
     AudioTrack* track_;
@@ -84,8 +82,8 @@ public:
         : entries_(std::move(entries)), label_(std::move(cmdLabel)) {}
 
     [[nodiscard]] std::string label() const override { return label_; }
-    void execute() override { for (Entry& e : entries_) e.track->setClips(e.after); }
-    void undo() override { for (Entry& e : entries_) e.track->setClips(e.before); }
+    void execute() override { for (Entry& e : entries_) if (e.track) e.track->setClips(e.after); }
+    void undo() override { for (Entry& e : entries_) if (e.track) e.track->setClips(e.before); }
 
 private:
     std::vector<Entry> entries_;
@@ -99,8 +97,8 @@ public:
         : track_(&track), before_(std::move(before)), after_(std::move(after)) {}
 
     [[nodiscard]] std::string label() const override { return "Rename Track"; }
-    void execute() override { track_->setName(after_); }
-    void undo() override { track_->setName(before_); }
+    void execute() override { if (track_) track_->setName(after_); }
+    void undo() override { if (track_) track_->setName(before_); }
 
 private:
     AudioTrack* track_;
@@ -124,8 +122,8 @@ public:
           label_(std::move(cmdLabel)) {}
 
     [[nodiscard]] std::string label() const override { return label_; }
-    void execute() override { track_->setInstances(after_); }
-    void undo() override { track_->setInstances(before_); }
+    void execute() override { if (track_) track_->setInstances(after_); }
+    void undo() override { if (track_) track_->setInstances(before_); }
 
 private:
     MidiTrack* track_;
@@ -162,7 +160,7 @@ public:
 
 private:
     void apply(const std::vector<MidiNote>& notes) {
-        if (!store_->valid(id_)) return;
+        if (!store_ || !store_->valid(id_)) return;
         store_->pattern(id_).notesMutable() = notes;
         store_->publish(id_);
     }

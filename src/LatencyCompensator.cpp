@@ -2,16 +2,16 @@
 
 #include <algorithm>
 #include <memory>
+#include <limits>
 
 void SampleDelayLine::prepare(std::size_t maxDelaySamples) {
-    maxDelaySamples_ = maxDelaySamples;
+    const std::size_t maxAllowed = (std::numeric_limits<std::size_t>::max)() - 1;
+    maxDelaySamples_ = std::min(maxDelaySamples, maxAllowed);
     const std::size_t ringSize = maxDelaySamples_ + 1;
     leftBuf_.assign(ringSize, 0.0f);
     rightBuf_.assign(ringSize, 0.0f);
     writePos_ = 0;
-    if (delaySamples_ > maxDelaySamples_) {
-        delaySamples_ = maxDelaySamples_;
-    }
+    if (delaySamples_ > maxDelaySamples_) delaySamples_ = maxDelaySamples_;
 }
 
 void SampleDelayLine::clear() noexcept {
@@ -160,8 +160,6 @@ void LatencyCompensator::compensateChannel(
     if (!slot.enabled.load(std::memory_order_acquire)) return;
 
     const std::size_t desiredDelay = slot.compensationDelay.load(std::memory_order_acquire);
-    if (slot.delayLine.delaySamples() != desiredDelay) {
-        slot.delayLine.setDelaySamples(desiredDelay);
-    }
+    slot.delayLine.setDelaySamples(desiredDelay);
     slot.delayLine.process(left, right);
 }

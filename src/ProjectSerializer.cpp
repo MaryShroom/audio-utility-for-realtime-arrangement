@@ -26,13 +26,21 @@ FadeCurve fadeCurveFromString(std::string_view s) noexcept {
     return FadeCurve::Cosine;
 }
 
+constexpr std::size_t kMaxProjectFileBytes = 64u * 1024u * 1024u; // 64 MiB guard
+
 bool readAllBytes(const fs::path& path, std::string& out) {
+    std::error_code ec;
+    const auto sz = fs::file_size(path, ec);
+    if (ec || sz > kMaxProjectFileBytes) return false;
+
     std::ifstream in(path, std::ios::binary);
     if (!in.is_open()) return false;
 
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    out = ss.str();
+    out.resize(static_cast<std::size_t>(sz));
+    if (sz > 0) {
+        in.read(out.data(), static_cast<std::streamsize>(sz));
+        if (!in.good() && !in.eof()) return false;
+    }
     return !in.bad();
 }
 
@@ -372,8 +380,10 @@ ProjectLoadResult loadProjectFromFile(
 
             ProjectTrack track;
             track.name = getStringField(trVal, "name").value_or("Track");
-            if (const auto gain = getNumberField(trVal, "gain")) track.gain = static_cast<float>(*gain);
-            if (const auto pan = getNumberField(trVal, "pan")) track.pan = static_cast<float>(*pan);
+            if (const auto gain = getNumberField(trVal, "gain"))
+                track.gain = std::clamp(static_cast<float>(*gain), 0.0f, 4.0f);
+            if (const auto pan = getNumberField(trVal, "pan"))
+                track.pan = std::clamp(static_cast<float>(*pan), -1.0f, 1.0f);
             if (const auto mute = getBoolField(trVal, "mute")) track.mute = *mute;
             if (const auto solo = getBoolField(trVal, "solo")) track.solo = *solo;
 
@@ -457,11 +467,13 @@ ProjectLoadResult loadProjectFromFile(
                     if (!nVal.isObject()) continue;
 
                     ProjectMidiNote note;
-                    note.pitch = getIntField(nVal, "pitch").value_or(60);
-                    note.velocity = getIntField(nVal, "velocity").value_or(100);
-                    note.channel = getIntField(nVal, "channel").value_or(0);
-                    note.startBeat = getNumberField(nVal, "startBeat").value_or(0.0);
-                    note.durationBeats = getNumberField(nVal, "durationBeats").value_or(1.0);
+                    note.pitch = std::clamp(getIntField(nVal, "pitch").value_or(60), 0, 127);
+                    note.velocity = std::clamp(getIntField(nVal, "velocity").value_or(100), 0, 127);
+                    note.channel = std::clamp(getIntField(nVal, "channel").value_or(0), 0, 15);
+                    const double rawStart = getNumberField(nVal, "startBeat").value_or(0.0);
+                    note.startBeat = std::max(0.0, rawStart);
+                    const double rawDur = getNumberField(nVal, "durationBeats").value_or(1.0);
+                    note.durationBeats = std::max(0.0, rawDur);
                     mc.notes.push_back(note);
                 }
             }
