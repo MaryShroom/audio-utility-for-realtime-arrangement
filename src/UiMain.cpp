@@ -405,11 +405,14 @@ int main() {
         // that closed it is released, nothing else sees the mouse.
         if (settingsState.open) trackMenuState.open = false;
         const bool trackMenuFull = mixer.trackCount() >= kMaxTracks;
-        // The rest of the menu is filled in by the next steps, so those items stay greyed for now.
+        const bool haveSelTrack = timelineState.selTrack >= 0 &&
+            static_cast<std::size_t>(timelineState.selTrack) < mixer.trackCount() &&
+            !mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).isRemoved();
+        // Duplicate, Rename and Colour are filled in by the next steps, so they stay greyed for now.
         const std::array<aura::ui::PopupMenuItem, 6> trackMenuItems{{
             {"Add audio track", !trackMenuFull},
             {"Add MIDI track", !trackMenuFull},
-            {"Remove selected", false},
+            {"Remove selected", haveSelTrack},
             {"Duplicate", false},
             {"Rename", false},
             {"Colour", false},
@@ -419,7 +422,39 @@ int main() {
             trackMenuState, mouse,
             aura::ui::TimelineWidget::cornerRect(layout.timeline, mixer.trackCount()),
             trackMenuItems, window.drawableWidth(), window.drawableHeight());
-        if (trackChoice >= 0 && !trackMenuFull) {
+        if (trackChoice == 2 && haveSelTrack) {
+            // Removing only flags the track. Its memory is freed when the audio thread is stopped,
+            // so: flag it, stop the engine (that frees it and closes the gap), start it again.
+            const std::size_t idx = static_cast<std::size_t>(timelineState.selTrack);
+            mixer.removeTrack(idx);
+            engine.stop();
+            engine.start();
+
+            // Track numbers after the removed one moved down by one. Drop everything that
+            // pointed at the old numbering.
+            const std::size_t left = mixer.trackCount();
+            timelineState.selTrack = left == 0 ? -1 : static_cast<int>(std::min(idx, left - 1));
+            timelineState.selClip = -1;
+            timelineState.hoverTrack = -1;
+            timelineState.hoverClip = -1;
+            timelineState.drag = aura::ui::TimelineState::Drag::None;
+            timelineState.dragSrcTrack = -1;
+            timelineState.dragSrcClip = -1;
+            timelineState.dragCurTrack = -1;
+            timelineState.dragBefore.clear();
+            timelineState.midiBefore.clear();
+            timelineState.dragLists.clear();
+            timelineState.dragChanged = false;
+            timelineState.openRollTrack = -1;
+            timelineState.openRollClip = -1;
+            mixerState.drag = aura::ui::MixerState::Drag::None;
+            mixerState.activeTrack = 0;
+            // The piano roll follows its track, or closes if that track is the one that went.
+            if (rollTarget.track == static_cast<int>(idx)) rollTarget = RollTarget{};
+            else if (rollTarget.track > static_cast<int>(idx)) --rollTarget.track;
+            // Undo commands point at tracks that may be gone.
+            undoStack.clear();
+        } else if (trackChoice >= 0 && trackChoice <= 1 && !trackMenuFull) {
             const std::size_t n = mixer.trackCount() + 1;
             try {
                 if (trackChoice == 0) mixer.addTrack("Track " + std::to_string(n));
