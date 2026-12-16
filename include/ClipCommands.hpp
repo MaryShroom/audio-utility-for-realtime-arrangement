@@ -92,6 +92,22 @@ private:
     std::string label_;
 };
 
+// Renames a track. The track must outlive the command: clear the undo stack when tracks are removed.
+class RenameTrackCommand final : public Command {
+public:
+    RenameTrackCommand(AudioTrack& track, std::string before, std::string after)
+        : track_(&track), before_(std::move(before)), after_(std::move(after)) {}
+
+    [[nodiscard]] std::string label() const override { return "Rename Track"; }
+    void execute() override { track_->setName(after_); }
+    void undo() override { track_->setName(before_); }
+
+private:
+    AudioTrack* track_;
+    std::string before_;
+    std::string after_;
+};
+
 // Replaces a MIDI track's clip list (move, trim, split, delete, duplicate). Undo puts the old list
 // back. The track must outlive the command: clear the undo stack when tracks are removed.
 class SetMidiInstancesCommand final : public Command {

@@ -802,6 +802,7 @@ struct MouseInputState {
     bool rightPressed{false};   // right button went down this frame
     bool deletePressed{false};  // Delete/Backspace went down this frame
     bool ctrlHeld{false};       // Ctrl currently held
+    bool shiftHeld{false};      // Shift currently held
     bool leftDoubleClicked{false};
     bool copyPressed{false};       // Ctrl+C went down this frame
     bool cutPressed{false};        // Ctrl+X

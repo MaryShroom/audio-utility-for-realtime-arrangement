@@ -561,7 +561,7 @@ void TimelineWidget::update(
             if (ti >= 0) {
                 s.selTrack = ti;
                 s.selClip = -1;
-                if (m.leftDoubleClicked) s.renameRequest = ti;   // double-click on the name: rename
+                if (m.leftDoubleClicked && s.renameTrack != ti) s.renameRequest = ti;   // double-click on the name: rename
             }
         } else if (pointInRect(g.ruler, m.x, m.y)) {
             s.drag = Drag::Ruler;
@@ -1279,12 +1279,38 @@ void TimelineWidget::render(
                     const RectPx box{textX - 4.0f, top + 3.0f, availW + 8.0f, 21.0f};
                     paint.fill(box, g.heads, theme::kPaper);
                     paint.outline(box, g.heads, theme::kInk);
-                    const std::size_t cur = std::min(state.renameCursor, state.renameText.size());
-                    const float toCursor = font.measureTextWidth(state.renameText.substr(0, cur).c_str());
+                    const std::string& txt = state.renameText;
+                    const std::size_t cur = std::min(state.renameCursor, txt.size());
+                    const std::size_t anc = std::min(state.renameAnchor, txt.size());
+                    const auto widthTo = [&](std::size_t bytes) {
+                        return font.measureTextWidth(txt.substr(0, bytes).c_str());
+                    };
+                    const float toCursor = widthTo(cur);
                     const float shift = std::max(0.0f, toCursor - (availW - 2.0f));
+
+                    // For the mouse (next frame): the box, the text origin, and every caret position.
+                    state.renameBoxX = box.x; state.renameBoxY = box.y;
+                    state.renameBoxW = box.w; state.renameBoxH = box.h;
+                    state.renameOriginX = textX - shift;
+                    state.renameStops.clear();
+                    state.renameStopW.clear();
+                    for (std::size_t b = 0;;) {
+                        state.renameStops.push_back(b);
+                        state.renameStopW.push_back(widthTo(b));
+                        if (b >= txt.size()) break;
+                        ++b;
+                        while (b < txt.size() && (static_cast<unsigned char>(txt[b]) & 0xC0u) == 0x80u) ++b;
+                    }
+
                     RectPx inner{};
                     if (intersect(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, g.heads, inner)) {
-                        words.text(state.renameText.c_str(), textX - shift, top + 6.0f, inner, theme::kInk);
+                        if (cur != anc) {   // the selection, behind the text
+                            const float x0 = textX - shift + widthTo(std::min(cur, anc));
+                            const float x1 = textX - shift + widthTo(std::max(cur, anc));
+                            paint.fill(RectPx{std::floor(x0), top + 5.0f, std::ceil(x1) - std::floor(x0), 16.0f},
+                                       inner, theme::kGrid);
+                        }
+                        words.text(txt.c_str(), textX - shift, top + 6.0f, inner, theme::kInk);
                         paint.fill(RectPx{std::floor(textX - shift + toCursor), top + 6.0f, 1.0f, 14.0f}, inner, theme::kInk);
                     }
                 } else {

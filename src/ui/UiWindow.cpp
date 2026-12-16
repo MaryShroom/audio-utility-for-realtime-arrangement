@@ -74,6 +74,19 @@ void UiWindow::setTextInput(bool on) noexcept {
     else SDL_StopTextInput();
 }
 
+std::string UiWindow::clipboardText() const {
+    std::string out;
+    if (char* p = SDL_GetClipboardText(); p != nullptr) {
+        out = p;
+        SDL_free(p);
+    }
+    return out;
+}
+
+void UiWindow::setClipboardText(const std::string& text) const noexcept {
+    SDL_SetClipboardText(text.c_str());
+}
+
 bool UiWindow::pollEvents(int timeoutMs) noexcept {
     if (!window_) {
         shouldClose_ = true;
@@ -109,6 +122,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.homeKey = false;
     mouse_.endKey = false;
     mouse_.enterKey = false;
+    bool shiftOnKey = false;   // Shift as the key press itself reported it
 
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
@@ -143,6 +157,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     break;
                 case SDL_KEYDOWN:
                     if (textInputOn_) {
+                        if ((ev.key.keysym.mod & KMOD_SHIFT) != 0) shiftOnKey = true;
                         switch (ev.key.keysym.sym) {
                             case SDLK_BACKSPACE: mouse_.backspaceKey = true; break;
                             case SDLK_DELETE:    mouse_.deleteKey = true; break;
@@ -221,6 +236,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
         } while (SDL_PollEvent(&ev) != 0);
     }
     mouse_.ctrlHeld = (SDL_GetModState() & KMOD_CTRL) != 0;
+    mouse_.shiftHeld = shiftOnKey || (SDL_GetModState() & KMOD_SHIFT) != 0;
 
     return !shouldClose_;
 }

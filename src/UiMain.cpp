@@ -712,10 +712,14 @@ int main() {
                     static_cast<std::size_t>(timelineState.renameTrack) < mixer.trackCount()) {
                     MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(timelineState.renameTrack));
                     const bool blank = timelineState.renameText.find_first_not_of(' ') == std::string::npos;
-                    if (!t.isRemoved() && !blank) t.track->setName(timelineState.renameText);
+                    if (!t.isRemoved() && !blank && timelineState.renameText != t.track->name()) {
+                        undoStack.execute(std::make_unique<RenameTrackCommand>(
+                            *t.track, t.track->name(), timelineState.renameText));
+                    }
                 }
                 timelineState.renameTrack = -1;
                 timelineState.renameCommit = false;
+                timelineState.renameDragging = false;
                 window.setTextInput(false);
             };
 
@@ -725,7 +729,9 @@ int main() {
                 if (ti < mixer.trackCount() && !mixer.trackAt(ti).isRemoved()) {
                     timelineState.renameTrack = timelineState.renameRequest;
                     timelineState.renameText = mixer.trackAt(ti).track->name();
-                    timelineState.renameCursor = timelineState.renameText.size();
+                    aura::ui::textedit::selectAll(timelineState.renameText, timelineState.renameCursor,
+                                                  timelineState.renameAnchor);   // typing replaces the old name
+                    timelineState.renameDragging = false;
                     timelineState.renameCommit = false;
                     window.setTextInput(true);
                 }
@@ -744,14 +750,52 @@ int main() {
                     namespace te = aura::ui::textedit;
                     std::string& txt = timelineState.renameText;
                     std::size_t& cur = timelineState.renameCursor;
+                    std::size_t& anc = timelineState.renameAnchor;
                     cur = std::min(cur, txt.size());
-                    if (rawMouse.text[0] != '\0') te::insert(txt, cur, rawMouse.text, 31);   // the name holds 31 bytes
-                    if (rawMouse.backspaceKey) te::backspace(txt, cur);
-                    if (rawMouse.deleteKey) te::del(txt, cur);
-                    if (rawMouse.leftKey) te::left(txt, cur);
-                    if (rawMouse.rightKey) te::right(txt, cur);
-                    if (rawMouse.homeKey) cur = 0;
-                    if (rawMouse.endKey) cur = txt.size();
+                    anc = std::min(anc, txt.size());
+                    const bool extend = rawMouse.shiftHeld;
+
+                    // Mouse: click puts the cursor there, drag selects, double-click selects all.
+                    const auto stopAt = [&](float mx) {
+                        const float rel = mx - timelineState.renameOriginX;
+                        std::size_t best = 0;
+                        float bestD = 1.0e9f;
+                        for (std::size_t k = 0; k < timelineState.renameStops.size(); ++k) {
+                            const float d = std::fabs(timelineState.renameStopW[k] - rel);
+                            if (d < bestD) { bestD = d; best = timelineState.renameStops[k]; }
+                        }
+                        return best;
+                    };
+                    const bool inBox = rawMouse.x >= timelineState.renameBoxX &&
+                                       rawMouse.x <= timelineState.renameBoxX + timelineState.renameBoxW &&
+                                       rawMouse.y >= timelineState.renameBoxY &&
+                                       rawMouse.y <= timelineState.renameBoxY + timelineState.renameBoxH;
+                    if (!timelineState.renameStops.empty()) {
+                        if (rawMouse.leftPressed && inBox) {
+                            cur = stopAt(rawMouse.x);
+                            if (rawMouse.leftDoubleClicked) te::selectAll(txt, cur, anc);
+                            else if (!extend) anc = cur;
+                            timelineState.renameDragging = !rawMouse.leftDoubleClicked;
+                        } else if (timelineState.renameDragging && rawMouse.leftDown) {
+                            cur = stopAt(rawMouse.x);
+                        }
+                    }
+                    if (!rawMouse.leftDown) timelineState.renameDragging = false;
+
+                    // Keyboard.
+                    if (rawMouse.selectAllPressed) te::selectAll(txt, cur, anc);
+                    if ((rawMouse.copyPressed || rawMouse.cutPressed) && te::hasSelection(cur, anc)) {
+                        window.setClipboardText(te::selectedText(txt, cur, anc));
+                        if (rawMouse.cutPressed) te::eraseSelection(txt, cur, anc);
+                    }
+                    if (rawMouse.pastePressed) te::insert(txt, cur, anc, window.clipboardText().c_str(), 31);
+                    if (rawMouse.text[0] != '\0') te::insert(txt, cur, anc, rawMouse.text, 31);   // the name holds 31 bytes
+                    if (rawMouse.backspaceKey) te::backspace(txt, cur, anc);
+                    if (rawMouse.deleteKey) te::del(txt, cur, anc);
+                    if (rawMouse.leftKey) te::moveLeft(txt, cur, anc, extend);
+                    if (rawMouse.rightKey) te::moveRight(txt, cur, anc, extend);
+                    if (rawMouse.homeKey) te::moveHome(cur, anc, extend);
+                    if (rawMouse.endKey) te::moveEnd(txt, cur, anc, extend);
                 }
             }
         }

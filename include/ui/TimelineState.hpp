@@ -65,7 +65,15 @@ namespace aura::ui {
         int renameTrack{-1};
         std::string renameText;
         std::size_t renameCursor{0};
+        std::size_t renameAnchor{0};      // the other end of the selection (== cursor: nothing selected)
+        bool renameDragging{false};       // the mouse is dragging out a selection
         bool renameCommit{false};
+        // Filled in by render() for the mouse: where the box is, where the text starts, and the
+        // width of the text before each character boundary (renameStops[k] is a byte offset).
+        mutable float renameBoxX{0.0f}, renameBoxY{0.0f}, renameBoxW{0.0f}, renameBoxH{0.0f};
+        mutable float renameOriginX{0.0f};
+        mutable std::vector<std::size_t> renameStops;
+        mutable std::vector<float> renameStopW;
 
         // Same idea for a MIDI clip being dragged (the track's list before the drag, in beats).
         std::vector<MidiClipInstance> midiBefore;

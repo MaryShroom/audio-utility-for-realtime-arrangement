@@ -43,6 +43,10 @@ public:
     // text events only reach MouseInputState::text and the edit keys while it is on.
     void setTextInput(bool on) noexcept;
 
+    // The system clipboard (text only).
+    [[nodiscard]] std::string clipboardText() const;
+    void setClipboardText(const std::string& text) const noexcept;
+
     void setTargetFps(std::uint32_t fps) noexcept { if (fps > 0) targetFps_ = fps; }
 
     [[nodiscard]] const MouseInputState& mouseState() const noexcept { return mouse_; }
