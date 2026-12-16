@@ -1263,6 +1263,12 @@ void TimelineWidget::render(
                 fillHairlineH(paint, g.heads.x, top + kLaneH, kHeadW, g.heads, theme::kSoft);
                 if (isTrackRemoved(mixer, i)) continue;
 
+                // The selected track's header gets a light tint behind everything.
+                if (static_cast<int>(i) == state.selTrack) {
+                    paint.fill(RectPx{g.heads.x + 1.0f, top + 1.0f, kHeadW - 1.0f, kLaneH - 1.0f}, g.heads,
+                               ColorRgb{233.0f / 255.0f, 233.0f / 255.0f, 230.0f / 255.0f});
+                }
+
                 constexpr float kHeadPadLeft = kHeadPadLeftC;
                 constexpr float kHeadPadRight = 8.0f;
                 const float textX = g.heads.x + kHeadPadLeft;
@@ -1317,14 +1323,11 @@ void TimelineWidget::render(
                     words.text(fittedTrackName.c_str(), textX, top + 6.0f, g.heads, theme::kInk);
                 }
 
-                // The track's colour, as a stripe beside the name.
-                if (const std::uint8_t col = mixer->trackAt(i).colour; col > 0 && col < kTrackColourCount) {
-                    paint.fill(RectPx{g.heads.x + 4.0f, top + 1.0f, 4.0f, kLaneH - 2.0f}, g.heads, kTrackColours[col]);
-                }
-
-                // The selected track gets a bar down the left edge of its header.
-                if (static_cast<int>(i) == state.selTrack) {
-                    paint.fill(RectPx{g.heads.x, top + 1.0f, 3.0f, kLaneH - 2.0f}, g.heads, theme::kInk);
+                // The track's colour, as a stripe down the left edge (grey when it has none).
+                {
+                    const std::uint8_t col = mixer->trackAt(i).colour;
+                    const ColorRgb stripe = (col > 0 && col < kTrackColourCount) ? kTrackColours[col] : theme::kGrid;
+                    paint.fill(RectPx{g.heads.x + 1.0f, top + 1.0f, 5.0f, kLaneH - 1.0f}, g.heads, stripe);
                 }
 
                 // Bottom row: [rec] [M] [S] + stacked L/R meter.
