@@ -34,6 +34,10 @@ public:
     int recoverSuspended();
     int drain();
 
+    // Gets the device ready to be written to. Needed after drain() (which leaves it stopped), so
+    // an engine that was stopped can play again. Harmless on a device that is already ready.
+    int prepare();
+
 private:
     snd_pcm_t* handle_ = nullptr;
     unsigned int actualSampleRate_ = 48000;

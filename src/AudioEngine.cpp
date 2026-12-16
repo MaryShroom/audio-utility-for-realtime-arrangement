@@ -62,6 +62,14 @@ void AudioEngine::start() {
         m->purgeRemovedTracks();
     }
     lastError_.store(0, std::memory_order_release);
+
+    // The previous run ended with drain(), which leaves the device stopped (writing to it fails
+    // with -EBADFD). Prepare it again, or a restarted engine dies on its first block.
+    if (const int prepareErr = output_.prepare(); prepareErr < 0) {
+        lastError_.store(prepareErr, std::memory_order_release);
+        return;
+    }
+
     running_.store(true, std::memory_order_release);
     audioThread_ = std::thread(&AudioEngine::audioThreadLoop, this);
 }

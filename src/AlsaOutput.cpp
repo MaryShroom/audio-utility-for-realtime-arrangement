@@ -83,6 +83,11 @@ int AlsaOutput::recoverSuspended() {
     return err;
 }
 
+int AlsaOutput::prepare() {
+    if (handle_ == nullptr) return -ENODEV;
+    return snd_pcm_prepare(handle_);
+}
+
 int AlsaOutput::drain() {
     if (handle_ == nullptr) return -ENODEV;
     return snd_pcm_drain(handle_);
