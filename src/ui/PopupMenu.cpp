@@ -115,7 +115,15 @@ void PopupMenu::render(QuadBatch& batch, const PopupMenuState& state, const Mous
         const bool hot = items[i].enabled && pointInRect(r, mouse.x, mouse.y);
         if (hot) paint.fill(r, screen, theme::kInk);
         const ColorRgb c = hot ? theme::kPaper : (items[i].enabled ? theme::kInk : theme::kShade);
-        text.text(items[i].label, r.x + 10.0f, r.y + 3.0f, screen, c);
+        text.text(items[i].label, r.x + 14.0f, r.y + 3.0f, screen, c);
+        if (items[i].checked) {
+            paint.fill(RectPx{r.x + 5.0f, r.y + kItemH * 0.5f - 2.0f, 4.0f, 4.0f}, screen, c);
+        }
+        if (items[i].hasSwatch) {
+            const RectPx sw{r.x + r.w - 24.0f, r.y + 4.0f, 16.0f, kItemH - 8.0f};
+            paint.fill(sw, screen, items[i].swatch);
+            paint.outline(sw, screen, theme::kInk);
+        }
     }
 }
 

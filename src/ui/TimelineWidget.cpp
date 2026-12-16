@@ -12,6 +12,7 @@
 //
 // Everything is drawn in pixels. x goes right, y goes DOWN.
 #include "ui/TimelineWidget.hpp"
+#include "ui/TrackColours.hpp"
 
 #include "AudioClip.hpp"
 #include "ClipCommands.hpp"
@@ -388,6 +389,12 @@ void drawRecordDot(const Painter& paint, RectPx r, const RectPx& clip) noexcept 
 // Track header button geometry, shared by render() and update() so clicks match the drawing.
 // which: 0 = record-arm, 1 = mute, 2 = solo
 constexpr float kHeadPadLeftC = 10.0f;
+
+// Fill for a clip's title bar: the track's colour, or grey for a track without one.
+ColorRgb trackHeaderColour(const Mixer& mixer, std::size_t track) noexcept {
+    const std::uint8_t col = mixer.trackAt(track).colour;
+    return (col > 0 && col < kTrackColourCount) ? kTrackColours[col] : theme::kGrid;
+}
 RectPx headButtonRect(float heads_x, float laneTop, int which) noexcept {
     const float rowY = laneTop + TimelineWidget::kLaneH - kBtnS - 8.0f;
     const float x = heads_x + kHeadPadLeftC + static_cast<float>(which) * (kBtnS + kBtnGap);
@@ -1058,7 +1065,7 @@ void TimelineWidget::render(
                             const RectPx box{x1, top + kClipInsetY, x2 - x1, kLaneH - 2.0f * kClipInsetY};
                             const RectPx header{box.x, box.y, box.w, kClipHeaderH};
                             paint.fill(box, view, theme::kPaper);
-                            paint.fill(header, view, selected ? theme::kInk : theme::kGrid);
+                            paint.fill(header, view, selected ? theme::kInk : trackHeaderColour(*mixer, i));
                             paint.outline(box, view, theme::kInk);
                             if (selected && box.w > 4.0f && box.h > 4.0f) {
                                 paint.outline(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, view, theme::kInk);
@@ -1097,7 +1104,7 @@ void TimelineWidget::render(
                         const RectPx box{x1, top + kClipInsetY, x2 - x1, kLaneH - 2.0f * kClipInsetY};
                         const RectPx header{box.x, box.y, box.w, kClipHeaderH};
                         paint.fill(box, view, theme::kPaper);
-                        paint.fill(header, view, selected ? theme::kInk : theme::kGrid);
+                        paint.fill(header, view, selected ? theme::kInk : trackHeaderColour(*mixer, i));
                         paint.outline(box, view, theme::kInk);
                         if (selected && box.w > 4.0f && box.h > 4.0f) {
                             paint.outline(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, view, theme::kInk);
@@ -1204,6 +1211,11 @@ void TimelineWidget::render(
                 );
 
                 words.text(fittedTrackName.c_str(), textX, top + 6.0f, g.heads, theme::kInk);
+
+                // The track's colour, as a stripe beside the name.
+                if (const std::uint8_t col = mixer->trackAt(i).colour; col > 0 && col < kTrackColourCount) {
+                    paint.fill(RectPx{g.heads.x + 4.0f, top + 1.0f, 4.0f, kLaneH - 2.0f}, g.heads, kTrackColours[col]);
+                }
 
                 // The selected track gets a bar down the left edge of its header.
                 if (static_cast<int>(i) == state.selTrack) {

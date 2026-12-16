@@ -141,7 +141,7 @@
   - [x] Manual panel collapse/toggle (button or key for mixer / browser / inspector)
   - [x] Implement fragment-shader / edge-AA + premultiplied alpha blending for `QuadBatch` (smooth anti-aliased circles, pointers, and edges while preserving crisp 1px borders, text, and `ScissorGuard` draw order)
 - [ ] **Timeline track controls (corner under track list)**
-  - [ ] Add `+ Track` button and menu (Add audio track, Add MIDI track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
+  - [x] Add `+ Track` button and menu (Add audio track, Add MIDI track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
   - [ ] Horizontal zoom slider next to it
 - [x] **Panel layout**
   - [x] Resizable splitters (browser | timeline | inspector, timeline / bottom panel); double-click grip = collapse

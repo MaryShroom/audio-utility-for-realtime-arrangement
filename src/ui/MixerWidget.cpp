@@ -1,4 +1,5 @@
 #include "ui/MixerWidget.hpp"
+#include "ui/TrackColours.hpp"
 #include "ui/QuadBatch.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/AuraTheme.hpp"
@@ -460,6 +461,15 @@ void drawClippedStrip(
     if (const RectPx divider = clipRectToBox(RectPx{stripRect.x, stripRect.y + 20.0f, stripRect.w, 1.0f}, tracksClip);
         divider.w > 0.0f && divider.h > 0.0f) {
         addRectPxSafe(batch, divider, vw, vh, theme::kInk.r, theme::kInk.g, theme::kInk.b, 1);
+    }
+
+    // The track's colour, as a band under the name.
+    if (tr.colour > 0 && tr.colour < kTrackColourCount) {
+        const ColorRgb c = kTrackColours[tr.colour];
+        if (const RectPx band = clipRectToBox(RectPx{stripRect.x + 1.0f, stripRect.y + 21.0f, stripRect.w - 2.0f, 4.0f}, tracksClip);
+            band.w > 0.0f && band.h > 0.0f) {
+            addRectPxSafe(batch, band, vw, vh, c.r, c.g, c.b, 1);
+        }
     }
 
     const float top = stripRect.y + 28.0f;

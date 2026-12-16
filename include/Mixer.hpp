@@ -118,6 +118,7 @@ struct MixerTrack {
     std::atomic<bool> solo{false};
     std::atomic<bool> removed{false};
     std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
+    std::uint8_t colour{0};   // palette index for the UI (0 = none). UI thread only.
 
     explicit MixerTrack(std::string name = "Track")
         : track(std::make_unique<AudioTrack>(std::move(name))) {}

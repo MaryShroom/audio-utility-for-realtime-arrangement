@@ -21,6 +21,7 @@
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
+#include "ui/TrackColours.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -59,6 +60,7 @@ void populateSnapshot(
         dstTrack.pan = srcTrack.getPan();
         dstTrack.muted = srcTrack.isMuted();
         dstTrack.solo = srcTrack.isSolo();
+        dstTrack.colour = srcTrack.colour;
 
         if (srcTrack.track != nullptr) {
             aura::ui::copyTrackName(dstTrack, srcTrack.track->name().c_str());
@@ -254,6 +256,7 @@ int main() {
     bool settingsHoldsMouse = false;   // the click that closed the dropdown is still held down
     aura::ui::PopupMenuState trackMenuState;
     bool trackMenuHoldsMouse = false;  // same, for the "+ Track" menu
+    bool trackMenuColours = false;     // the menu is showing the colour list instead of the main list
 
     aura::ui::SnapshotBridge bridge;
     aura::ui::UiWindow window(aura::ui::UiConfig{
@@ -408,21 +411,45 @@ int main() {
         const bool haveSelTrack = timelineState.selTrack >= 0 &&
             static_cast<std::size_t>(timelineState.selTrack) < mixer.trackCount() &&
             !mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).isRemoved();
-        // Rename and Colour are filled in by the next steps, so they stay greyed for now.
-        const std::array<aura::ui::PopupMenuItem, 6> trackMenuItems{{
-            {"Add audio track", !trackMenuFull},
-            {"Add MIDI track", !trackMenuFull},
-            {"Remove selected", haveSelTrack},
-            {"Duplicate", haveSelTrack && !trackMenuFull},
-            {"Rename", false},
-            {"Colour", false},
-        }};
+        // The menu has two lists: the main one, and the colours (after choosing "Colour").
+        // Rename is filled in by the last step, so it stays greyed for now.
+        std::array<aura::ui::PopupMenuItem, aura::ui::PopupMenu::kMaxItems> menuItems{};
+        std::size_t menuCount = 0;
+        if (trackMenuColours && haveSelTrack) {
+            const std::uint8_t current = mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).colour;
+            for (std::size_t k = 0; k < aura::ui::kTrackColourCount; ++k) {
+                menuItems[k] = aura::ui::PopupMenuItem{
+                    aura::ui::kTrackColourNames[k], true, current == k, k > 0, aura::ui::kTrackColours[k]};
+            }
+            menuCount = aura::ui::kTrackColourCount;
+        } else {
+            trackMenuColours = false;
+            menuItems[0] = {"Add audio track", !trackMenuFull};
+            menuItems[1] = {"Add MIDI track", !trackMenuFull};
+            menuItems[2] = {"Remove selected", haveSelTrack};
+            menuItems[3] = {"Duplicate", haveSelTrack && !trackMenuFull};
+            menuItems[4] = {"Rename", false};
+            menuItems[5] = {"Colour", haveSelTrack};
+            menuCount = 6;
+        }
+        const std::span<const aura::ui::PopupMenuItem> trackMenuItems(menuItems.data(), menuCount);
         const bool trackMenuWasOpen = trackMenuState.open;
+        const bool trackMenuWasAtCursor = trackMenuState.atCursor;
         const int trackChoice = aura::ui::PopupMenu::update(
             trackMenuState, mouse,
             aura::ui::TimelineWidget::cornerRect(layout.timeline, mixer.trackCount()),
             trackMenuItems, window.drawableWidth(), window.drawableHeight());
-        if (trackChoice == 2 && haveSelTrack) {
+        if (trackMenuColours && trackChoice >= 0) {
+            // A colour was picked.
+            mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).colour =
+                static_cast<std::uint8_t>(trackChoice);
+            trackMenuColours = false;
+        } else if (trackChoice == 5 && haveSelTrack) {
+            // "Colour": the same menu stays, in the same place, now listing the colours.
+            trackMenuColours = true;
+            trackMenuState.open = true;
+            trackMenuState.atCursor = trackMenuWasAtCursor;
+        } else if (trackChoice == 2 && haveSelTrack) {
             // Removing only flags the track. Its memory is freed when the audio thread is stopped,
             // so: flag it, stop the engine (that frees it and closes the gap), start it again.
             const std::size_t idx = static_cast<std::size_t>(timelineState.selTrack);
@@ -473,6 +500,7 @@ int main() {
                 std::cerr << "Could not add track: " << e.what() << '\n';
             }
         }
+        if (!trackMenuState.open) trackMenuColours = false;
         const bool menuBlocks = trackMenuWasOpen || trackMenuState.open ||
             (trackMenuHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
         trackMenuHoldsMouse = menuBlocks && rawMouse.leftDown;

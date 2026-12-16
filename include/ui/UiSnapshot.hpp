@@ -19,6 +19,7 @@ struct TrackSnapshot {
     float pan{0.0f};
     bool muted{false};
     bool solo{false};
+    std::uint8_t colour{0};   // palette index, see TrackColours.hpp (0 = none)
     char name[32]{};
 };
 

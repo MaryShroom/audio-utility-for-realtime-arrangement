@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/FontAtlas.hpp"
+#include "ui/AuraTheme.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/TextDraw.hpp"
 
@@ -16,6 +17,9 @@ class QuadBatch;
 struct PopupMenuItem {
     const char* label{""};
     bool enabled{true};
+    bool checked{false};       // a small mark at the left (the current choice)
+    bool hasSwatch{false};     // a colour square at the right
+    ColorRgb swatch{};
 };
 
 struct PopupMenuState {
@@ -30,7 +34,7 @@ struct PopupMenuState {
 // update() and render() share one geometry, and render() is called last in the frame.
 class PopupMenu {
 public:
-    static constexpr std::size_t kMaxItems = 8;
+    static constexpr std::size_t kMaxItems = 10;
     static constexpr float kItemH = 22.0f;
     static constexpr float kMinW = 150.0f;
 
