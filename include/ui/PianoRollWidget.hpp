@@ -47,6 +47,16 @@ public:
         MidiPattern& pattern
     ) noexcept;
 
+    // Scrolls to a clip that was just opened: sideways to where the clip starts in the pattern
+    // (offsetBeats), and up/down to centre the notes the clip plays. Zoom is left alone. Jumps at
+    // once, no glide. With no notes it keeps the usual starting row (around C5).
+    static void focusOnClip(
+        PianoRollState& state,
+        RectPx bounds,
+        const MidiPattern& pattern,
+        const MidiClipInstance& clip
+    ) noexcept;
+
     // Shown when no clip is open: a blank panel with a short hint.
     void renderEmpty(
         QuadBatch& batch,

@@ -276,6 +276,54 @@ bool isBlackKey(int pitch) noexcept {
 } // namespace
 
 // =====================================================================================
+// focusOnClip
+// =====================================================================================
+
+void PianoRollWidget::focusOnClip(
+    PianoRollState& s,
+    RectPx bounds,
+    const MidiPattern& pattern,
+    const MidiClipInstance& clip
+) noexcept {
+    s.pxPerBeat = std::clamp(s.pxPerBeat, kMinPxPerBeat, kMaxPxPerBeat);
+    const Geo g = computeGeo(bounds, s.pxPerBeat);
+
+    // Pitch range of the notes this clip plays (the part of the pattern from offsetBeats on).
+    // If it plays none, use every note in the pattern instead.
+    const double winStart = clip.offsetBeats;
+    const double winEnd = clip.offsetBeats + clip.lengthBeats;
+    int lo = 128;
+    int hi = -1;
+    for (const MidiNote& n : pattern.notes()) {
+        if (n.startBeat < winEnd && n.startBeat + n.durationBeats > winStart) {
+            lo = std::min<int>(lo, n.pitch);
+            hi = std::max<int>(hi, n.pitch);
+        }
+    }
+    if (hi < 0) {
+        for (const MidiNote& n : pattern.notes()) {
+            lo = std::min<int>(lo, n.pitch);
+            hi = std::max<int>(hi, n.pitch);
+        }
+    }
+
+    float y = PianoRollState{}.scrollY;   // no notes: the usual start, around C5
+    if (hi >= 0) {
+        const float top = static_cast<float>(127 - hi) * kRowH;
+        const float bottom = static_cast<float>(127 - lo + 1) * kRowH;
+        y = (bottom - top >= g.grid.h)
+          ? top - kRowH                              // taller than the view: start at the highest note
+          : (top + bottom) * 0.5f - g.grid.h * 0.5f; // otherwise centre them
+    }
+    const float x = static_cast<float>(winStart * static_cast<double>(s.pxPerBeat));
+
+    s.scrollX = std::clamp(x, 0.0f, g.maxScrollX);
+    s.scrollY = std::clamp(y, 0.0f, g.maxScrollY);
+    s.targetScrollX = s.scrollX;
+    s.targetScrollY = s.scrollY;
+}
+
+// =====================================================================================
 // update
 // =====================================================================================
 

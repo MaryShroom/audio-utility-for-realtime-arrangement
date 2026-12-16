@@ -314,6 +314,8 @@ int main() {
         std::uint32_t patternId{kNoPattern};
     } rollTarget;
 
+    bool rollFocusPending = false;   // scroll the roll to the clip's notes once it is on screen
+
     aura::ui::BottomPanelState panelState;
     aura::ui::SidePanelState leftPanelState;
     aura::ui::SidePanelState rightPanelState;
@@ -570,6 +572,7 @@ int main() {
                     rollTarget = {true, timelineState.openRollTrack, timelineState.openRollClip, pid};
                     panelState.tab = aura::ui::BottomPanelState::Tab::PianoRoll;
                     panelState.collapsed = false;
+                    rollFocusPending = true;
                 }
             }
         }
@@ -669,6 +672,10 @@ int main() {
             if (!panelState.collapsed && content.h > 0.0f) {
                 if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
                     if (rollPattern != nullptr) {
+                        if (rollFocusPending) {
+                            aura::ui::PianoRollWidget::focusOnClip(rollState, content, *rollPattern, rollInstance);
+                            rollFocusPending = false;
+                        }
                         aura::ui::PianoRollWidget::update(rollState, mouse, dtSec, content, *rollPattern);
                         if (rollPattern->notes().size() != notesBefore ||
                             draggingBefore ||
