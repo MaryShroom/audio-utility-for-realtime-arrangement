@@ -424,9 +424,10 @@ void UiRenderer::render(
         quadBatch_.flush();
     }
 
-    if (trackMenuState.open && trackButton.w > 0.0f) {
+    if (trackMenuState.open && PopupMenu::anchorFor(trackMenuState, trackButton).w > 0.0f) {
         quadBatch_.begin();
-        PopupMenu::render(quadBatch_, mouse, fontAtlas_, glyphScratch_, trackButton, trackMenuItems, w, h);
+        PopupMenu::render(quadBatch_, trackMenuState, mouse, fontAtlas_, glyphScratch_, trackButton,
+                          trackMenuItems, w, h);
         quadBatch_.flush();
     }
 

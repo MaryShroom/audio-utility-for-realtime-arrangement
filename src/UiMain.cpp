@@ -405,9 +405,14 @@ int main() {
         // that closed it is released, nothing else sees the mouse.
         if (settingsState.open) trackMenuState.open = false;
         const bool trackMenuFull = mixer.trackCount() >= kMaxTracks;
-        const std::array<aura::ui::PopupMenuItem, 2> trackMenuItems{{
+        // The rest of the menu is filled in by the next steps, so those items stay greyed for now.
+        const std::array<aura::ui::PopupMenuItem, 6> trackMenuItems{{
             {"Add audio track", !trackMenuFull},
             {"Add MIDI track", !trackMenuFull},
+            {"Remove selected", false},
+            {"Duplicate", false},
+            {"Rename", false},
+            {"Colour", false},
         }};
         const bool trackMenuWasOpen = trackMenuState.open;
         const int trackChoice = aura::ui::PopupMenu::update(
@@ -544,6 +549,12 @@ int main() {
                    (undoStack.undoCount() != undoCountBefore || undoStack.redoCount() != redoCountBefore)) {
             committedNotes = notesWithoutSelection(rollPattern->notes());
             rollPattern->notesMutable() = committedNotes;   // also clears the selection
+        }
+
+        // A right-click on a track name opens the track menu at the mouse.
+        if (timelineState.menuTrack >= 0) {
+            if (!settingsState.open) aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
+            timelineState.menuTrack = -1;
         }
 
         aura::ui::SidePanel::update(

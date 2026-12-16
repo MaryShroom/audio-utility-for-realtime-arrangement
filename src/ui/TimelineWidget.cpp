@@ -480,10 +480,34 @@ void TimelineWidget::update(
         s.targetScrollX = std::clamp(s.targetScrollX + m.wheelX * stepX, 0.0f, g.maxScrollX);
     }
 
+    // Which track's name box is under the mouse? (-1 = none)
+    const auto headRowAt = [&]() -> int {
+        if (mixer == nullptr || !pointInRect(g.heads, m.x, m.y)) return -1;
+        const float row = (m.y - g.heads.y + scrollYc) / kLaneH;
+        if (row < 0.0f) return -1;
+        const auto ti = static_cast<std::size_t>(row);
+        if (ti >= editTracks || isTrackRemoved(mixer, ti)) return -1;
+        return static_cast<int>(ti);
+    };
+
+    // Right-click on a track name: select the track and ask for its menu.
+    if (m.rightPressed && s.drag == Drag::None) {
+        const int ti = headRowAt();
+        if (ti >= 0) {
+            s.selTrack = ti;
+            s.selClip = -1;
+            s.menuTrack = ti;
+            s.menuX = m.x;
+            s.menuY = m.y;
+        }
+    }
+
     // What did the click land on?
     if (m.leftPressed) {
         if (mixer != nullptr && pointInRect(g.heads, m.x, m.y)) {
-            // Mute / solo buttons in the track headers (record-arm does nothing yet).
+            // Mute / solo buttons in the track headers (record-arm does nothing yet). Anywhere
+            // else in a header selects the track.
+            bool onButton = false;
             const std::size_t n = std::min(trackCount, mixer->trackCount());
             for (std::size_t i = 0; i < n; ++i) {
                 const float top = g.heads.y + static_cast<float>(i) * kLaneH
@@ -494,12 +518,19 @@ void TimelineWidget::update(
 
                 if (pointInRect(headButtonRect(g.heads.x, top, 1), m.x, m.y)) {
                     tr.setMute(!tr.isMuted());
+                    onButton = true;
                     break;
                 }
                 if (pointInRect(headButtonRect(g.heads.x, top, 2), m.x, m.y)) {
                     tr.setSolo(!tr.isSolo());
+                    onButton = true;
                     break;
                 }
+            }
+            const int ti = onButton ? -1 : headRowAt();
+            if (ti >= 0) {
+                s.selTrack = ti;
+                s.selClip = -1;
             }
         } else if (pointInRect(g.ruler, m.x, m.y)) {
             s.drag = Drag::Ruler;
@@ -1173,6 +1204,11 @@ void TimelineWidget::render(
                 );
 
                 words.text(fittedTrackName.c_str(), textX, top + 6.0f, g.heads, theme::kInk);
+
+                // The selected track gets a bar down the left edge of its header.
+                if (static_cast<int>(i) == state.selTrack) {
+                    paint.fill(RectPx{g.heads.x, top + 1.0f, 3.0f, kLaneH - 2.0f}, g.heads, theme::kInk);
+                }
 
                 // Bottom row: [rec] [M] [S] + stacked L/R meter.
                 const RectPx recRect  = headButtonRect(g.heads.x, top, 0);

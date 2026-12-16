@@ -42,6 +42,12 @@ namespace aura::ui {
         int openRollTrack{-1};
         int openRollClip{-1};
 
+        // Set by a right-click on a track name ("open the track menu here"). UiMain reads it and
+        // sets menuTrack back to -1. The click also selects that track.
+        int menuTrack{-1};
+        float menuX{0.0f};
+        float menuY{0.0f};
+
         // Same idea for a MIDI clip being dragged (the track's list before the drag, in beats).
         std::vector<MidiClipInstance> midiBefore;
         double grabBeats{0.0};    // where inside the clip the mouse grabbed it

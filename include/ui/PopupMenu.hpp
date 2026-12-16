@@ -20,6 +20,9 @@ struct PopupMenuItem {
 
 struct PopupMenuState {
     bool open{false};
+    bool atCursor{false};   // opened by a right-click: hangs from (cx, cy) instead of the button
+    float cx{0.0f};
+    float cy{0.0f};
 };
 
 // A small list of choices that opens from an anchor rectangle (a button, later a track name).
@@ -38,7 +41,13 @@ public:
     };
     // Opens upward when the anchor is near the bottom of the window, downward otherwise.
     [[nodiscard]] static Geometry computeGeometry(RectPx anchor, std::size_t itemCount,
-                                                  int viewportW, int viewportH) noexcept;
+                                                  int viewportW, int viewportH, bool below = false) noexcept;
+
+    // Open at the mouse position (right-click). Opens downward; upward if there is no room.
+    static void openAt(PopupMenuState& state, float x, float y) noexcept;
+
+    // Where the menu hangs from: the cursor point if opened by right-click, else the button.
+    [[nodiscard]] static RectPx anchorFor(const PopupMenuState& state, RectPx button) noexcept;
 
     // Clicking the anchor toggles the menu. Returns the index of the chosen item, or -1.
     static int update(PopupMenuState& state, const MouseInputState& mouse, RectPx anchor,
@@ -50,9 +59,9 @@ public:
                              const char* label, RectPx anchor, int viewportW, int viewportH) noexcept;
 
     // Needs batch.begin() beforehand.
-    static void render(QuadBatch& batch, const MouseInputState& mouse,
+    static void render(QuadBatch& batch, const PopupMenuState& state, const MouseInputState& mouse,
                        const FontAtlas& font, std::vector<GlyphQuadPx>& scratch,
-                       RectPx anchor, std::span<const PopupMenuItem> items,
+                       RectPx button, std::span<const PopupMenuItem> items,
                        int viewportW, int viewportH) noexcept;
 };
 
