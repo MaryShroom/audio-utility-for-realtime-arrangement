@@ -3,6 +3,7 @@
 #include "AudioClip.hpp"
 #include "AudioTrack.hpp"
 #include "MidiTrack.hpp"
+#include "Mixer.hpp"
 #include "UndoStack.hpp"
 
 #include <string>
@@ -104,6 +105,23 @@ private:
     AudioTrack* track_;
     std::string before_;
     std::string after_;
+};
+
+// Changes a track's colour (a palette index, 0 = none). The track must outlive the command: clear
+// the undo stack when tracks are removed.
+class SetTrackColourCommand final : public Command {
+public:
+    SetTrackColourCommand(MixerTrack& track, std::uint8_t before, std::uint8_t after)
+        : track_(&track), before_(before), after_(after) {}
+
+    [[nodiscard]] std::string label() const override { return "Track Colour"; }
+    void execute() override { if (track_) track_->colour = after_; }
+    void undo() override { if (track_) track_->colour = before_; }
+
+private:
+    MixerTrack* track_;
+    std::uint8_t before_;
+    std::uint8_t after_;
 };
 
 // Replaces a MIDI track's clip list (move, trim, split, delete, duplicate). Undo puts the old list

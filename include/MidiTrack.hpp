@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-inline constexpr std::size_t kMaxPatterns = 128;
+inline constexpr std::size_t kMaxPatterns = 256;
 inline constexpr std::uint32_t kNoPattern = 0xFFFFFFFFu;
 
 // Every MIDI pattern in the project. Clip instances point at a pattern by id (its index here).

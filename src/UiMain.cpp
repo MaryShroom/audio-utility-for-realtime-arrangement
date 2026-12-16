@@ -478,8 +478,11 @@ int main() {
         bool removeNow = false;
         if (trackMenuPage == TrackMenuPage::Colours && trackChoice >= 0) {
             // A colour was picked.
-            mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).colour =
-                static_cast<std::uint8_t>(trackChoice);
+            MixerTrack& coloured = mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack));
+            if (coloured.colour != static_cast<std::uint8_t>(trackChoice)) {
+                undoStack.execute(std::make_unique<SetTrackColourCommand>(
+                    coloured, coloured.colour, static_cast<std::uint8_t>(trackChoice)));
+            }
             trackMenuPage = TrackMenuPage::Main;
         } else if (trackMenuPage == TrackMenuPage::ConfirmRemove && trackChoice >= 0) {
             removeNow = (trackChoice == 1);

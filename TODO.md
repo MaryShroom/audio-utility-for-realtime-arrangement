@@ -161,9 +161,9 @@
   - [ ] Per-track synth settings (waveform, ADSR) stored with the track and in the project file
   - [ ] Release a track's own notes on stop or mute without touching other tracks
 - [ ] **Pattern store limits**
-  - [ ] Replace the per-pattern 3 x 4096-note reserve in `MidiPatternBridge` (384 KB each) with snapshots sized to the pattern's real note count, built on the UI thread and swapped in the way `MidiTrack` swaps its clip list
-  - [ ] Raise `kMaxPatterns` (256 or 999, as in FL Studio) once memory per pattern follows its note count; the store itself is only an array of pointers
-  - [ ] Drop the silent 4096-note truncation in the snapshot (the piano roll still caps at `kMaxNotes`; decide whether to lift that too)
+  - [x] Replace the per-pattern 3 x 4096-note reserve in `MidiPatternBridge` (384 KB each) with snapshots sized to the pattern's real note count, built on the UI thread and swapped in the way `MidiTrack` swaps its clip list
+  - [x] Raise `kMaxPatterns` (256 or 999, as in FL Studio) once memory per pattern follows its note count; the store itself is only an array of pointers
+  - [ ] 4096-note cap is `kMaxSnapshotNotes`, enforced by the piano roll; the truncation in the bridge is only a backstop. Decide whether to lift the cap.
   - [ ] Do this when patterns can be created from the UI (CLIPS browser or "new MIDI clip"), since nothing makes a second pattern yet
 - [ ] **Theme**
   - [ ] Runtime `Theme` struct replacing the `AuraTheme.hpp` constants and inline colours
@@ -176,13 +176,15 @@
 ## Wire existing engine features into the UI
 *The engine already has these; they need a way to reach them from the UI.*
 
-- [x] **Clip editing on the timeline**
+- [ ] **Clip editing on the timeline**
   - [x] Select, move (snap to 1/16) and delete clips; clip list swaps atomically so editing works during playback
   - [x] Trim start/end by dragging clip edges, split at the playhead (`S`), duplicate (`Ctrl+D`)
   - [x] Undo / redo (`Ctrl+Z`, `Ctrl+Shift+Z`) through `UndoStack` for clip edits
   - [x] Drag a clip to another track
   - [x] Fade handles on clips (`fadeInFrames` / `fadeOutFrames`)
-  - [x] Undo / redo for piano roll edits and track add/remove
+  - [x] Undo / redo for piano roll edits
+  - [x] Undo / redo for track rename
+  - [ ] Undo / redo for track add, duplicate, remove and colour
 - [ ] **Automation lanes**
   - [ ] Show / edit `AutomationLane` breakpoints under a track (volume, pan)
 - [ ] **Project save / load**
@@ -204,10 +206,10 @@
 - [x] **Frame pacing**
   - [x] Idle-frame throttle (350 ms hold window, 33 ms idle wait)
   - [x] App settings: max FPS and idle wait (replaces the fixed 33 ms idle wait)
-- [ ] **Piano roll follow-ups**
+- [x] **Piano roll follow-ups**
   - [x] Play the edited `MidiClip` live (needs a thread-safe note hand-off to the audio thread, then `MidiClipScheduler` -> `PolySynth`)
   - [x] Clip selection (the piano roll edits one demo clip made in `UiMain`), multi-select, note copy/paste
-  - [ ] Notes drawn in the piano roll past the end of their clip are silent, and the roll gives no marker for the clip's end
+  - [x] Notes drawn in the piano roll past the end of their clip are silent, and the roll gives no marker for the clip's end
 
 ---
 
