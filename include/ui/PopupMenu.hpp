@@ -20,6 +20,7 @@ struct PopupMenuItem {
     bool checked{false};       // a small mark at the left (the current choice)
     bool hasSwatch{false};     // a colour square at the right
     ColorRgb swatch{};
+    bool separatorAbove{false};  // a thin line above the item, to group the list
 };
 
 struct PopupMenuState {
@@ -27,6 +28,7 @@ struct PopupMenuState {
     bool atCursor{false};   // opened by a right-click: hangs from (cx, cy) instead of the button
     float cx{0.0f};
     float cy{0.0f};
+    bool below{false};      // a button menu that always hangs below its button
 };
 
 // A small list of choices that opens from an anchor rectangle (a button, later a track name).

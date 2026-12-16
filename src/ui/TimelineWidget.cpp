@@ -431,14 +431,7 @@ std::size_t patternUseCount(const Mixer& mixer, std::uint32_t patternId) noexcep
 // A new pattern with a copy of `source`'s notes. Returns kNoPattern when the store is full.
 // The new pattern stays in the store even if the clip using it is deleted or the action undone.
 std::uint32_t clonePattern(MidiPatternStore& store, std::uint32_t source) {
-    if (!store.valid(source)) return kNoPattern;
-    const std::uint32_t id = store.add("Pattern " + std::to_string(store.count() + 1));
-    if (id == kNoPattern) return kNoPattern;
-    std::vector<MidiNote> notes = store.pattern(source).notes();
-    for (MidiNote& n : notes) n.selected = false;
-    store.pattern(id).notesMutable() = std::move(notes);
-    store.publish(id);
-    return id;
+    return store.clone(source);
 }
 
 } // namespace
@@ -1318,6 +1311,11 @@ void TimelineWidget::render(
             fillHairlineV(paint, bounds.x + kHeadW, bounds.y, bounds.h, bounds, theme::kInk);
         }
     );
+}
+
+RectPx TimelineWidget::addButtonRect(RectPx bounds) noexcept {
+    if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return RectPx{};
+    return RectPx{bounds.x + 6.0f, bounds.y + kTitleH + 3.0f, kHeadW - 12.0f, kRulerH - 6.0f};
 }
 
 RectPx TimelineWidget::cornerRect(RectPx bounds, std::size_t trackCount) noexcept {

@@ -314,8 +314,7 @@ void UiRenderer::render(
     // "+ Track" sits in the strip under the track names.
     static const PopupMenuState kClosedMenu{};
     const PopupMenuState& trackMenuState = (trackMenu != nullptr) ? *trackMenu : kClosedMenu;
-    const RectPx trackButton = TimelineWidget::cornerRect(
-        layout.timeline, mixer != nullptr ? mixer->trackCount() : 0);
+    const RectPx trackButton = TimelineWidget::addButtonRect(layout.timeline);
     if (trackButton.w > 0.0f) {
         quadBatch_.begin();
         PopupMenu::renderButton(quadBatch_, trackMenuState, mouse, smallFontAtlas_, glyphScratch_,

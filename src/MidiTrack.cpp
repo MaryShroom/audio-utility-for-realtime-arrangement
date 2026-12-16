@@ -12,6 +12,33 @@ std::uint32_t MidiPatternStore::add(std::string name) {
     return static_cast<std::uint32_t>(index);
 }
 
+std::uint32_t MidiPatternStore::clone(std::uint32_t source) {
+    if (!valid(source)) return kNoPattern;
+    const std::uint32_t id = add("Pattern " + std::to_string(count() + 1));
+    if (id == kNoPattern) return kNoPattern;
+    std::vector<MidiNote> notes = slots_[source]->pattern.notes();
+    for (MidiNote& n : notes) n.selected = false;
+    slots_[id]->pattern.notesMutable() = std::move(notes);
+    publish(id);
+    return id;
+}
+
+void MidiPatternStore::giveOwnPatterns(std::vector<MidiClipInstance>& clips) {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> made;   // old id, new id
+    for (MidiClipInstance& clip : clips) {
+        const auto it = std::find_if(made.begin(), made.end(),
+                                     [&](const auto& m) { return m.first == clip.patternId; });
+        if (it != made.end()) {
+            clip.patternId = it->second;
+            continue;
+        }
+        const std::uint32_t own = clone(clip.patternId);
+        const std::uint32_t old = clip.patternId;
+        if (own != kNoPattern) clip.patternId = own;
+        made.emplace_back(old, clip.patternId);
+    }
+}
+
 MidiTrack::MidiTrack() : live_(new InstanceList{}) {}
 
 MidiTrack::~MidiTrack() {

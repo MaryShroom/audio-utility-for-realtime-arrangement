@@ -33,6 +33,10 @@ public:
     static constexpr float kWheelStepX = 60.0f;
     static constexpr float kWheelStepY = 54.0f;
 
+    // Where the "+ Track" button goes: the empty cell left of the ruler, above the first track name.
+    // Always there (empty only if the timeline is too small to hold it).
+    [[nodiscard]] static RectPx addButtonRect(RectPx bounds) noexcept;
+
     // The strip under the track names (beside the horizontal scrollbar). Empty if there is none.
     [[nodiscard]] static RectPx cornerRect(RectPx bounds, std::size_t trackCount) noexcept;
 

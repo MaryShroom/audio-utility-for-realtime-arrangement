@@ -24,6 +24,15 @@ public:
     // Returns the new pattern's id, or kNoPattern when the store is full.
     [[nodiscard]] std::uint32_t add(std::string name = "Pattern");
 
+    // A new pattern ("Pattern N") holding a copy of `source`'s notes, already published.
+    // Returns kNoPattern when the store is full or `source` is not a pattern.
+    [[nodiscard]] std::uint32_t clone(std::uint32_t source);
+
+    // For a copied track: points each clip at its own copy of its pattern. Clips that shared a
+    // pattern in the original still share one, the copy's. If the store is full, those clips
+    // keep the original pattern.
+    void giveOwnPatterns(std::vector<MidiClipInstance>& clips);
+
     [[nodiscard]] std::size_t count() const noexcept { return count_.load(std::memory_order_acquire); }
     [[nodiscard]] bool valid(std::uint32_t id) const noexcept { return id < count(); }
 

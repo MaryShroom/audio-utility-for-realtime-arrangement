@@ -65,7 +65,7 @@ int PopupMenu::update(PopupMenuState& state, const MouseInputState& mouse, RectP
     }
     if (!state.open) return -1;
 
-    const Geometry g = computeGeometry(anchor, items.size(), viewportW, viewportH, state.atCursor);
+    const Geometry g = computeGeometry(anchor, items.size(), viewportW, viewportH, state.atCursor || state.below);
     if (mouse.leftPressed) {
         for (std::size_t i = 0; i < g.count; ++i) {
             if (!pointInRect(g.items[i], mouse.x, mouse.y)) continue;
@@ -99,7 +99,7 @@ void PopupMenu::render(QuadBatch& batch, const PopupMenuState& state, const Mous
                        RectPx button, std::span<const PopupMenuItem> items,
                        int viewportW, int viewportH) noexcept {
     const Geometry g = computeGeometry(anchorFor(state, button), items.size(), viewportW, viewportH,
-                                       state.atCursor);
+                                       state.atCursor || state.below);
     if (g.count == 0) return;
 
     const paintkit::Painter paint{batch, viewportW, viewportH};
@@ -113,6 +113,7 @@ void PopupMenu::render(QuadBatch& batch, const PopupMenuState& state, const Mous
     for (std::size_t i = 0; i < g.count; ++i) {
         const RectPx r = g.items[i];
         const bool hot = items[i].enabled && pointInRect(r, mouse.x, mouse.y);
+        if (items[i].separatorAbove && i > 0) paint.hLine(r.x + 4.0f, r.y, r.w - 8.0f, screen, theme::kGrid);
         if (hot) paint.fill(r, screen, theme::kInk);
         const ColorRgb c = hot ? theme::kPaper : (items[i].enabled ? theme::kInk : theme::kShade);
         text.text(items[i].label, r.x + 14.0f, r.y + 3.0f, screen, c);
