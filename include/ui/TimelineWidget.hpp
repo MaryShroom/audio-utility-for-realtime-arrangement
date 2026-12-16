@@ -46,7 +46,8 @@ public:
         unsigned int sampleRate,
         std::size_t trackCount,
         Mixer* mixer,
-        UndoStack* undo
+        UndoStack* undo,
+        MidiPatternStore* patterns = nullptr   // for duplicating / making MIDI clips unique
     ) noexcept;
 
     void render(

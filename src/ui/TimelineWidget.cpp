@@ -415,6 +415,32 @@ bool isTrackRemoved(const Mixer* mixer, std::size_t index) noexcept {
     return mixer != nullptr && index < mixer->trackCount() && mixer->trackAt(index).isRemoved();
 }
 
+// How many MIDI clips play this pattern, on all tracks that are still there.
+std::size_t patternUseCount(const Mixer& mixer, std::uint32_t patternId) noexcept {
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
+        const MixerTrack& t = mixer.trackAt(i);
+        if (t.isRemoved() || !t.isMidi()) continue;
+        for (const MidiClipInstance& inst : t.midi->instances()) {
+            if (inst.patternId == patternId) ++n;
+        }
+    }
+    return n;
+}
+
+// A new pattern with a copy of `source`'s notes. Returns kNoPattern when the store is full.
+// The new pattern stays in the store even if the clip using it is deleted or the action undone.
+std::uint32_t clonePattern(MidiPatternStore& store, std::uint32_t source) {
+    if (!store.valid(source)) return kNoPattern;
+    const std::uint32_t id = store.add("Pattern " + std::to_string(store.count() + 1));
+    if (id == kNoPattern) return kNoPattern;
+    std::vector<MidiNote> notes = store.pattern(source).notes();
+    for (MidiNote& n : notes) n.selected = false;
+    store.pattern(id).notesMutable() = std::move(notes);
+    store.publish(id);
+    return id;
+}
+
 } // namespace
 
 // ---- Input ----
@@ -428,7 +454,8 @@ void TimelineWidget::update(
     unsigned int sampleRate,
     std::size_t trackCount,
     Mixer* mixer,
-    UndoStack* undo
+    UndoStack* undo,
+    MidiPatternStore* patterns
 ) noexcept {
     const Geo g = computeGeo(bounds, trackCount);
 
@@ -885,19 +912,46 @@ void TimelineWidget::update(
             s.selClip = -1;
         }
 
-        if (m.duplicatePressed && selIsMidi) {
-            // The copy plays the same pattern, right after the original.
+        const bool duplicateAny = m.duplicatePressed || m.duplicateSharedPressed;
+        if (duplicateAny && selIsMidi) {
+            // The copy goes right after the original. Ctrl+D gives it its own copy of the notes,
+            // Ctrl+Shift+D makes it play the same pattern (edit one, the other changes too).
             const std::size_t ti = static_cast<std::size_t>(s.selTrack);
             std::vector<MidiClipInstance> before = mixer->trackAt(ti).midi->instances();
             MidiClipInstance copy = before[static_cast<std::size_t>(s.selClip)];
             copy.startBeat = copy.endBeat();
-            if (copy.endBeat() <= static_cast<double>(kBeats)) {
+            bool ok = copy.endBeat() <= static_cast<double>(kBeats);
+            if (ok && m.duplicatePressed && patterns != nullptr) {
+                const std::uint32_t own = clonePattern(*patterns, copy.patternId);
+                if (own == kNoPattern) ok = false;   // pattern store full: do nothing
+                else copy.patternId = own;
+            }
+            if (ok) {
                 std::vector<MidiClipInstance> after = before;
                 after.insert(after.begin() + s.selClip + 1, copy);
-                commitMidi(ti, std::move(before), std::move(after), "Duplicate MIDI Clip");
+                commitMidi(ti, std::move(before), std::move(after),
+                           m.duplicatePressed ? "Duplicate MIDI Clip" : "Duplicate MIDI Clip (Shared)");
                 s.selClip += 1;
             }
-        } else if (m.duplicatePressed && haveSel) {
+        } else if (m.makeUniquePressed && selIsMidi && patterns != nullptr) {
+            // Only clips that share their notes with another clip have anything to separate.
+            const std::size_t ti = static_cast<std::size_t>(s.selTrack);
+            std::vector<MidiClipInstance> before = mixer->trackAt(ti).midi->instances();
+            const std::size_t ci = static_cast<std::size_t>(s.selClip);
+            const std::uint32_t oldId = before[ci].patternId;
+            if (patternUseCount(*mixer, oldId) > 1) {
+                const std::uint32_t own = clonePattern(*patterns, oldId);
+                if (own != kNoPattern) {
+                    std::vector<MidiClipInstance> after = before;
+                    after[ci].patternId = own;
+                    commitMidi(ti, std::move(before), std::move(after), "Make Unique");
+                    s.madeUniqueTrack = s.selTrack;
+                    s.madeUniqueClip = s.selClip;
+                    s.madeUniqueFrom = oldId;
+                    s.madeUniqueTo = own;
+                }
+            }
+        } else if (duplicateAny && haveSel) {
             const std::size_t ti = static_cast<std::size_t>(s.selTrack);
             std::vector<AudioClip> before = mixer->trackAt(ti).track->clips();
             const AudioClip& src = before[static_cast<std::size_t>(s.selClip)];
@@ -1072,8 +1126,21 @@ void TimelineWidget::render(
                             }
 
                             const bool known = patterns != nullptr && patterns->valid(inst.patternId);
+
+                            // Two linked squares: another clip plays the same notes.
+                            const bool shared = known && box.w >= 48.0f &&
+                                                patternUseCount(*mixer, inst.patternId) > 1;
+                            if (shared) {
+                                const ColorRgb ic = selected ? theme::kPaper : theme::kInk;
+                                const float ix = box.x + box.w - 15.0f;
+                                const float iy = header.y + 3.0f;
+                                paint.outline(RectPx{ix, iy, 7.0f, 6.0f}, view, ic);
+                                paint.outline(RectPx{ix + 4.0f, iy, 7.0f, 6.0f}, view, ic);
+                            }
+
                             RectPx textArea{};
-                            if (intersect(RectPx{header.x + 1.0f, header.y, header.w - 2.0f, header.h}, view, textArea)) {
+                            if (intersect(RectPx{header.x + 1.0f, header.y, header.w - 2.0f - (shared ? 15.0f : 0.0f), header.h},
+                                          view, textArea)) {
                                 const std::string& name = known ? patterns->name(inst.patternId)
                                                                 : mixer->trackAt(i).track->name();
                                 smallWords.text(

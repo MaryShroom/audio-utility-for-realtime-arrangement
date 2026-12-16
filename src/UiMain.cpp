@@ -543,6 +543,8 @@ int main() {
             timelineMouse.deletePressed = false;
             timelineMouse.splitPressed = false;
             timelineMouse.duplicatePressed = false;
+            timelineMouse.duplicateSharedPressed = false;
+            timelineMouse.makeUniquePressed = false;
         } else {
             mouse.deletePressed = false;   // not for the piano roll
         }
@@ -558,8 +560,18 @@ int main() {
         // Ruler scrubbing, scrollbars, mouse wheel, clip select / move / trim / split / delete
         aura::ui::TimelineWidget::update(
             timelineState, timelineMouse, dtSec, layout.timeline, transport,
-            engine.sampleRate(), mixer.trackCount(), &mixer, &undoStack
+            engine.sampleRate(), mixer.trackCount(), &mixer, &undoStack, &patternStore
         );
+
+        // "Make Unique" on the clip the piano roll shows: keep showing that clip, now on its own notes.
+        if (timelineState.madeUniqueTrack >= 0) {
+            if (rollTarget.open && rollTarget.track == timelineState.madeUniqueTrack &&
+                rollTarget.clip == timelineState.madeUniqueClip &&
+                rollTarget.patternId == timelineState.madeUniqueFrom) {
+                rollTarget.patternId = timelineState.madeUniqueTo;
+                }
+                timelineState.madeUniqueTrack = -1;
+        }
 
         // Double-click on a MIDI clip: show it in the piano roll.
         if (timelineState.openRollTrack >= 0 && timelineState.openRollClip >= 0) {

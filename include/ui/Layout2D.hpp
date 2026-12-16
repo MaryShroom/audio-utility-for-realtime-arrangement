@@ -814,7 +814,9 @@ struct MouseInputState {
     bool undoPressed{false};       // Ctrl+Z
     bool redoPressed{false};       // Ctrl+Shift+Z or Ctrl+Y
     bool splitPressed{false};      // S
-    bool duplicatePressed{false};  // Ctrl+D
+    bool duplicatePressed{false};  // Ctrl+D: duplicate. A MIDI clip gets its own copy of the notes.
+    bool duplicateSharedPressed{false};  // Ctrl+Shift+D: a MIDI clip's copy shares the notes
+    bool makeUniquePressed{false};       // U: give a shared MIDI clip its own copy of the notes
 };
 
 // Converts a mouse X inside `scrubRect` into a beat position clamped to [0, maxBeats].

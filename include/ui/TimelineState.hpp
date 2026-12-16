@@ -42,6 +42,13 @@ namespace aura::ui {
         int openRollTrack{-1};
         int openRollClip{-1};
 
+        // Set when "Make Unique" moved a clip to a new pattern, so the piano roll can follow it.
+        // UiMain reads it and sets madeUniqueTrack back to -1.
+        int madeUniqueTrack{-1};
+        int madeUniqueClip{-1};
+        std::uint32_t madeUniqueFrom{0};
+        std::uint32_t madeUniqueTo{0};
+
         // Set by a right-click on a track name ("open the track menu here"). UiMain reads it and
         // sets menuTrack back to -1. The click also selects that track.
         int menuTrack{-1};
