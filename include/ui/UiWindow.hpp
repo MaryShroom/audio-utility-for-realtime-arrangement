@@ -39,6 +39,10 @@ public:
     void endFrame() noexcept;
     void paceFrame(std::uint64_t frameStartTicksMs) const noexcept;
 
+    // Turn typing on while a text box is being edited. Off by default: key presses and SDL
+    // text events only reach MouseInputState::text and the edit keys while it is on.
+    void setTextInput(bool on) noexcept;
+
     void setTargetFps(std::uint32_t fps) noexcept { if (fps > 0) targetFps_ = fps; }
 
     [[nodiscard]] const MouseInputState& mouseState() const noexcept { return mouse_; }
@@ -56,6 +60,7 @@ private:
     int drawableHeight_{720};
     std::uint32_t targetFps_{30};
     bool shouldClose_{false};
+    bool textInputOn_{false};
 
     MouseInputState mouse_{};
 };

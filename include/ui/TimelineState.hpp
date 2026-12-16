@@ -3,7 +3,9 @@
 #include "AudioClip.hpp"
 #include "MidiClip.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace aura::ui {
@@ -54,6 +56,16 @@ namespace aura::ui {
         int menuTrack{-1};
         float menuX{0.0f};
         float menuY{0.0f};
+
+        // Renaming a track in place. renameRequest is set by a double-click on a track name (UiMain
+        // starts the edit and sets it back to -1). renameTrack is the track being edited (-1 = none);
+        // the text and cursor (a byte offset) are what the box shows. renameCommit is set when the
+        // mouse clicks away from the box.
+        int renameRequest{-1};
+        int renameTrack{-1};
+        std::string renameText;
+        std::size_t renameCursor{0};
+        bool renameCommit{false};
 
         // Same idea for a MIDI clip being dragged (the track's list before the drag, in beats).
         std::vector<MidiClipInstance> midiBefore;

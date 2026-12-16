@@ -817,6 +817,16 @@ struct MouseInputState {
     bool duplicatePressed{false};  // Ctrl+D: duplicate. A MIDI clip gets its own copy of the notes.
     bool duplicateSharedPressed{false};  // Ctrl+Shift+D: a MIDI clip's copy shares the notes
     bool makeUniquePressed{false};       // U: give a shared MIDI clip its own copy of the notes
+
+    // Typing, for text boxes. Only filled while text input is on (UiWindow::setTextInput).
+    char text[32]{};               // characters typed this frame, UTF-8, NUL-terminated
+    bool backspaceKey{false};      // these repeat while the key is held
+    bool deleteKey{false};
+    bool leftKey{false};
+    bool rightKey{false};
+    bool homeKey{false};
+    bool endKey{false};
+    bool enterKey{false};
 };
 
 // Converts a mouse X inside `scrubRect` into a beat position clamped to [0, maxBeats].

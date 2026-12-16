@@ -22,6 +22,7 @@
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
 #include "ui/TrackColours.hpp"
+#include "ui/TextEdit.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -362,6 +363,8 @@ int main() {
             mouse.leftDown || mouse.leftPressed || mouse.leftReleased ||
             (std::fabs(mouse.wheelX) > 0.0f) || (std::fabs(mouse.wheelY) > 0.0f) ||
             mouse.rightPressed || mouse.deletePressed ||
+            mouse.text[0] != '\0' || mouse.backspaceKey || mouse.deleteKey || mouse.leftKey ||
+            mouse.rightKey || mouse.homeKey || mouse.endKey || mouse.enterKey ||
             hadMouseDelta;
 
         if (anyInputEvent) activeHoldUntilMs = frameStartMs + kInputHoldMs;
@@ -439,7 +442,7 @@ int main() {
             menuItems[kAddAudio] = {"Add audio track", !trackMenuFull};
             menuItems[kAddMidi] = {"Add MIDI track", !trackMenuFull};
             menuItems[kDuplicate] = {"Duplicate track", haveSelTrack && !trackMenuFull, false, false, {}, true};
-            menuItems[kRename] = {"Rename", false};
+            menuItems[kRename] = {"Rename", haveSelTrack};
             menuItems[kColour] = {"Colour", haveSelTrack};
             menuItems[kRemove] = {"Remove track", haveSelTrack, false, false, {}, true};
             menuCount = 6;
@@ -480,6 +483,8 @@ int main() {
         } else if (trackMenuPage == TrackMenuPage::ConfirmRemove && trackChoice >= 0) {
             removeNow = (trackChoice == 1);
             trackMenuPage = TrackMenuPage::Main;
+        } else if (trackMenuPage == TrackMenuPage::Main && trackChoice == kRename && haveSelTrack) {
+            timelineState.renameRequest = timelineState.selTrack;
         } else if (trackMenuPage == TrackMenuPage::Main && trackChoice == kColour && haveSelTrack) {
             showMenuPage(TrackMenuPage::Colours);
         } else if (trackMenuPage == TrackMenuPage::Main && trackChoice == kRemove && haveSelTrack) {
@@ -543,6 +548,9 @@ int main() {
             timelineState.dragChanged = false;
             timelineState.openRollTrack = -1;
             timelineState.openRollClip = -1;
+            timelineState.renameRequest = -1;
+            timelineState.renameTrack = -1;
+            window.setTextInput(false);
             mixerState.drag = aura::ui::MixerState::Drag::None;
             mixerState.activeTrack = 0;
             // The piano roll follows its track, or closes if that track is the one that went.
@@ -583,6 +591,16 @@ int main() {
         if (mouse.toggleLeftPressed && !leftAutoFolded) leftPanelState.collapsed = !leftPanelState.collapsed;
         if (mouse.toggleBottomPressed && !bottomAutoFolded) panelState.collapsed = !panelState.collapsed;
         if (mouse.toggleRightPressed && !rightAutoFolded) rightPanelState.collapsed = !rightPanelState.collapsed;
+
+        // Renaming a track: the text box owns the keyboard, so shortcuts (Delete, S, Ctrl+Z ...) are
+        // switched off while it is open.
+        if (timelineState.renameTrack >= 0) {
+            mouse.deletePressed = mouse.splitPressed = mouse.duplicatePressed = false;
+            mouse.copyPressed = mouse.cutPressed = mouse.pastePressed = false;
+            mouse.selectAllPressed = mouse.deselectPressed = false;
+            mouse.undoPressed = mouse.redoPressed = false;
+            mouse.toggleLeftPressed = mouse.toggleBottomPressed = mouse.toggleRightPressed = false;
+        }
 
         // Clip editing keys go to whatever is under the mouse: the timeline, or the piano roll.
         // Undo / redo are global.
@@ -685,6 +703,57 @@ int main() {
                    (undoStack.undoCount() != undoCountBefore || undoStack.redoCount() != redoCountBefore)) {
             committedNotes = notesWithoutSelection(rollPattern->notes());
             rollPattern->notesMutable() = committedNotes;   // also clears the selection
+        }
+
+        // Start, type into, and finish a track rename.
+        {
+            const auto endRename = [&](bool keep) {
+                if (keep && timelineState.renameTrack >= 0 &&
+                    static_cast<std::size_t>(timelineState.renameTrack) < mixer.trackCount()) {
+                    MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(timelineState.renameTrack));
+                    const bool blank = timelineState.renameText.find_first_not_of(' ') == std::string::npos;
+                    if (!t.isRemoved() && !blank) t.track->setName(timelineState.renameText);
+                }
+                timelineState.renameTrack = -1;
+                timelineState.renameCommit = false;
+                window.setTextInput(false);
+            };
+
+            if (timelineState.renameRequest >= 0) {
+                const auto ti = static_cast<std::size_t>(timelineState.renameRequest);
+                if (timelineState.renameTrack >= 0) endRename(true);
+                if (ti < mixer.trackCount() && !mixer.trackAt(ti).isRemoved()) {
+                    timelineState.renameTrack = timelineState.renameRequest;
+                    timelineState.renameText = mixer.trackAt(ti).track->name();
+                    timelineState.renameCursor = timelineState.renameText.size();
+                    timelineState.renameCommit = false;
+                    window.setTextInput(true);
+                }
+                timelineState.renameRequest = -1;
+            } else if (timelineState.renameTrack >= 0) {
+                const bool gone = static_cast<std::size_t>(timelineState.renameTrack) >= mixer.trackCount() ||
+                                  mixer.trackAt(static_cast<std::size_t>(timelineState.renameTrack)).isRemoved();
+                if (gone) {
+                    endRename(false);
+                } else if (rawMouse.deselectPressed) {          // Esc: cancel
+                    endRename(false);
+                } else if (rawMouse.enterKey || timelineState.renameCommit ||
+                           trackMenuState.open || settingsState.open) {
+                    endRename(true);
+                } else {
+                    namespace te = aura::ui::textedit;
+                    std::string& txt = timelineState.renameText;
+                    std::size_t& cur = timelineState.renameCursor;
+                    cur = std::min(cur, txt.size());
+                    if (rawMouse.text[0] != '\0') te::insert(txt, cur, rawMouse.text, 31);   // the name holds 31 bytes
+                    if (rawMouse.backspaceKey) te::backspace(txt, cur);
+                    if (rawMouse.deleteKey) te::del(txt, cur);
+                    if (rawMouse.leftKey) te::left(txt, cur);
+                    if (rawMouse.rightKey) te::right(txt, cur);
+                    if (rawMouse.homeKey) cur = 0;
+                    if (rawMouse.endKey) cur = txt.size();
+                }
+            }
         }
 
         // A right-click on a track name opens the track menu at the mouse.

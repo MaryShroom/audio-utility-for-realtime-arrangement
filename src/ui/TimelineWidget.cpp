@@ -529,6 +529,9 @@ void TimelineWidget::update(
         }
     }
 
+    // A click away from the track being renamed ends the edit (the click still does its normal job).
+    if (m.leftPressed && s.renameTrack >= 0 && headRowAt() != s.renameTrack) s.renameCommit = true;
+
     // What did the click land on?
     if (m.leftPressed) {
         if (mixer != nullptr && pointInRect(g.heads, m.x, m.y)) {
@@ -558,6 +561,7 @@ void TimelineWidget::update(
             if (ti >= 0) {
                 s.selTrack = ti;
                 s.selClip = -1;
+                if (m.leftDoubleClicked) s.renameRequest = ti;   // double-click on the name: rename
             }
         } else if (pointInRect(g.ruler, m.x, m.y)) {
             s.drag = Drag::Ruler;
@@ -1270,7 +1274,22 @@ void TimelineWidget::render(
                     EllipsisMode::End
                 );
 
-                words.text(fittedTrackName.c_str(), textX, top + 6.0f, g.heads, theme::kInk);
+                if (static_cast<int>(i) == state.renameTrack) {
+                    // The name as a text box: the text scrolls so the cursor stays visible.
+                    const RectPx box{textX - 4.0f, top + 3.0f, availW + 8.0f, 21.0f};
+                    paint.fill(box, g.heads, theme::kPaper);
+                    paint.outline(box, g.heads, theme::kInk);
+                    const std::size_t cur = std::min(state.renameCursor, state.renameText.size());
+                    const float toCursor = font.measureTextWidth(state.renameText.substr(0, cur).c_str());
+                    const float shift = std::max(0.0f, toCursor - (availW - 2.0f));
+                    RectPx inner{};
+                    if (intersect(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, g.heads, inner)) {
+                        words.text(state.renameText.c_str(), textX - shift, top + 6.0f, inner, theme::kInk);
+                        paint.fill(RectPx{std::floor(textX - shift + toCursor), top + 6.0f, 1.0f, 14.0f}, inner, theme::kInk);
+                    }
+                } else {
+                    words.text(fittedTrackName.c_str(), textX, top + 6.0f, g.heads, theme::kInk);
+                }
 
                 // The track's colour, as a stripe beside the name.
                 if (const std::uint8_t col = mixer->trackAt(i).colour; col > 0 && col < kTrackColourCount) {

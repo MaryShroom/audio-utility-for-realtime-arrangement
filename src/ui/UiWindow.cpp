@@ -4,6 +4,7 @@
 #include <SDL2/SDL_opengl.h>
 
 #include <algorithm>
+#include <cstring>
 
 namespace aura::ui {
 
@@ -67,6 +68,12 @@ void UiWindow::shutdown() noexcept {
     }
 }
 
+void UiWindow::setTextInput(bool on) noexcept {
+    textInputOn_ = on;
+    if (on) SDL_StartTextInput();
+    else SDL_StopTextInput();
+}
+
 bool UiWindow::pollEvents(int timeoutMs) noexcept {
     if (!window_) {
         shouldClose_ = true;
@@ -94,6 +101,14 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.duplicatePressed = false;
     mouse_.duplicateSharedPressed = false;
     mouse_.makeUniquePressed = false;
+    mouse_.text[0] = '\0';
+    mouse_.backspaceKey = false;
+    mouse_.deleteKey = false;
+    mouse_.leftKey = false;
+    mouse_.rightKey = false;
+    mouse_.homeKey = false;
+    mouse_.endKey = false;
+    mouse_.enterKey = false;
 
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
@@ -120,7 +135,26 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                         mouse_.wheelY += static_cast<float>(ev.wheel.y);
                     }
                     break;
+                case SDL_TEXTINPUT:
+                    if (textInputOn_) {
+                        const std::size_t used = std::strlen(mouse_.text);
+                        std::strncat(mouse_.text, ev.text.text, sizeof(mouse_.text) - 1 - used);
+                    }
+                    break;
                 case SDL_KEYDOWN:
+                    if (textInputOn_) {
+                        switch (ev.key.keysym.sym) {
+                            case SDLK_BACKSPACE: mouse_.backspaceKey = true; break;
+                            case SDLK_DELETE:    mouse_.deleteKey = true; break;
+                            case SDLK_LEFT:      mouse_.leftKey = true; break;
+                            case SDLK_RIGHT:     mouse_.rightKey = true; break;
+                            case SDLK_HOME:      mouse_.homeKey = true; break;
+                            case SDLK_END:       mouse_.endKey = true; break;
+                            case SDLK_RETURN:
+                            case SDLK_KP_ENTER:  if (ev.key.repeat == 0) mouse_.enterKey = true; break;
+                            default: break;
+                        }
+                    }
                     if (ev.key.repeat == 0 &&
                         (ev.key.keysym.sym == SDLK_DELETE || ev.key.keysym.sym == SDLK_BACKSPACE)) {
                         mouse_.deletePressed = true;
