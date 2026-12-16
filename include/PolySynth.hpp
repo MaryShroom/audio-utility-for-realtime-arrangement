@@ -169,10 +169,14 @@ public:
     }
 
     void setAdsr(float attackSec, float decaySec, float sustainLevel, float releaseSec) noexcept {
-        attackSec_ = attackSec;
-        decaySec_ = decaySec;
+        if (!std::isfinite(attackSec) || !std::isfinite(decaySec) ||
+            !std::isfinite(sustainLevel) || !std::isfinite(releaseSec))
+            return;
+
+        attackSec_ = std::max(0.0005f, attackSec);
+        decaySec_ = std::max(0.0005f, decaySec);
         sustain_ = std::clamp(sustainLevel, 0.0f, 1.0f);
-        releaseSec_ = releaseSec;
+        releaseSec_ = std::max(0.0005f, releaseSec);
         for (auto& voice : voices_) {
             voice.env.setParameters(attackSec_, decaySec_, sustain_, releaseSec_);
         }

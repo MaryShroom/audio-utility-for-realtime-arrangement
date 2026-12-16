@@ -6,7 +6,7 @@
 
 Oscillator::Oscillator(float frequency, float sampleRate, float gain, Waveform waveform)
     : frequency_(std::max(0.0f, frequency)),
-      gain_(gain),
+      gain_(std::max(0.0f, gain)),
       waveform_(waveform),
       sampleRate_(sampleRate > 0.0f ? sampleRate : 48000.0f),
       phase_(0.0f) {}
@@ -16,7 +16,7 @@ void Oscillator::setFreq(float frequency) noexcept {
 }
 
 void Oscillator::setGain(float gain) noexcept {
-    gain_.store(gain, std::memory_order_release);
+    gain_.store(std::max(0.0f, gain), std::memory_order_release);
 }
 
 void Oscillator::setWaveform(Waveform waveform) noexcept {
@@ -36,8 +36,10 @@ Waveform Oscillator::waveform() const noexcept {
 }
 
 void Oscillator::fillBuffer(std::span<float> monoSamples) noexcept {
-    const float freq = frequency_.load(std::memory_order_acquire);
-    const float gain = gain_.load(std::memory_order_acquire);
+    const float rawFreq = frequency_.load(std::memory_order_acquire);
+    const float nyquist = sampleRate_ * 0.5f;
+    const float freq = std::clamp(rawFreq, 0.0f, nyquist);
+    const float gain = std::max(0.0f, gain_.load(std::memory_order_acquire));
     const Waveform wf = waveform_.load(std::memory_order_acquire);
     const float phaseIncrement = freq / sampleRate_;
 

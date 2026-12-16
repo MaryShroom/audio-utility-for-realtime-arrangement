@@ -19,7 +19,7 @@ public:
     Oscillator(const Oscillator&) = delete;
     Oscillator& operator=(const Oscillator&) = delete;
 
-    // Disable moving (owns std::thread and std::mutex)
+    // Disable moving (phase state is tied to in-place audio rendering)
     Oscillator(Oscillator&&) = delete;
     Oscillator& operator=(Oscillator&&) = delete;
 

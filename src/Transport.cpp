@@ -26,12 +26,13 @@ void Transport::seek(std::size_t frame) noexcept {
 }
 
 void Transport::resetPosition(std::size_t frame) noexcept {
+    const std::uint64_t clampedFrame =
+        std::min<std::uint64_t>(static_cast<std::uint64_t>(frame), kPosMask);
     std::uint64_t word = positionWord_.load(std::memory_order_acquire);
     while (true) {
         const std::uint64_t version = ((word >> 48) + 1u) & 0xFFFFu;
-        const std::uint64_t next = (version << 48) | (static_cast<std::uint64_t>(frame) & kPosMask);
-        if (positionWord_.compare_exchange_weak(word, next, std::memory_order_acq_rel, std::memory_order_acquire))
-            return;
+        const std::uint64_t next = (version << 48) | clampedFrame;
+        if (positionWord_.compare_exchange_weak(word, next, std::memory_order_acq_rel, std::memory_order_acquire)) return;
     }
 }
 

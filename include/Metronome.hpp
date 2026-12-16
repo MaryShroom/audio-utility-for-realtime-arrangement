@@ -43,20 +43,28 @@ public:
     }
 
     void setFrequencies(float accentHz, float normalHz) noexcept {
-        accentHz_ = std::max(20.0f, accentHz);
-        normalHz_ = std::max(20.0f, normalHz);
+        if (std::isfinite(accentHz))
+            accentHz_.store(std::max(20.0f, accentHz), std::memory_order_release);
+
+        if (std::isfinite(normalHz))
+            normalHz_.store(std::max(20.0f, normalHz), std::memory_order_release);
+
     }
 
     void setClickDurationSec(float seconds) noexcept {
-        clickDurationSec_ = std::clamp(seconds, 0.002f, 0.25f);
+        if (!std::isfinite(seconds)) return;
+        clickDurationSec_.store(std::clamp(seconds, 0.002f, 0.25f), std::memory_order_release);
     }
 
     // Triggers a click immediately at the current audio sample position.
     void triggerClick(bool accented) noexcept {
-        const float freq = accented ? accentHz_ : normalHz_;
+        const float freq = accented
+            ? accentHz_.load(std::memory_order_acquire)
+            : normalHz_.load(std::memory_order_acquire);
         const float gain = gain_.load(std::memory_order_acquire);
+        const float duration = clickDurationSec_.load(std::memory_order_acquire);
         const std::size_t clickSamples = std::max<std::size_t>(
-            1, static_cast<std::size_t>(clickDurationSec_ * sampleRate_)
+            1, static_cast<std::size_t>(duration * sampleRate_)
         );
 
         active_ = true;
@@ -147,9 +155,9 @@ public:
 
 private:
     double sampleRate_{48000.0};
-    float accentHz_{1760.0f};
-    float normalHz_{880.0f};
-    float clickDurationSec_{0.025f};
+    std::atomic<float> accentHz_{1760.0f};
+    std::atomic<float> normalHz_{880.0f};
+    std::atomic<float> clickDurationSec_{0.025f};
 
     std::atomic<bool> enabled_{true};
     std::atomic<float> gain_{0.35f};
