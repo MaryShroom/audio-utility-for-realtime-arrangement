@@ -468,6 +468,23 @@ void TimelineWidget::update(
         float target = std::clamp(s.pxPerBeat * factor, kMinBeatPx, kMaxBeatPx);
         if (m.zoomResetPressed) target = kBeatPx;
 
+        // The zoom slider (log scale: the same step feels the same at every zoom). Double-click resets.
+        const RectPx slider = zoomSliderRect(bounds);
+        if (s.drag == TimelineState::Drag::None && slider.w > 0.0f && m.leftPressed &&
+            pointInRect(slider, m.x, m.y)) {
+            if (m.leftDoubleClicked) target = kBeatPx;
+            else s.zoomSliderDrag = true;
+        }
+        if (s.zoomSliderDrag) {
+            if (!m.leftDown || m.leftReleased || slider.w <= 0.0f) {
+                s.zoomSliderDrag = false;
+            } else {
+                const float run = std::max(1.0f, slider.w - kSliderHandleW);
+                const float t = std::clamp((m.x - slider.x - kSliderHandleW * 0.5f) / run, 0.0f, 1.0f);
+                target = kMinBeatPx * std::pow(kMaxBeatPx / kMinBeatPx, t);
+            }
+        }
+
         if (s.drag == TimelineState::Drag::None && target != s.pxPerBeat) {
             const Geo before = computeGeo(bounds, trackCount, s.pxPerBeat);
             const float oldScroll = std::clamp(s.scrollX, 0.0f, before.maxScrollX);
@@ -1205,6 +1222,19 @@ void TimelineWidget::render(
             );
             fillHairlineH(paint, bounds.x, bounds.y + kTitleH, bounds.w, bounds, theme::kInk);
 
+            // Zoom slider (left of the title): a groove, the part up to the handle in ink, the handle.
+            {
+                const RectPx sl = zoomSliderRect(bounds);
+                if (sl.w > 0.0f) {
+                    const float t = std::clamp(std::log(beatPx / kMinBeatPx) / std::log(kMaxBeatPx / kMinBeatPx), 0.0f, 1.0f);
+                    const float hx = std::floor(sl.x + t * (sl.w - kSliderHandleW));
+                    const float cy = std::floor(sl.y + sl.h * 0.5f);
+                    paint.fill(RectPx{sl.x, cy - 1.0f, sl.w, 2.0f}, bounds, theme::kGrid);
+                    paint.fill(RectPx{sl.x, cy - 1.0f, hx - sl.x, 2.0f}, bounds, theme::kInk);
+                    paint.fill(RectPx{hx, sl.y + 2.0f, kSliderHandleW, sl.h - 4.0f}, bounds, theme::kInk);
+                }
+            }
+
             // 2. Lanes: grid, clips, playhead
             {
                 const RectPx& view = g.lanes;
@@ -1490,6 +1520,11 @@ void TimelineWidget::render(
 RectPx TimelineWidget::addButtonRect(RectPx bounds) noexcept {
     if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return RectPx{};
     return RectPx{bounds.x + 6.0f, bounds.y + kTitleH + 3.0f, kHeadW - 12.0f, kRulerH - 6.0f};
+}
+
+RectPx TimelineWidget::zoomSliderRect(RectPx bounds) noexcept {
+    if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return RectPx{};
+    return RectPx{bounds.x + 6.0f, bounds.y + 2.0f, kHeadW - 12.0f, kTitleH - 4.0f};
 }
 
 RectPx TimelineWidget::cornerRect(RectPx bounds, std::size_t trackCount, float beatPx) noexcept {

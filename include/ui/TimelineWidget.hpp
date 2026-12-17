@@ -40,6 +40,10 @@ public:
     // Always there (empty only if the timeline is too small to hold it).
     [[nodiscard]] static RectPx addButtonRect(RectPx bounds) noexcept;
 
+    // The zoom slider: the empty cell above "+ Track", left of the title. Empty if the timeline is too small.
+    [[nodiscard]] static RectPx zoomSliderRect(RectPx bounds) noexcept;
+    static constexpr float kSliderHandleW = 8.0f;
+
     // The strip under the track names (beside the horizontal scrollbar). Empty if there is none.
     [[nodiscard]] static RectPx cornerRect(RectPx bounds, std::size_t trackCount,
                                            float beatPx = kBeatPx) noexcept;
