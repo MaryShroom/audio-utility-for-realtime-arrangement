@@ -26,6 +26,7 @@ struct SidePanelState {
     RectPx floatRect{};   // w == 0: not placed yet, it starts near its own side
     enum class FloatDrag : std::uint8_t { None, Move, Resize };
     FloatDrag floatDrag{FloatDrag::None};
+    bool lastPressOnTitle{false};   // the press before this one was on the title bar (a double-click must be two title clicks)
     std::uint8_t floatEdges{0};   // while resizing: which edges are being dragged (floatresize::k...)
     float floatDragStartX{0.0f};
     float floatDragStartY{0.0f};

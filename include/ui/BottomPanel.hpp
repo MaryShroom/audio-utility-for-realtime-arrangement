@@ -35,6 +35,7 @@ struct BottomPanelState {
         bool floating{false};
         RectPx rect{};   // where it floats (w == 0: not placed yet)
         FloatDrag drag{FloatDrag::None};
+        bool lastPressOnTitle{false};   // the press before this one was on the title bar (a double-click must be two title clicks)
         std::uint8_t edges{0};   // while resizing: which edges are being dragged (floatresize::k...)
         float dragStartX{0.0f};
         float dragStartY{0.0f};

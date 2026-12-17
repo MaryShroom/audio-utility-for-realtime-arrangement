@@ -187,7 +187,11 @@ bool SidePanel::updateFloating(
         return true;   // the release frame still belongs to the drag
     }
 
-    if (!mouse.leftPressed || !pointInRect(r, mouse.x, mouse.y)) return false;
+    if (!mouse.leftPressed) return false;
+    // SDL counts a "double click" for any two quick presses near each other. Docking needs both on the title bar.
+    const bool titleArmed = state.lastPressOnTitle;
+    state.lastPressOnTitle = false;
+    if (!pointInRect(r, mouse.x, mouse.y)) return false;
 
     auto dock = [&]() noexcept { state.floating = false; };
 
@@ -201,7 +205,8 @@ bool SidePanel::updateFloating(
         state.floatDrag = SidePanelState::FloatDrag::Resize;
         state.floatEdges = edges;
     } else if (pointInRect(RectPx{r.x, r.y, r.w, kFloatTitleH}, mouse.x, mouse.y)) {
-        if (mouse.leftDoubleClicked) {
+        state.lastPressOnTitle = true;
+        if (mouse.leftDoubleClicked && titleArmed) {
             dock();
             return true;
         }

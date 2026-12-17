@@ -280,7 +280,11 @@ bool BottomPanel::updateFloating(
         return true;   // the release frame still belongs to the drag
     }
 
-    if (!mouse.leftPressed || !pointInRect(r, mouse.x, mouse.y)) return false;
+    if (!mouse.leftPressed) return false;
+    // SDL counts a "double click" for any two quick presses near each other. Docking needs both on the title bar.
+    const bool titleArmed = f.lastPressOnTitle;
+    f.lastPressOnTitle = false;
+    if (!pointInRect(r, mouse.x, mouse.y)) return false;
     state.floatTop = tab;   // a click brings the panel to the front
 
     if (pointInRect(dockButton(r), mouse.x, mouse.y)) {
@@ -293,7 +297,8 @@ bool BottomPanel::updateFloating(
         f.drag = BottomPanelState::FloatDrag::Resize;
         f.edges = edges;
     } else if (pointInRect(RectPx{r.x, r.y, r.w, kFloatTitleH}, mouse.x, mouse.y)) {
-        if (mouse.leftDoubleClicked) {
+        f.lastPressOnTitle = true;
+        if (mouse.leftDoubleClicked && titleArmed) {
             state.dock(tab);
             return true;
         }
