@@ -187,7 +187,9 @@ void UiRenderer::render(
         preferredLeftW,
         leftCollapsed,
         preferredRightW,
-        rightCollapsed
+        rightCollapsed,
+        leftPanelState != nullptr && leftPanelState->floating,
+        rightPanelState != nullptr && rightPanelState->floating
     );
 
     if (!fontBakeAttempted_) {
@@ -337,13 +339,13 @@ void UiRenderer::render(
 
     if (layout.leftPanelVisible) {
         leftPanel_.render(
-            quadBatch_, leftState, "LEFT", fontAtlas_, glyphScratch_,
+            quadBatch_, leftState, "LEFT", fontAtlas_, iconAtlas_, glyphScratch_,
             layout.leftPanel, w, h, enableFn, disableFn, scissorFn);
     }
 
     if (layout.rightPanelVisible) {
         rightPanel_.render(
-            quadBatch_, rightState, "RIGHT", fontAtlas_, glyphScratch_,
+            quadBatch_, rightState, "RIGHT", fontAtlas_, iconAtlas_, glyphScratch_,
             layout.rightPanel, w, h, enableFn, disableFn, scissorFn);
     }
 
@@ -423,6 +425,26 @@ void UiRenderer::render(
         }
     };
 
+    // Docked bottom panel first: every floating panel is drawn over it.
+    if (!(panelState != nullptr && panelState->floating) && layout.mixerVisible) {
+        drawBottomPanel(layout.mixer, layout.collapsed);
+    }
+
+    // Floating side panels, then the floating bottom panel on top of them.
+    auto drawFloatingSide = [&](const SidePanelState* st, SidePanel::Side side, const SidePanel& panelObj,
+                                const char* title) noexcept {
+        if (st == nullptr || !st->floating) return;
+        const RectPx frame = SidePanel::floatingRect(*st, side, w, h);
+        panelObj.renderFloating(
+            quadBatch_, *st, title, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
+            enableFn, disableFn, scissorFn);
+        panelObj.renderFloating(   // the border last, so nothing drawn in the body can cover it
+            quadBatch_, *st, title, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
+            enableFn, disableFn, scissorFn, /*borderOnly=*/true);
+    };
+    drawFloatingSide(leftPanelState, SidePanel::Side::Left, leftPanel_, "LEFT");
+    drawFloatingSide(rightPanelState, SidePanel::Side::Right, rightPanel_, "RIGHT");
+
     if (panelState != nullptr && panelState->floating) {
         const RectPx frame = BottomPanel::floatingRect(*panelState, w, h);
         bottomPanel_.renderFloatingFrame(
@@ -432,8 +454,6 @@ void UiRenderer::render(
         bottomPanel_.renderFloatingFrame(   // the border last: the tab strip and body would cover it
             quadBatch_, *panelState, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
             enableFn, disableFn, scissorFn, /*borderOnly=*/true);
-    } else if (layout.mixerVisible) {
-        drawBottomPanel(layout.mixer, layout.collapsed);
     }
 
     // Settings dropdown goes last so it covers everything under it.

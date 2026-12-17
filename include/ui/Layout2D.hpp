@@ -194,7 +194,9 @@ inline void addRectPx(
     float preferredLeftW = 0.0f,
     bool leftCollapsed = false,
     float preferredRightW = 0.0f,
-    bool rightCollapsed = false
+    bool rightCollapsed = false,
+    bool leftFloating = false,    // a floating side panel is not in the layout: the timeline takes its place
+    bool rightFloating = false
 ) noexcept {
     MainLayout out{};
     if (viewportW <= 0 || viewportH <= 0) return out;
@@ -263,13 +265,13 @@ inline void addRectPx(
     bool rightFolded = rightCollapsed;
     auto widthNeeded = [&]() noexcept {
         return kMinTimelineW
-            + (leftFolded ? kSideCollapsedW : kMinExpandedSideW + kGap)
-            + (rightFolded ? kSideCollapsedW : kMinExpandedSideW + kGap);
+            + (leftFloating ? 0.0f : (leftFolded ? kSideCollapsedW : kMinExpandedSideW + kGap))
+            + (rightFloating ? 0.0f : (rightFolded ? kSideCollapsedW : kMinExpandedSideW + kGap));
     };
-    if (widthNeeded() > innerW) rightFolded = true;
-    if (widthNeeded() > innerW) leftFolded = true;
-    out.leftCollapsed = leftFolded;
-    out.rightCollapsed = rightFolded;
+    if (!rightFloating && widthNeeded() > innerW) rightFolded = true;
+    if (!leftFloating && widthNeeded() > innerW) leftFolded = true;
+    out.leftCollapsed = leftFloating ? false : leftFolded;
+    out.rightCollapsed = rightFloating ? false : rightFolded;
 
     float curX = kPad;
     float availW = innerW;
@@ -278,8 +280,11 @@ inline void addRectPx(
     float rightW = 0.0f;
 
     if (allowSidePanels && middleH > 0.0f) {
-        const float reserveForRight = rightFolded ? kSideCollapsedW : (kMinExpandedSideW + kGap);
-        if (!leftFolded && innerW >= (kMinTimelineW + kMinExpandedSideW + kGap + reserveForRight)) {
+        const float reserveForRight = rightFloating ? 0.0f
+            : (rightFolded ? kSideCollapsedW : (kMinExpandedSideW + kGap));
+        if (leftFloating) {
+            // no left panel
+        } else if (!leftFolded && innerW >= (kMinTimelineW + kMinExpandedSideW + kGap + reserveForRight)) {
             const float maxLeft = std::max(kMinExpandedSideW, innerW - kMinTimelineW - kGap - reserveForRight);
             const float desiredL = (preferredLeftW > 0.0f)
                 ? preferredLeftW
@@ -292,7 +297,9 @@ inline void addRectPx(
         const float usedLeftAndGap = (lw > 0.0f) ? (lw + (!leftFolded ? kGap : 0.0f)) : 0.0f;
         const float availForRightAndTimeline = std::max(0.0f, innerW - usedLeftAndGap);
 
-        if (!rightFolded && availForRightAndTimeline >= (kMinTimelineW + kMinExpandedSideW + kGap)) {
+        if (rightFloating) {
+            // no right panel
+        } else if (!rightFolded && availForRightAndTimeline >= (kMinTimelineW + kMinExpandedSideW + kGap)) {
             const float maxRight = std::max(kMinExpandedSideW, availForRightAndTimeline - kMinTimelineW - kGap);
             const float desiredR = (preferredRightW > 0.0f)
                 ? preferredRightW

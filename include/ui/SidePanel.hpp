@@ -2,8 +2,10 @@
 
 #include "ui/Layout2D.hpp"
 #include "ui/FontAtlas.hpp"
+#include "ui/IconAtlas.hpp"
 #include "ui/TextDraw.hpp"
 
+#include <algorithm>
 #include <vector>
 #include <cstdint>
 
@@ -17,6 +19,16 @@ struct SidePanelState {
     bool resizing{false};
     float resizeStartX{0.0f};
     float resizeStartWidth{0.0f};
+
+    // Floating: the panel leaves the side of the window and sits on top of it with its own title
+    // bar. The timeline then takes the room it left.
+    bool floating{false};
+    RectPx floatRect{};   // w == 0: not placed yet, it starts near its own side
+    enum class FloatDrag : std::uint8_t { None, Move, Resize };
+    FloatDrag floatDrag{FloatDrag::None};
+    float floatDragStartX{0.0f};
+    float floatDragStartY{0.0f};
+    RectPx floatDragStartRect{};
 };
 
 // Empty resizable/collapsible side panel header + empty body frame ready for future widgets.
@@ -28,6 +40,53 @@ public:
     enum class Side : std::uint8_t { Left, Right };
 
     constexpr explicit SidePanel(Side side = Side::Left) noexcept : side_(side) {}
+
+    // Floating panel (same look and rules as the floating bottom panel)
+    static constexpr float kFloatTitleH = 18.0f;
+    static constexpr float kFloatMinW = 160.0f;
+    static constexpr float kFloatMinH = 120.0f;
+    static constexpr float kFloatEdge = 6.0f;   // the right and bottom edges resize
+    static constexpr float kFloatBorder = 2.0f;
+    static constexpr float kFloatPad = 2.0f;
+
+    // Where the floating panel is: placed on first use and always kept inside the window.
+    [[nodiscard]] static RectPx floatingRect(const SidePanelState& state, Side side, int viewportW, int viewportH) noexcept;
+
+    // The room inside the border and under the title bar, for the panel's own widgets.
+    [[nodiscard]] static RectPx floatingBodyRect(RectPx frame) noexcept {
+        const float inset = kFloatBorder + kFloatPad;
+        const float top = kFloatTitleH + kFloatPad;
+        return RectPx{
+            frame.x + inset,
+            frame.y + top,
+            std::max(0.0f, frame.w - 2.0f * inset),
+            std::max(0.0f, frame.h - top - inset)};
+    }
+
+    // Title bar drag, edge resize, the DOCK button. True while the floating panel owns the mouse.
+    static bool updateFloating(
+        SidePanelState& state,
+        Side side,
+        const MouseInputState& mouse,
+        int viewportW,
+        int viewportH
+    ) noexcept;
+
+    void renderFloating(
+        QuadBatch& batch,
+        const SidePanelState& state,
+        const char* title,
+        const FontAtlas& font,
+        const IconAtlas& icons,
+        std::vector<GlyphQuadPx>& glyphScratch,
+        RectPx frame,
+        int viewportW,
+        int viewportH,
+        ScissorGuard::GlEnableFn glEnableFn,
+        ScissorGuard::GlDisableFn glDisableFn,
+        ScissorGuard::GlScissorFn glScissorFn,
+        bool borderOnly = false   // true: only the 2 px border, drawn last
+    ) const noexcept;
 
     [[nodiscard]] static RectPx contentRect(RectPx panel, bool collapsed = false) noexcept {
         if (collapsed || panel.h <= kHeaderH) {
@@ -50,6 +109,7 @@ public:
         const SidePanelState& state,
         const char* title,
         const FontAtlas& font,
+        const IconAtlas& icons,
         std::vector<GlyphQuadPx>& glyphScratch,
         RectPx panel,
         int viewportW,
