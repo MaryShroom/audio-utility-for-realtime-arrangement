@@ -19,6 +19,7 @@
 #include "ui/TimelineWidget.hpp"
 #include "ui/BottomPanel.hpp"
 #include "ui/SidePanel.hpp"
+#include "ui/BrowserWidget.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
@@ -33,6 +34,8 @@
 #include <iostream>
 #include <vector>
 #include <array>
+#include <filesystem>
+#include <memory>
 #include <span>
 #include <exception>
 #include <string>
@@ -315,6 +318,19 @@ int main() {
 
     aura::ui::BottomPanelState panelState;
     aura::ui::SidePanelState leftPanelState;
+
+    // The browser (left panel): lists the folder the app was started in. Files dropped on a lane are
+    // loaded once and kept for the whole session (the audio thread points at them), so they are
+    // never freed while the clips may still play.
+    aura::ui::BrowserState browserState;
+    {
+        std::error_code ec;
+        browserState.root = std::filesystem::current_path(ec).string();
+        if (ec) browserState.root.clear();
+    }
+    std::vector<std::pair<std::string, std::unique_ptr<AudioClipData>>> browserClips;
+    constexpr std::size_t kMaxBrowserClips = 64;
+    constexpr std::uintmax_t kMaxDropBytes = 256ull * 1024 * 1024;
     aura::ui::SidePanelState rightPanelState;
     aura::ui::PianoRollState rollState;
 
@@ -959,6 +975,93 @@ int main() {
                 leftPanelState, mouse, layout.leftPanel, layout.leftResizeHandle,
                 layout.leftPanelMinW, layout.leftPanelMaxW);
         }
+        // Browser: tabs, file list, dragging a file out.
+        {
+            using aura::ui::RectPx;
+            RectPx body{};
+            if (leftPanelState.floating) {
+                body = SidePanel::floatingBodyRect(SidePanel::floatingRect(leftPanelState, SidePanel::Side::Left, viewW, viewH));
+            } else if (layout.leftPanelVisible && !layout.leftCollapsed) {
+                body = SidePanel::contentRect(layout.leftPanel, false);
+            }
+            const aura::ui::MouseInputState& bm =
+                (leftPanelState.floating && floatOwner == FloatOwner::Left) ? floatMouse : mouse;
+            aura::ui::BrowserWidget::update(browserState, bm, rawMouse, dtSec, body);
+
+            // Where a dragged file would land (shown on the timeline), and the drop itself.
+            const double beatsPerBar = std::max(1.0, static_cast<double>(transport.beatsPerBar()));
+            const double step = aura::ui::TimelineWidget::snapStepBeats(timelineState.snapIndex, beatsPerBar);
+            const auto snapped = [step](double b) { return step > 0.0 ? std::round(b / step) * step : b; };
+            timelineState.dropTrack = -1;
+            if (browserState.dragging && floatOwner == FloatOwner::None) {
+                const auto t = aura::ui::TimelineWidget::dropTargetAt(
+                    timelineState, layout.timeline, mixer.trackCount(), &mixer, rawMouse.x, rawMouse.y);
+                if (t.valid && !t.midi) {
+                    timelineState.dropTrack = static_cast<int>(t.track);
+                    timelineState.dropBeat = snapped(t.beat);
+                }
+            }
+            if (browserState.dropReady) {
+                browserState.dropReady = false;
+                const auto t = aura::ui::TimelineWidget::dropTargetAt(
+                    timelineState, layout.timeline, mixer.trackCount(), &mixer, browserState.dropX, browserState.dropY);
+                if (floatOwner == FloatOwner::None && t.valid) {
+                    const std::string path = browserState.dropPath;
+                    const std::string name = std::filesystem::path(path).filename().string();
+                    if (t.midi) {
+                        browserState.say("Audio files go on audio tracks, not MIDI tracks.");
+                    } else {
+                        std::error_code ec;
+                        const std::uintmax_t bytes = std::filesystem::file_size(path, ec);
+                        AudioClipData* data = nullptr;
+                        for (auto& kv : browserClips) {
+                            if (kv.first == path) data = kv.second.get();   // already loaded this session
+                        }
+                        if (data == nullptr) {
+                            if (ec) {
+                                browserState.say("Can't read " + name);
+                            } else if (bytes > kMaxDropBytes) {
+                                browserState.say(name + " is too big (over 256 MB).");
+                            } else if (browserClips.size() >= kMaxBrowserClips) {
+                                browserState.say("Too many files loaded this session.");
+                            } else {
+                                try {   // (reads the whole file here, so a big file pauses the window for a moment)
+                                    auto loaded = std::make_unique<AudioClipData>(
+                                        AudioClipData::loadFromWavFile(path, engine.sampleRate()));
+                                    if (loaded->empty()) {
+                                        browserState.say(name + " has no audio.");
+                                    } else if (loaded->sampleRate() != engine.sampleRate()) {
+                                        browserState.say(name + " is " + std::to_string(loaded->sampleRate()) +
+                                                         " Hz, the project runs at " + std::to_string(engine.sampleRate()) +
+                                                         " Hz.", 6.0f);
+                                    } else {
+                                        data = loaded.get();
+                                        browserClips.emplace_back(path, std::move(loaded));
+                                    }
+                                } catch (const std::exception& e) {
+                                    std::cerr << e.what() << '\n';
+                                    browserState.say("Could not load " + name);
+                                }
+                            }
+                        }
+                        if (data != nullptr) {
+                            AudioTrack& tr = *mixer.trackAt(t.track).track;
+                            std::vector<AudioClip> before = tr.clips();
+                            std::vector<AudioClip> after = before;
+                            after.push_back(AudioClip{
+                                .data = data,
+                                .timelineStartFrame = transport.beatsToFrames(snapped(t.beat), static_cast<double>(engine.sampleRate())),
+                                .sourceOffsetFrame = 0,
+                                .lengthFrames = data->frameCount()});
+                            undoStack.execute(std::make_unique<SetTrackClipsCommand>(tr, std::move(before), std::move(after), "Add Clip"));
+                            timelineState.selTrack = static_cast<int>(t.track);
+                            timelineState.selClip = static_cast<int>(tr.clips().size()) - 1;
+                            browserState.say("Added " + name);
+                        }
+                    }
+                }
+            }
+        }
         if (rightPanelState.floating) {
             SidePanel::updateFloating(rightPanelState, SidePanel::Side::Right,
                                       floatOwner == FloatOwner::Right ? floatMouse : mouse, viewW, viewH);
@@ -1113,7 +1216,7 @@ int main() {
         renderer.render(window, snapshot, metronome.isEnabled(), rawMouse, &timelineState, &mixer,
                         &mixerState, &panelState, &rollState, rollPattern, rollPattern != nullptr ? &rollInstance : nullptr,
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
-                        &trackMenuState, trackMenuItems);
+                        &trackMenuState, trackMenuItems, &browserState);
         window.endFrame();
 
         const bool overVertHandle =
@@ -1192,6 +1295,7 @@ int main() {
         const bool keepHighFps =
         transport.isPlaying() ||
         anyDragActive ||
+        browserState.dragging ||
         anyMeterActive ||
         (nowAfterRenderMs <= activeHoldUntilMs);
 

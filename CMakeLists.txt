@@ -135,6 +135,7 @@ if(AURA_ENABLE_UI)
         src/ui/MixerWidget.cpp
         src/ui/BottomPanel.cpp
         src/ui/SidePanel.cpp
+        src/ui/BrowserWidget.cpp
         src/ui/PianoRollWidget.cpp
         src/ui/QuadBatch.cpp
         src/ui/TimelineWidget.cpp

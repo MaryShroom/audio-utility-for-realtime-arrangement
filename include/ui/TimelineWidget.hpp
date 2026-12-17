@@ -44,6 +44,17 @@ public:
     [[nodiscard]] static RectPx zoomSliderRect(RectPx bounds) noexcept;
     static constexpr float kSliderHandleW = 8.0f;
 
+    // What is under a point, for dropping a file from the browser: the lane and the beat there
+    // (not snapped). `valid` is false outside the lanes or below the last track.
+    struct DropTarget {
+        bool valid{false};
+        bool midi{false};
+        std::size_t track{0};
+        double beat{0.0};
+    };
+    [[nodiscard]] static DropTarget dropTargetAt(const TimelineState& state, RectPx bounds, std::size_t trackCount,
+                                                 const Mixer* mixer, float x, float y) noexcept;
+
     // The toolbar in the title row, right of the zoom slider: SNAP choices, FOLLOW, the zoom readout.
     // A group that does not fit the width is left out (its rects are empty), right to left.
     static constexpr int kSnapChoices = 5;

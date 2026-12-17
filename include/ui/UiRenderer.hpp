@@ -11,6 +11,7 @@
 #include "ui/TimelineState.hpp"
 #include "ui/BottomPanel.hpp"
 #include "ui/SidePanel.hpp"
+#include "ui/BrowserWidget.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
@@ -78,7 +79,8 @@ public:
         bool settingsOpen = false,
         const MidiPatternStore* patterns = nullptr,
         const PopupMenuState* trackMenu = nullptr,
-        std::span<const PopupMenuItem> trackMenuItems = {}
+        std::span<const PopupMenuItem> trackMenuItems = {},
+        const BrowserState* browser = nullptr   // the left panel's content (and the file being dragged)
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }
@@ -89,6 +91,7 @@ private: // Draw UI
     CachedScissorProcs scissorProcs_{};
 
     TransportIndicator transportIndicator_{};
+    BrowserWidget browserWidget_{};
     SidePanel leftPanel_{SidePanel::Side::Left};
     SidePanel rightPanel_{SidePanel::Side::Right};
     TimelineWidget timelineWidget_{};

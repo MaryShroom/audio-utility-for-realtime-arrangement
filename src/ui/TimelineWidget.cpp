@@ -1409,6 +1409,14 @@ void TimelineWidget::render(
                     }
                 }
 
+                // A file being dragged in from the browser: a bar where it would start, on its lane.
+                if (state.dropTrack >= 0 && static_cast<std::size_t>(state.dropTrack) < tracks) {
+                    const float ly = originY + static_cast<float>(state.dropTrack) * kLaneH;
+                    const float dx = std::floor(originX + static_cast<float>(state.dropBeat * static_cast<double>(beatPx)));
+                    paint.outline(RectPx{view.x, ly, view.w, kLaneH}, view, theme::kInk);
+                    paint.fill(RectPx{dx, ly, 2.0f, kLaneH}, view, theme::kInk);
+                }
+
                 const float phX = std::floor(originX + playheadPx);
                 paint.fill(RectPx{phX, originY, 2.0f, g.totalH}, view, theme::kInk);
             }
@@ -1564,6 +1572,25 @@ void TimelineWidget::render(
 RectPx TimelineWidget::addButtonRect(RectPx bounds) noexcept {
     if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return RectPx{};
     return RectPx{bounds.x + 6.0f, bounds.y + kTitleH + 3.0f, kHeadW - 12.0f, kRulerH - 6.0f};
+}
+
+TimelineWidget::DropTarget TimelineWidget::dropTargetAt(const TimelineState& state, RectPx bounds,
+                                                        std::size_t trackCount, const Mixer* mixer,
+                                                        float x, float y) noexcept {
+    DropTarget t;
+    if (mixer == nullptr) return t;
+    const std::size_t n = std::min(trackCount, mixer->trackCount());
+    const Geo g = computeGeo(bounds, n, state.pxPerBeat);
+    if (!pointInRect(g.lanes, x, y)) return t;
+    const float row = (y - g.lanes.y + state.scrollY) / kLaneH;
+    if (row < 0.0f) return t;
+    const auto ti = static_cast<std::size_t>(row);
+    if (ti >= n || isTrackRemoved(mixer, ti)) return t;
+    t.valid = true;
+    t.track = ti;
+    t.midi = mixer->trackAt(ti).isMidi();
+    t.beat = std::max(0.0, static_cast<double>((x - g.lanes.x + state.scrollX) / state.pxPerBeat));
+    return t;
 }
 
 const char* TimelineWidget::snapName(int index) noexcept {

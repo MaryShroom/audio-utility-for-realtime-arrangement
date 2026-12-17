@@ -41,6 +41,11 @@ namespace aura::ui {
         bool followPaused{false};  // the user scrolled sideways while playing: leave the view alone until the next play
         bool wasPlaying{false};
 
+        // A file is being dragged over an audio lane (set by UiMain each frame): the lane and the
+        // beat where it would land. dropTrack < 0: nothing to show.
+        int dropTrack{-1};
+        double dropBeat{0.0};
+
         // While a clip is dragged: the track's list before the drag (for undo), where inside
         // the clip the mouse grabbed it (in frames), and whether anything moved yet.
         std::vector<AudioClip> dragBefore;

@@ -156,7 +156,8 @@ void UiRenderer::render(
     bool settingsOpen,
     const MidiPatternStore* patterns,
     const PopupMenuState* trackMenu,
-    std::span<const PopupMenuItem> trackMenuItems
+    std::span<const PopupMenuItem> trackMenuItems,
+    const BrowserState* browser
 ) noexcept {
     if (!window.isValid()) return;
 
@@ -339,8 +340,13 @@ void UiRenderer::render(
 
     if (layout.leftPanelVisible) {
         leftPanel_.render(
-            quadBatch_, leftState, "LEFT", fontAtlas_, iconAtlas_, glyphScratch_,
+            quadBatch_, leftState, "BROWSER", fontAtlas_, iconAtlas_, glyphScratch_,
             layout.leftPanel, w, h, enableFn, disableFn, scissorFn);
+        if (browser != nullptr && !leftState.collapsed) {
+            browserWidget_.render(
+                quadBatch_, *browser, smallFontAtlas_, glyphScratch_,
+                SidePanel::contentRect(layout.leftPanel, false), w, h, enableFn, disableFn, scissorFn);
+        }
     }
 
     if (layout.rightPanelVisible) {
@@ -435,18 +441,23 @@ void UiRenderer::render(
 
     // Floating side panels, then the floating bottom panel on top of them.
     auto drawFloatingSide = [&](const SidePanelState* st, SidePanel::Side side, const SidePanel& panelObj,
-                                const char* title) noexcept {
+                                const char* title, bool withBrowser) noexcept {
         if (st == nullptr || !st->floating) return;
         const RectPx frame = SidePanel::floatingRect(*st, side, w, h);
         panelObj.renderFloating(
             quadBatch_, *st, title, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
             enableFn, disableFn, scissorFn);
+        if (withBrowser && browser != nullptr) {
+            browserWidget_.render(
+                quadBatch_, *browser, smallFontAtlas_, glyphScratch_,
+                SidePanel::floatingBodyRect(frame), w, h, enableFn, disableFn, scissorFn);
+        }
         panelObj.renderFloating(   // the border last, so nothing drawn in the body can cover it
             quadBatch_, *st, title, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
             enableFn, disableFn, scissorFn, /*borderOnly=*/true);
     };
-    drawFloatingSide(leftPanelState, SidePanel::Side::Left, leftPanel_, "LEFT");
-    drawFloatingSide(rightPanelState, SidePanel::Side::Right, rightPanel_, "RIGHT");
+    drawFloatingSide(leftPanelState, SidePanel::Side::Left, leftPanel_, "BROWSER", true);
+    drawFloatingSide(rightPanelState, SidePanel::Side::Right, rightPanel_, "RIGHT", false);
 
     // Floating bottom panel tabs: the one clicked last is in front.
     if (panelState != nullptr && panelState->anyFloating()) {
@@ -477,6 +488,13 @@ void UiRenderer::render(
         PopupMenu::render(quadBatch_, trackMenuState, mouse, fontAtlas_, glyphScratch_, trackButton,
                           trackMenuItems, w, h);
         quadBatch_.flush();
+    }
+
+    // The file being dragged out of the browser follows the mouse, over everything else.
+    if (browser != nullptr && browser->dragging) {
+        browserWidget_.renderDragGhost(
+            quadBatch_, *browser, smallFontAtlas_, glyphScratch_, mouse.x, mouse.y, w, h,
+            enableFn, disableFn, scissorFn);
     }
 
     // Track visible track/meter bounds from snapshot without allocating.
