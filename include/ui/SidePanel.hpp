@@ -26,6 +26,7 @@ struct SidePanelState {
     RectPx floatRect{};   // w == 0: not placed yet, it starts near its own side
     enum class FloatDrag : std::uint8_t { None, Move, Resize };
     FloatDrag floatDrag{FloatDrag::None};
+    std::uint8_t floatEdges{0};   // while resizing: which edges are being dragged (floatresize::k...)
     float floatDragStartX{0.0f};
     float floatDragStartY{0.0f};
     RectPx floatDragStartRect{};
@@ -45,7 +46,7 @@ public:
     static constexpr float kFloatTitleH = 18.0f;
     static constexpr float kFloatMinW = 160.0f;
     static constexpr float kFloatMinH = 120.0f;
-    static constexpr float kFloatEdge = 6.0f;   // the right and bottom edges resize
+    static constexpr float kFloatEdge = 6.0f;   // all four edges and corners resize (see FloatResize.hpp)
     static constexpr float kFloatBorder = 2.0f;
     static constexpr float kFloatPad = 2.0f;
 

@@ -10,6 +10,7 @@
 #include "ClipCommands.hpp"
 #include "TrackCommands.hpp"
 
+#include "ui/FloatResize.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/UiRenderer.hpp"
 #include "ui/UiSnapshot.hpp"
@@ -248,7 +249,9 @@ int main() {
     SDL_Cursor* const defaultCursor = SDL_GetCursor();
     SDL_Cursor* const resizeCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZENS);
     SDL_Cursor* const resizeHorizCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZEWE);
-    int activeCursorMode = 0; // 0 = default, 1 = vertical (SIZENS), 2 = horizontal (SIZEWE)
+    SDL_Cursor* const resizeDiagCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZENWSE);
+    SDL_Cursor* const resizeDiag2Cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZENESW);
+    int activeCursorMode = 0; // 0 = default, 1 = vertical (SIZENS), 2 = horizontal (SIZEWE), 3 = diagonal (SIZENWSE), 4 = diagonal (SIZENESW)
 
     constexpr std::uint64_t kInputHoldMs = 350u;
 
@@ -1094,7 +1097,49 @@ int main() {
             (layout.rightResizeHandle.w > 0.0f && layout.rightResizeHandle.h > 0.0f &&
             aura::ui::pointInRect(layout.rightResizeHandle, mouse.x, mouse.y)));
 
+        // Floating panels resize from any edge or corner. The mouse here is the unmasked copy
+        // (`floatMouse`): `mouse` was blanked for the widgets underneath the floating panel.
+        std::uint8_t floatEdges = 0;
+        {
+            namespace fr = aura::ui::floatresize;
+            for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
+                const auto& fl = panelState.floater(aura::ui::BottomPanelState::tabAt(i));
+                if (fl.floating && fl.drag == aura::ui::BottomPanelState::FloatDrag::Resize) floatEdges = fl.edges;
+            }
+            if (leftPanelState.floating && leftPanelState.floatDrag == aura::ui::SidePanelState::FloatDrag::Resize)
+                floatEdges = leftPanelState.floatEdges;
+            if (rightPanelState.floating && rightPanelState.floatDrag == aura::ui::SidePanelState::FloatDrag::Resize)
+                floatEdges = rightPanelState.floatEdges;
+            if (floatEdges == 0 && floatOwner != FloatOwner::None && !trackMenuState.open && !settingsState.open) {
+                aura::ui::RectPx frame;
+                float edge = 0.0f;
+                if (floatOwner == FloatOwner::Bottom) {
+                    frame = aura::ui::BottomPanel::floatingRect(panelState, ownerTab, viewW, viewH);
+                    edge = aura::ui::BottomPanel::kFloatEdge;
+                } else {
+                    frame = (floatOwner == FloatOwner::Left) ? leftFrame : rightFrame;
+                    edge = SidePanel::kFloatEdge;
+                }
+                if (aura::ui::pointInRect(frame, floatMouse.x, floatMouse.y))
+                    floatEdges = fr::edgesAt(frame, edge, floatMouse.x, floatMouse.y);
+            }
+        }
+        // 1 = up-down, 2 = left-right, 3 = top-left/bottom-right diagonal, 4 = the other diagonal
+        int floatCursor = 0;
+        if (floatEdges != 0) {
+            namespace fr = aura::ui::floatresize;
+            const bool h = (floatEdges & (fr::kLeft | fr::kRight)) != 0;
+            const bool v = (floatEdges & (fr::kTop | fr::kBottom)) != 0;
+            if (h && v) {
+                const bool sameSign = (((floatEdges & fr::kLeft) != 0) == ((floatEdges & fr::kTop) != 0));
+                floatCursor = sameSign ? 3 : 4;
+            } else {
+                floatCursor = h ? 2 : 1;
+            }
+        }
+
         const int desiredCursorMode =
+            floatCursor != 0 ? floatCursor :
             (panelState.resizing || overVertHandle) ? 1 :
             ((leftPanelState.resizing || rightPanelState.resizing || overHorizHandle ||
               (timelineState.trimCursor && !trackMenuState.open && !settingsState.open)) ? 2 : 0);
@@ -1104,6 +1149,10 @@ int main() {
                 SDL_SetCursor(resizeCursor);
             } else if (desiredCursorMode == 2 && resizeHorizCursor != nullptr) {
                 SDL_SetCursor(resizeHorizCursor);
+            } else if (desiredCursorMode == 3 && resizeDiagCursor != nullptr) {
+                SDL_SetCursor(resizeDiagCursor);
+            } else if (desiredCursorMode == 4 && resizeDiag2Cursor != nullptr) {
+                SDL_SetCursor(resizeDiag2Cursor);
             } else if (defaultCursor != nullptr) {
                 SDL_SetCursor(defaultCursor);
             }
@@ -1130,6 +1179,8 @@ int main() {
     engine.setTransport(nullptr);
 
     if (activeCursorMode != 0 && defaultCursor != nullptr) SDL_SetCursor(defaultCursor);
+    if (resizeDiag2Cursor != nullptr) SDL_FreeCursor(resizeDiag2Cursor);
+    if (resizeDiagCursor != nullptr) SDL_FreeCursor(resizeDiagCursor);
     if (resizeHorizCursor != nullptr) SDL_FreeCursor(resizeHorizCursor);
     if (resizeCursor != nullptr) SDL_FreeCursor(resizeCursor);
 

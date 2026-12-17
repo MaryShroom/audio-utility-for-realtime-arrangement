@@ -1,4 +1,5 @@
 #include "ui/SidePanel.hpp"
+#include "ui/FloatResize.hpp"
 #include "ui/Icons.hpp"
 #include "ui/PaintKit.hpp"
 
@@ -149,8 +150,8 @@ bool SidePanel::updateFloating(
                 n.x += dx;
                 n.y += dy;
             } else {
-                n.w = std::max(n.w + dx, kFloatMinW);   // never below the minimum (w <= 0 would mean "not placed yet")
-                n.h = std::max(n.h + dy, kFloatMinH);
+                n = floatresize::apply(n, state.floatEdges, dx, dy, kFloatMinW, kFloatMinH,
+                                       static_cast<float>(viewportW), static_cast<float>(viewportH));
             }
             state.floatRect = n;
             state.floatRect = floatingRect(state, side, viewportW, viewportH);
@@ -167,14 +168,16 @@ bool SidePanel::updateFloating(
         return true;
     }
 
-    if (pointInRect(RectPx{r.x, r.y, r.w, kFloatTitleH}, mouse.x, mouse.y)) {
+    const std::uint8_t edges = floatresize::edgesAt(r, kFloatEdge, mouse.x, mouse.y);
+    if (edges != 0) {   // an edge or corner, also along the title bar
+        state.floatDrag = SidePanelState::FloatDrag::Resize;
+        state.floatEdges = edges;
+    } else if (pointInRect(RectPx{r.x, r.y, r.w, kFloatTitleH}, mouse.x, mouse.y)) {
         if (mouse.leftDoubleClicked) {
             dock();
             return true;
         }
         state.floatDrag = SidePanelState::FloatDrag::Move;
-    } else if (mouse.x >= r.x + r.w - kFloatEdge || mouse.y >= r.y + r.h - kFloatEdge) {
-        state.floatDrag = SidePanelState::FloatDrag::Resize;
     } else {
         return true;   // the empty body: nothing in it yet, but it must not click through
     }

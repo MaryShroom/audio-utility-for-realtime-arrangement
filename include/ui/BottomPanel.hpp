@@ -35,6 +35,7 @@ struct BottomPanelState {
         bool floating{false};
         RectPx rect{};   // where it floats (w == 0: not placed yet)
         FloatDrag drag{FloatDrag::None};
+        std::uint8_t edges{0};   // while resizing: which edges are being dragged (floatresize::k...)
         float dragStartX{0.0f};
         float dragStartY{0.0f};
         RectPx dragStartRect{};
@@ -92,7 +93,7 @@ public:
     static constexpr float kFloatTitleH = 18.0f;
     static constexpr float kFloatMinW = 400.0f;
     static constexpr float kFloatMinH = 170.0f;
-    static constexpr float kFloatEdge = 6.0f;   // the right and bottom edges resize
+    static constexpr float kFloatEdge = 6.0f;   // all four edges and corners resize (see FloatResize.hpp)
     static constexpr float kDragOutPx = 10.0f;  // how far a tab button is dragged before it pops out
 
     // Where a floating panel is: placed on first use and always kept inside the window.

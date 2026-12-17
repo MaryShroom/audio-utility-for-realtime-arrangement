@@ -1,4 +1,5 @@
 #include "ui/BottomPanel.hpp"
+#include "ui/FloatResize.hpp"
 #include "ui/Icons.hpp"
 #include "ui/PaintKit.hpp"
 
@@ -270,8 +271,8 @@ bool BottomPanel::updateFloating(
                 n.x += dx;
                 n.y += dy;
             } else {
-                n.w = std::max(n.w + dx, kFloatMinW);   // never below the minimum (a zero or negative size would mean "no rect yet")
-                n.h = std::max(n.h + dy, kFloatMinH);
+                n = floatresize::apply(n, f.edges, dx, dy, kFloatMinW, kFloatMinH,
+                                       static_cast<float>(viewportW), static_cast<float>(viewportH));
             }
             f.rect = n;
             f.rect = floatingRect(state, tab, viewportW, viewportH);
@@ -287,14 +288,16 @@ bool BottomPanel::updateFloating(
         return true;
     }
 
-    if (pointInRect(RectPx{r.x, r.y, r.w, kFloatTitleH}, mouse.x, mouse.y)) {
+    const std::uint8_t edges = floatresize::edgesAt(r, kFloatEdge, mouse.x, mouse.y);
+    if (edges != 0) {   // an edge or corner, also along the title bar
+        f.drag = BottomPanelState::FloatDrag::Resize;
+        f.edges = edges;
+    } else if (pointInRect(RectPx{r.x, r.y, r.w, kFloatTitleH}, mouse.x, mouse.y)) {
         if (mouse.leftDoubleClicked) {
             state.dock(tab);
             return true;
         }
         f.drag = BottomPanelState::FloatDrag::Move;
-    } else if (mouse.x >= r.x + r.w - kFloatEdge || mouse.y >= r.y + r.h - kFloatEdge) {
-        f.drag = BottomPanelState::FloatDrag::Resize;
     } else {
         // The SNAP strip of a floating piano roll. (The body is the widget's own business.)
         if (tab == Tab::PianoRoll) {
