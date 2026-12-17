@@ -152,7 +152,7 @@
   - [ ] Settings: Paper / Dark / Blueprint
 - [ ] **Window detach**
   - [x] Floating in-app bottom panel (FLOAT / DOCK, drag title bar, resize edges)
-  - [ ] Floating side panels (left browser, right inspector)
+  - [x] Floating side panels (left browser, right inspector)
   - [ ] Remember floating state, position and size in settings
   - [ ] Resize cursor on the floating panel's edges
   - [ ] Real OS windows (2nd SDL window + shared GL context)
