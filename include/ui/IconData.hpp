@@ -13,6 +13,8 @@ enum class IconId : std::uint16_t {
     Pause,
     Loop,
     Metronome,
+    FloatOut,   // pop a panel out of the layout
+    DockIn,     // put a floating panel back
     Count
 };
 
@@ -116,6 +118,51 @@ inline constexpr PathCmd kMetronome[] = {
     {PathOp::Close},
 };
 
+// A window with a gap in its top right corner, and an arrow leaving through the gap.
+inline constexpr PathCmd kFloatOut[] = {
+    // the window: an open frame (one outline, no hole)
+    {PathOp::MoveTo,  3.0f / 24.0f,  8.0f / 24.0f},
+    {PathOp::LineTo, 10.0f / 24.0f,  8.0f / 24.0f},
+    {PathOp::LineTo, 10.0f / 24.0f, 10.0f / 24.0f},
+    {PathOp::LineTo,  5.0f / 24.0f, 10.0f / 24.0f},
+    {PathOp::LineTo,  5.0f / 24.0f, 19.0f / 24.0f},
+    {PathOp::LineTo, 15.0f / 24.0f, 19.0f / 24.0f},
+    {PathOp::LineTo, 15.0f / 24.0f, 14.0f / 24.0f},
+    {PathOp::LineTo, 17.0f / 24.0f, 14.0f / 24.0f},
+    {PathOp::LineTo, 17.0f / 24.0f, 21.0f / 24.0f},
+    {PathOp::LineTo,  3.0f / 24.0f, 21.0f / 24.0f},
+    {PathOp::Close},
+    // the arrow, pointing up and to the right
+    {PathOp::MoveTo, 14.0f / 24.0f,  3.0f / 24.0f},
+    {PathOp::LineTo, 21.0f / 24.0f,  3.0f / 24.0f},
+    {PathOp::LineTo, 21.0f / 24.0f, 10.0f / 24.0f},
+    {PathOp::LineTo, 18.2f / 24.0f,  7.2f / 24.0f},
+    {PathOp::LineTo, 12.5f / 24.0f, 12.9f / 24.0f},
+    {PathOp::LineTo, 11.1f / 24.0f, 11.5f / 24.0f},
+    {PathOp::LineTo, 16.8f / 24.0f,  5.8f / 24.0f},
+    {PathOp::Close},
+};
+
+// A window frame with a solid strip along its bottom edge: the panel sits at the bottom again.
+// Even-odd: the outer box, the hole inside it, and the strip drawn inside the hole.
+inline constexpr PathCmd kDockIn[] = {
+    {PathOp::MoveTo,  3.0f / 24.0f,  4.0f / 24.0f},
+    {PathOp::LineTo, 21.0f / 24.0f,  4.0f / 24.0f},
+    {PathOp::LineTo, 21.0f / 24.0f, 20.0f / 24.0f},
+    {PathOp::LineTo,  3.0f / 24.0f, 20.0f / 24.0f},
+    {PathOp::Close},
+    {PathOp::MoveTo,  5.0f / 24.0f,  6.0f / 24.0f},
+    {PathOp::LineTo, 19.0f / 24.0f,  6.0f / 24.0f},
+    {PathOp::LineTo, 19.0f / 24.0f, 18.0f / 24.0f},
+    {PathOp::LineTo,  5.0f / 24.0f, 18.0f / 24.0f},
+    {PathOp::Close},
+    {PathOp::MoveTo,  5.0f / 24.0f, 13.0f / 24.0f},
+    {PathOp::LineTo, 19.0f / 24.0f, 13.0f / 24.0f},
+    {PathOp::LineTo, 19.0f / 24.0f, 18.0f / 24.0f},
+    {PathOp::LineTo,  5.0f / 24.0f, 18.0f / 24.0f},
+    {PathOp::Close},
+};
+
 } // namespace icon_paths
 
 [[nodiscard]] constexpr IconVectorDef getIconDef(IconId id) noexcept {
@@ -126,6 +173,8 @@ inline constexpr PathCmd kMetronome[] = {
         case IconId::Pause:     return {icon_paths::kPause, FillRule::NonZero};
         case IconId::Loop:      return {icon_paths::kLoop, FillRule::NonZero};
         case IconId::Metronome: return {icon_paths::kMetronome, FillRule::EvenOdd};
+        case IconId::FloatOut:  return {icon_paths::kFloatOut, FillRule::NonZero};
+        case IconId::DockIn:    return {icon_paths::kDockIn, FillRule::EvenOdd};
         case IconId::Count:     break;
     }
     return {};

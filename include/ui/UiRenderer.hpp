@@ -7,6 +7,7 @@
 #include "ui/MixerWidget.hpp"
 #include "ui/TimelineWidget.hpp"
 #include "ui/FontAtlas.hpp"
+#include "ui/IconAtlas.hpp"
 #include "ui/TimelineState.hpp"
 #include "ui/BottomPanel.hpp"
 #include "ui/SidePanel.hpp"
@@ -96,6 +97,8 @@ private: // Draw UI
     FontAtlas fontAtlas_{};
     FontAtlas smallFontAtlas_{};
     bool fontBakeAttempted_{false};
+    IconAtlas iconAtlas_{};
+    bool iconBakeAttempted_{false};
     std::vector<GlyphQuadPx> glyphScratch_{};
 };
 

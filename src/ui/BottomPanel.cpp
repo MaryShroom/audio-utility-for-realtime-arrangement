@@ -16,7 +16,8 @@ constexpr float kTabGap = 4.0f;
 constexpr float kToggleBtnW = 24.0f;
 constexpr float kSnapBtnW = 40.0f;
 constexpr float kSnapGap = 4.0f;
-constexpr float kFloatBtnW = 44.0f;   // FLOAT in the docked tab strip, DOCK in the floating title bar
+constexpr float kFloatBtnW = 24.0f;   // the pop-out button in the docked tab strip, the dock button in the title bar
+constexpr float kIconPx = 16.0f;      // the icons are baked at this size: draw them 1:1
 constexpr float kRightPad = 6.0f;
 constexpr float kSnapLabelGap = 8.0f;
 
@@ -65,8 +66,20 @@ RectPx snapButton(RectPx panel, int i, bool floating) noexcept {
     return RectPx{startX + static_cast<float>(i) * (kSnapBtnW + kSnapGap), panel.y, kSnapBtnW, BottomPanel::kTabH};
 }
 
+// An icon from the atlas, centred in `slot` at its baked size (whole pixels, so it stays sharp).
+void drawIconIn(QuadBatch& batch, const IconAtlas& icons, IconId id, RectPx slot,
+                int viewportW, int viewportH, ColorRgb colour) noexcept {
+    const float size = static_cast<float>(icons.iconPixelSize() > 0 ? icons.iconPixelSize() : static_cast<int>(kIconPx));
+    const RectPx r{
+        std::floor(slot.x + (slot.w - size) * 0.5f),
+        std::floor(slot.y + (slot.h - size) * 0.5f),
+        size, size};
+    const RectNdc ndc = toNdc(r, viewportW, viewportH);
+    icons.drawIcon(batch, id, ndc.left, ndc.bottom, ndc.right, ndc.top, colour.r, colour.g, colour.b);
+}
+
 RectPx dockButton(RectPx frame) noexcept {
-    return RectPx{frame.x + frame.w - kFloatBtnW - 2.0f, frame.y + 1.0f, kFloatBtnW, BottomPanel::kFloatTitleH - 2.0f};
+    return RectPx{frame.x + frame.w - kFloatBtnW - 3.0f, frame.y + 1.0f, kFloatBtnW, BottomPanel::kFloatTitleH - 2.0f};
 }
 
 const char* snapLabel(int i) noexcept {
@@ -230,13 +243,15 @@ void BottomPanel::renderFloatingFrame(
     QuadBatch& batch,
     const BottomPanelState& state,
     const FontAtlas& font,
+    const IconAtlas& icons,
     std::vector<GlyphQuadPx>& glyphScratch,
     RectPx frame,
     int viewportW,
     int viewportH,
     ScissorGuard::GlEnableFn glEnableFn,
     ScissorGuard::GlDisableFn glDisableFn,
-    ScissorGuard::GlScissorFn glScissorFn
+    ScissorGuard::GlScissorFn glScissorFn,
+    bool borderOnly
 ) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || frame.w <= 0.0f || frame.h <= 0.0f) return;
 
@@ -247,6 +262,12 @@ void BottomPanel::renderFloatingFrame(
         [&](QuadBatch& b) noexcept {
             const Painter paint{b, viewportW, viewportH};
             const TextPainter words{paint, font, glyphScratch};
+
+            if (borderOnly) {
+                paint.outline(frame, region, theme::kInk);
+                paint.outline(RectPx{frame.x + 1.0f, frame.y + 1.0f, frame.w - 2.0f, frame.h - 2.0f}, region, theme::kInk);
+                return;
+            }
 
             paint.fill(RectPx{frame.x + kShadow, frame.y + kShadow, frame.w, frame.h}, region, theme::kSoft);
             paint.fill(frame, region, theme::kPaper);
@@ -262,9 +283,8 @@ void BottomPanel::renderFloatingFrame(
             const RectPx dock = dockButton(frame);
             paint.fill(dock, region, dragging ? theme::kShade : theme::kPaper);
             paint.outline(dock, region, theme::kPaper);
-            words.centred("DOCK", dock, region, dragging ? theme::kPaper : theme::kInk);
-
-            paint.outline(frame, region, theme::kInk);
+            drawIconIn(b, icons, IconId::DockIn, dock, viewportW, viewportH,
+                       dragging ? theme::kPaper : theme::kInk);
 
             // Three small steps in the bottom right corner: the edges resize.
             for (int i = 0; i < 3; ++i) {
@@ -280,6 +300,7 @@ void BottomPanel::renderTabBar(
     const BottomPanelState& state,
     const PianoRollState& roll,
     const FontAtlas& font,
+    const IconAtlas& icons,
     std::vector<GlyphQuadPx>& glyphScratch,
     RectPx panel,
     int viewportW,
@@ -332,7 +353,7 @@ void BottomPanel::renderTabBar(
                 const RectPx fr = floatButton(panel);
                 paint.fill(fr, strip, theme::kPaper);
                 paint.outline(fr, strip, theme::kInk);
-                words.centred("FLOAT", fr, strip, theme::kInk);
+                drawIconIn(b, icons, IconId::FloatOut, fr, viewportW, viewportH, theme::kInk);
 
                 const RectPx tr = toggleButton(panel);
                 paint.fill(tr, strip, theme::kPaper);

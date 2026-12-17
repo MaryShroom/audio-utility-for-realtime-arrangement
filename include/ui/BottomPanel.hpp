@@ -2,6 +2,7 @@
 
 #include "ui/Layout2D.hpp"
 #include "ui/FontAtlas.hpp"
+#include "ui/IconAtlas.hpp"
 #include "ui/TextDraw.hpp"
 #include "ui/PianoRollState.hpp"
 
@@ -49,9 +50,19 @@ public:
     // Where the floating panel is: placed on first use and always kept inside the window.
     [[nodiscard]] static RectPx floatingRect(const BottomPanelState& state, int viewportW, int viewportH) noexcept;
 
-    // The part under the title bar: the tab strip and the body, laid out like the docked panel.
+    static constexpr float kFloatBorder = 2.0f;   // the border drawn in renderFloatingFrame
+    static constexpr float kFloatPad = 2.0f;      // gap between the border and the tabs / body
+
+    // The part under the title bar: the tab strip and the body, laid out like the docked panel,
+    // kept off the border by kFloatPad.
     [[nodiscard]] static RectPx floatingTabRect(RectPx frame) noexcept {
-        return RectPx{frame.x, frame.y + kFloatTitleH, frame.w, std::max(0.0f, frame.h - kFloatTitleH)};
+        const float inset = kFloatBorder + kFloatPad;
+        const float top = kFloatTitleH + kFloatPad;
+        return RectPx{
+            frame.x + inset,
+            frame.y + top,
+            std::max(0.0f, frame.w - 2.0f * inset),
+            std::max(0.0f, frame.h - top - inset)};
     }
 
     // Title bar drag, edge resize and the DOCK button. Returns true while the floating panel owns
@@ -68,13 +79,15 @@ public:
         QuadBatch& batch,
         const BottomPanelState& state,
         const FontAtlas& font,
+        const IconAtlas& icons,
         std::vector<GlyphQuadPx>& glyphScratch,
         RectPx frame,
         int viewportW,
         int viewportH,
         ScissorGuard::GlEnableFn glEnableFn,
         ScissorGuard::GlDisableFn glDisableFn,
-        ScissorGuard::GlScissorFn glScissorFn
+        ScissorGuard::GlScissorFn glScissorFn,
+        bool borderOnly = false   // true: only the 2 px border, drawn last so the body cannot cover it
     ) const noexcept;
 
     [[nodiscard]] static RectPx contentRect(RectPx panel, bool collapsed = false) noexcept {
@@ -99,6 +112,7 @@ public:
         const BottomPanelState& state,
         const PianoRollState& roll,
         const FontAtlas& font,
+        const IconAtlas& icons,
         std::vector<GlyphQuadPx>& glyphScratch,
         RectPx panel,
         int viewportW,

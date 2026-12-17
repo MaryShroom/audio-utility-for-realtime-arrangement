@@ -206,6 +206,11 @@ void UiRenderer::render(
         }
     }
 
+    if (!iconBakeAttempted_) {
+        iconBakeAttempted_ = true;
+        iconAtlas_.build(16);
+    }
+
     // Top bar: TransportIndicator draws play/pause/stop/metronome slots & icons; we layer
     // AuraUi's time, BPM, bar/beat boxes, and right-aligned master meters.
     quadBatch_.begin();
@@ -393,7 +398,7 @@ void UiRenderer::render(
         const RectPx content = BottomPanel::contentRect(rect, panel.collapsed);
 
         bottomPanel_.renderTabBar(
-            quadBatch_, panel, roll, smallFontAtlas_, glyphScratch_, rect, w, h,
+            quadBatch_, panel, roll, smallFontAtlas_, iconAtlas_, glyphScratch_, rect, w, h,
             enableFn, disableFn, scissorFn);
 
         if (!panel.collapsed && content.h > 0.0f) {
@@ -421,9 +426,12 @@ void UiRenderer::render(
     if (panelState != nullptr && panelState->floating) {
         const RectPx frame = BottomPanel::floatingRect(*panelState, w, h);
         bottomPanel_.renderFloatingFrame(
-            quadBatch_, *panelState, smallFontAtlas_, glyphScratch_, frame, w, h,
+            quadBatch_, *panelState, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
             enableFn, disableFn, scissorFn);
         drawBottomPanel(BottomPanel::floatingTabRect(frame), false);
+        bottomPanel_.renderFloatingFrame(   // the border last: the tab strip and body would cover it
+            quadBatch_, *panelState, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
+            enableFn, disableFn, scissorFn, /*borderOnly=*/true);
     } else if (layout.mixerVisible) {
         drawBottomPanel(layout.mixer, layout.collapsed);
     }
