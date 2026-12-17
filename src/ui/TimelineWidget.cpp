@@ -47,7 +47,7 @@ using Drag = TimelineState::Drag;
 // ---- Clip editing helpers ----
 constexpr float kTrimEdgePx = 5.0f;     // grab zone at each end of a clip
 constexpr float kMinTrimClipPx = 24.0f; // narrower clips can only be moved
-constexpr double kSnapBeats = 0.25;     // clips snap to a 16th note
+constexpr double kMinClipBeats = 0.25;   // the shortest a clip can be (a 16th note), whatever the snap
 
 bool isClipDrag(Drag d) noexcept {
     return d == Drag::ClipMove || d == Drag::ClipTrimStart || d == Drag::ClipTrimEnd ||
@@ -511,6 +511,19 @@ void TimelineWidget::update(
             s.targetScrollX = s.scrollX;
         }
     }
+    // Title-row toolbar: pick a snap, toggle follow.
+    if (s.drag == TimelineState::Drag::None && !s.zoomSliderDrag && m.leftPressed) {
+        const TitleBar tb = titleBar(bounds);
+        for (int i = 0; i < kSnapChoices; ++i) {
+            if (tb.snap[i].w > 0.0f && pointInRect(tb.snap[i], m.x, m.y)) s.snapIndex = i;
+        }
+        if (tb.follow.w > 0.0f && pointInRect(tb.follow, m.x, m.y)) {
+            s.follow = !s.follow;
+            s.followPaused = false;
+        }
+    }
+    s.snapIndex = std::clamp(s.snapIndex, 0, kSnapChoices - 1);
+
     const float beatPx = s.pxPerBeat;
     const Geo g = computeGeo(bounds, trackCount, beatPx);
 
@@ -520,15 +533,17 @@ void TimelineWidget::update(
     const auto frameAtX = [&](float x) {
         return std::max(0.0, static_cast<double>(x - g.lanes.x + scrollXc) / beatPx * framesPerBeat);
     };
+    const double snapStep = snapStepBeats(s.snapIndex, std::max(1.0, static_cast<double>(transport.beatsPerBar())));   // 0 = off
     const auto snapFrame = [&](double f) {
-        const double step = framesPerBeat * kSnapBeats;
+        if (snapStep <= 0.0) return static_cast<std::size_t>(std::max(0.0, f));
+        const double step = framesPerBeat * snapStep;
         return static_cast<std::size_t>(std::max(0.0, std::round(f / step) * step));
     };
     const std::size_t maxFrame = static_cast<std::size_t>(framesPerBeat * static_cast<double>(kBeats));
     const auto beatAtX = [&](float x) {
         return std::max(0.0, static_cast<double>(x - g.lanes.x + scrollXc) / beatPx);
     };
-    const auto snapBeat = [](double b) { return std::round(b / kSnapBeats) * kSnapBeats; };
+    const auto snapBeat = [snapStep](double b) { return snapStep > 0.0 ? std::round(b / snapStep) * snapStep : b; };
 
     // Forget a selection that no longer exists (track removed, list shortened).
     if (s.selTrack >= 0) {
@@ -695,7 +710,7 @@ void TimelineWidget::update(
                         }
                         const double start = std::max(lo, std::floor(mouseBeat));
                         const double len = std::min(std::max(1.0, transport.beatsPerBar()), hi - start);
-                        if (!onClip && len >= kSnapBeats) {
+                        if (!onClip && len >= kMinClipBeats) {
                             const std::uint32_t id = patterns->add("Pattern " + std::to_string(patterns->count() + 1));
                             if (id != kNoPattern) {   // (the store can be full)
                                 patterns->publish(id);
@@ -782,12 +797,12 @@ void TimelineWidget::update(
                 c.startBeat = std::clamp(snapBeat(mouseBeat - s.grabBeats), 0.0,
                                          std::max(0.0, lastBeat - orig.lengthBeats));
             } else if (s.drag == Drag::ClipTrimEnd) {
-                const double end = std::clamp(snapBeat(mouseBeat), orig.startBeat + kSnapBeats,
-                                              std::max(orig.startBeat + kSnapBeats, lastBeat));
+                const double end = std::clamp(snapBeat(mouseBeat), orig.startBeat + kMinClipBeats,
+                                              std::max(orig.startBeat + kMinClipBeats, lastBeat));
                 c.lengthBeats = end - orig.startBeat;
             } else {   // trim start: the pattern keeps its place, so the offset moves with the start
                 const double earliest = std::max(0.0, orig.startBeat - orig.offsetBeats);
-                const double latest = std::max(earliest, orig.endBeat() - kSnapBeats);
+                const double latest = std::max(earliest, orig.endBeat() - kMinClipBeats);
                 const double start = std::clamp(snapBeat(mouseBeat), earliest, latest);
                 const double delta = start - orig.startBeat;
                 c.startBeat = start;
@@ -1162,6 +1177,24 @@ void TimelineWidget::update(
         }
     }
 
+    // Follow: while playing, bring the playhead back into view by turning the page (it lands a tenth
+    // in from the left). Scrolling sideways by hand pauses it until the next play, so it never fights you.
+    {
+        const bool playing = transport.isPlaying();
+        if (playing && !s.wasPlaying) s.followPaused = false;
+        s.wasPlaying = playing;
+        if (s.drag == TimelineState::Drag::HScroll || (m.wheelX != 0.0f && !m.ctrlHeld && pointInRect(g.outer, m.x, m.y))) {
+            if (playing) s.followPaused = true;
+        }
+        if (s.follow && playing && !s.followPaused && s.drag == TimelineState::Drag::None && !s.zoomSliderDrag) {
+            const double playBeat = transport.framesToBeats(transport.positionFrames(), sr);
+            const float px = static_cast<float>(playBeat * static_cast<double>(beatPx));
+            if (px < s.targetScrollX || px > s.targetScrollX + g.lanes.w) {
+                s.targetScrollX = std::clamp(px - g.lanes.w * 0.1f, 0.0f, g.maxScrollX);
+            }
+        }
+    }
+
     glideTo(s.scrollX, s.targetScrollX, dtSec);
     glideTo(s.scrollY, s.targetScrollY, dtSec);
 }
@@ -1209,17 +1242,6 @@ void TimelineWidget::render(
             // 1. Panel, title
             paint.fill(bounds, bounds, theme::kPaper);
             paint.outline(bounds, bounds, theme::kInk);
-            words.centred(
-                "TIMELINE / ARRANGEMENT VIEW",
-                RectPx{
-                    bounds.x + kHeadW,
-                    bounds.y,
-                    bounds.w - kHeadW,
-                    kTitleH
-                },
-                bounds,
-                theme::kInk
-            );
             fillHairlineH(paint, bounds.x, bounds.y + kTitleH, bounds.w, bounds, theme::kInk);
 
             // Zoom slider (left of the title): a groove, the part up to the handle in ink, the handle.
@@ -1232,6 +1254,28 @@ void TimelineWidget::render(
                     paint.fill(RectPx{sl.x, cy - 1.0f, sl.w, 2.0f}, bounds, theme::kGrid);
                     paint.fill(RectPx{sl.x, cy - 1.0f, hx - sl.x, 2.0f}, bounds, theme::kInk);
                     paint.fill(RectPx{hx, sl.y + 2.0f, kSliderHandleW, sl.h - 4.0f}, bounds, theme::kInk);
+                }
+            }
+
+            // Toolbar right of the slider: SNAP choices (the current one filled), FOLLOW (filled = on), zoom.
+            {
+                const TitleBar tb = titleBar(bounds);
+                if (tb.snapLabel.w > 0.0f) smallWords.centred("SNAP", tb.snapLabel, bounds, theme::kSoft);
+                for (int i = 0; i < kSnapChoices; ++i) {
+                    if (tb.snap[i].w <= 0.0f) continue;
+                    const bool on = (i == state.snapIndex);
+                    if (on) paint.fill(tb.snap[i], bounds, theme::kInk);
+                    paint.outline(tb.snap[i], bounds, theme::kInk);
+                    smallWords.centred(snapName(i), tb.snap[i], bounds, on ? theme::kPaper : theme::kInk);
+                }
+                if (tb.follow.w > 0.0f) {
+                    if (state.follow) paint.fill(tb.follow, bounds, theme::kInk);
+                    paint.outline(tb.follow, bounds, theme::kInk);
+                    smallWords.centred("FOLLOW", tb.follow, bounds, state.follow ? theme::kPaper : theme::kInk);
+                }
+                if (tb.readout.w > 0.0f) {
+                    const std::string zoomText = std::to_string(static_cast<int>(std::lround(beatPx))) + " px/beat";
+                    smallWords.centred(zoomText.c_str(), tb.readout, bounds, theme::kSoft);
                 }
             }
 
@@ -1512,7 +1556,7 @@ void TimelineWidget::render(
             }
 
             // 6. Line between the names and the lanes
-            fillHairlineV(paint, bounds.x + kHeadW, bounds.y, bounds.h, bounds, theme::kInk);
+            fillHairlineV(paint, bounds.x + kHeadW, bounds.y + kTitleH, bounds.h - kTitleH, bounds, theme::kInk);   // (not through the title row)
         }
     );
 }
@@ -1520,6 +1564,44 @@ void TimelineWidget::render(
 RectPx TimelineWidget::addButtonRect(RectPx bounds) noexcept {
     if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return RectPx{};
     return RectPx{bounds.x + 6.0f, bounds.y + kTitleH + 3.0f, kHeadW - 12.0f, kRulerH - 6.0f};
+}
+
+const char* TimelineWidget::snapName(int index) noexcept {
+    static constexpr const char* kNames[kSnapChoices] = {"OFF", "BAR", "1/4", "1/8", "1/16"};
+    return kNames[std::clamp(index, 0, kSnapChoices - 1)];
+}
+
+double TimelineWidget::snapStepBeats(int index, double beatsPerBar) noexcept {
+    switch (index) {
+        case 0: return 0.0;
+        case 1: return std::max(1.0, beatsPerBar);
+        case 2: return 1.0;
+        case 3: return 0.5;
+        default: return 0.25;
+    }
+}
+
+TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
+    TitleBar t;
+    if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return t;
+    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSegW = 34.0f, kGap = 12.0f, kFollowW = 62.0f, kReadoutW = 84.0f;
+    const float y = bounds.y + 3.0f, h = kTitleH - 6.0f;
+    const float right = bounds.x + bounds.w - kPad;   // nothing past here
+    float x = bounds.x + kHeadW + kPad;
+    if (x + kLabelW + kSegW * kSnapChoices > right) return t;   // not even the snap fits
+    t.snapLabel = RectPx{x, y, kLabelW, h};
+    x += kLabelW;
+    for (int i = 0; i < kSnapChoices; ++i) {
+        t.snap[i] = RectPx{x, y, kSegW, h};
+        x += kSegW;
+    }
+    x += kGap;
+    if (x + kFollowW > right) return t;
+    t.follow = RectPx{x, y, kFollowW, h};
+    x += kFollowW + kGap;
+    if (x + kReadoutW > right) return t;
+    t.readout = RectPx{x, y, kReadoutW, h};
+    return t;
 }
 
 RectPx TimelineWidget::zoomSliderRect(RectPx bounds) noexcept {

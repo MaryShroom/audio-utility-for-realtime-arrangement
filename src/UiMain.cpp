@@ -348,6 +348,8 @@ int main() {
     }
     rollState.snapIndex = static_cast<std::uint8_t>(settings.snapIndex);
     timelineState.pxPerBeat = static_cast<float>(settings.timelineZoom);
+    timelineState.snapIndex = settings.timelineSnap;
+    timelineState.follow = settings.timelineFollow;
 
     std::uint64_t prevFrameMs = SDL_GetTicks64();
     std::uint64_t activeHoldUntilMs = prevFrameMs + kInputHoldMs;
@@ -1008,6 +1010,8 @@ int main() {
             now.bottomTab = panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll ? 1 : 0;
             now.snapIndex = std::min<int>(rollState.snapIndex, 2);
             now.timelineZoom = static_cast<int>(std::lround(timelineState.pxPerBeat));
+            now.timelineSnap = timelineState.snapIndex;
+            now.timelineFollow = timelineState.follow;
             {
                 using AS = aura::ui::AppSettings;
                 const auto place = [](bool floating, aura::ui::RectPx r) {

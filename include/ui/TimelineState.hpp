@@ -35,6 +35,12 @@ namespace aura::ui {
         bool trimCursor{false};
         bool zoomSliderDrag{false};   // the zoom slider handle is being dragged
 
+        // Title-row toolbar. snapIndex: 0 = off, 1 = bar, 2 = 1/4, 3 = 1/8, 4 = 1/16 (see snapStepBeats).
+        int snapIndex{4};
+        bool follow{false};        // scroll along with the playhead while playing
+        bool followPaused{false};  // the user scrolled sideways while playing: leave the view alone until the next play
+        bool wasPlaying{false};
+
         // While a clip is dragged: the track's list before the drag (for undo), where inside
         // the clip the mouse grabbed it (in frames), and whether anything moved yet.
         std::vector<AudioClip> dragBefore;

@@ -51,12 +51,14 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         take("bottom_tab", 0, 1, out.bottomTab);
         take("snap", 0, 2, out.snapIndex);
         take("timeline_zoom", 4, 160, out.timelineZoom);
+        take("timeline_snap", 0, 4, out.timelineSnap);
         const auto takeFlag = [&](const char* name, bool& dst) {
             if (key == name && (value == 0 || value == 1)) dst = (value == 1);
         };
         takeFlag("left_collapsed", out.leftCollapsed);
         takeFlag("right_collapsed", out.rightCollapsed);
         takeFlag("bottom_collapsed", out.bottomCollapsed);
+        takeFlag("timeline_follow", out.timelineFollow);
         for (int i = 0; i < kFloatSlots; ++i) {
             const std::string base = std::string("float_") + kFloatNames[i];
             const std::string k(key);
@@ -88,7 +90,9 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "bottom_collapsed=" << (bottomCollapsed ? 1 : 0) << '\n'
         << "bottom_tab=" << bottomTab << '\n'
         << "snap=" << snapIndex << '\n'
-        << "timeline_zoom=" << timelineZoom << '\n';
+        << "timeline_zoom=" << timelineZoom << '\n'
+        << "timeline_snap=" << timelineSnap << '\n'
+        << "timeline_follow=" << (timelineFollow ? 1 : 0) << '\n';
     for (int i = 0; i < kFloatSlots; ++i) {
         const std::string base = std::string("float_") + kFloatNames[i];
         const FloatPlace& f = floats[i];

@@ -44,6 +44,20 @@ public:
     [[nodiscard]] static RectPx zoomSliderRect(RectPx bounds) noexcept;
     static constexpr float kSliderHandleW = 8.0f;
 
+    // The toolbar in the title row, right of the zoom slider: SNAP choices, FOLLOW, the zoom readout.
+    // A group that does not fit the width is left out (its rects are empty), right to left.
+    static constexpr int kSnapChoices = 5;
+    struct TitleBar {
+        RectPx snapLabel{};
+        RectPx snap[kSnapChoices]{};
+        RectPx follow{};
+        RectPx readout{};
+    };
+    [[nodiscard]] static TitleBar titleBar(RectPx bounds) noexcept;
+    [[nodiscard]] static const char* snapName(int index) noexcept;
+    // Grid step in beats for a snap choice; 0 = snapping off.
+    [[nodiscard]] static double snapStepBeats(int index, double beatsPerBar) noexcept;
+
     // The strip under the track names (beside the horizontal scrollbar). Empty if there is none.
     [[nodiscard]] static RectPx cornerRect(RectPx bounds, std::size_t trackCount,
                                            float beatPx = kBeatPx) noexcept;
