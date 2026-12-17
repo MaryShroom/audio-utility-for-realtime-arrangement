@@ -16,22 +16,69 @@ class QuadBatch;
 
 struct BottomPanelState {
     enum class Tab : std::uint8_t { Mixer, PianoRoll };
-    Tab tab{Tab::Mixer};
+    static constexpr int kTabCount = 2;
+    [[nodiscard]] static constexpr int index(Tab t) noexcept { return static_cast<int>(t); }
+    [[nodiscard]] static constexpr Tab tabAt(int i) noexcept { return i == 0 ? Tab::Mixer : Tab::PianoRoll; }
+
+    Tab tab{Tab::Mixer};   // the docked tab that is showing (always one that is not floating)
     bool collapsed{false};
     float customHeightPx{0.0f};
     bool resizing{false};
     float resizeStartY{0.0f};
     float resizeStartHeight{0.0f};
 
-    // Floating: the panel leaves the bottom of the window and sits on top of it, with its own
-    // title bar. The timeline then uses the whole height.
-    bool floating{false};
-    RectPx floatRect{};   // where it floats (w == 0: not placed yet, it starts near the bottom)
+    // Floating: a tab can leave the docked strip and sit on top of the window as its own panel, with
+    // its own title bar. The docked panel keeps the tabs that are left; with none left it goes away
+    // and the timeline uses the whole height.
     enum class FloatDrag : std::uint8_t { None, Move, Resize };
-    FloatDrag floatDrag{FloatDrag::None};
-    float floatDragStartX{0.0f};
-    float floatDragStartY{0.0f};
-    RectPx floatDragStartRect{};
+    struct Floater {
+        bool floating{false};
+        RectPx rect{};   // where it floats (w == 0: not placed yet)
+        FloatDrag drag{FloatDrag::None};
+        float dragStartX{0.0f};
+        float dragStartY{0.0f};
+        RectPx dragStartRect{};
+    };
+    Floater floaters[kTabCount]{};
+    Tab floatTop{Tab::PianoRoll};   // which floating panel is drawn on top (the last one clicked)
+
+    // A docked tab button that is held down: dragging it away pops that tab out.
+    int pressedTab{-1};
+    float pressX{0.0f};
+    float pressY{0.0f};
+
+    [[nodiscard]] Floater& floater(Tab t) noexcept { return floaters[index(t)]; }
+    [[nodiscard]] const Floater& floater(Tab t) const noexcept { return floaters[index(t)]; }
+    [[nodiscard]] bool isFloating(Tab t) const noexcept { return floater(t).floating; }
+    [[nodiscard]] bool anyFloating() const noexcept { return floaters[0].floating || floaters[1].floating; }
+    [[nodiscard]] bool allFloating() const noexcept { return floaters[0].floating && floaters[1].floating; }
+    [[nodiscard]] bool anyFloatDrag() const noexcept {
+        return floaters[0].drag != FloatDrag::None || floaters[1].drag != FloatDrag::None;
+    }
+
+    // Floating panels from the back to the front (the last one clicked is in front).
+    [[nodiscard]] Tab backTab() const noexcept { return floatTop == Tab::Mixer ? Tab::PianoRoll : Tab::Mixer; }
+
+    // The docked tab must be one that is docked.
+    void keepDockedTabValid() noexcept {
+        if (isFloating(tab) && !allFloating()) tab = (tab == Tab::Mixer) ? Tab::PianoRoll : Tab::Mixer;
+    }
+    void dock(Tab t) noexcept {
+        floater(t).floating = false;
+        floater(t).drag = FloatDrag::None;
+        tab = t;
+        collapsed = false;
+    }
+    void dockAll() noexcept {
+        for (Floater& f : floaters) { f.floating = false; f.drag = FloatDrag::None; }
+        collapsed = false;
+    }
+    void popOut(Tab t) noexcept {
+        floater(t).floating = true;
+        floatTop = t;
+        collapsed = false;
+        keepDockedTabValid();
+    }
 };
 
 // The tab strip above the bottom workspace (MIXER / PIANO ROLL) plus snap and collapse controls.
@@ -46,16 +93,17 @@ public:
     static constexpr float kFloatMinW = 400.0f;
     static constexpr float kFloatMinH = 170.0f;
     static constexpr float kFloatEdge = 6.0f;   // the right and bottom edges resize
+    static constexpr float kDragOutPx = 10.0f;  // how far a tab button is dragged before it pops out
 
-    // Where the floating panel is: placed on first use and always kept inside the window.
-    [[nodiscard]] static RectPx floatingRect(const BottomPanelState& state, int viewportW, int viewportH) noexcept;
+    // Where a floating panel is: placed on first use and always kept inside the window.
+    [[nodiscard]] static RectPx floatingRect(const BottomPanelState& state, BottomPanelState::Tab tab,
+                                             int viewportW, int viewportH) noexcept;
 
     static constexpr float kFloatBorder = 2.0f;   // the border drawn in renderFloatingFrame
-    static constexpr float kFloatPad = 2.0f;      // gap between the border and the tabs / body
+    static constexpr float kFloatPad = 2.0f;      // gap between the border and the body
 
-    // The part under the title bar: the tab strip and the body, laid out like the docked panel,
-    // kept off the border by kFloatPad.
-    [[nodiscard]] static RectPx floatingTabRect(RectPx frame) noexcept {
+    // The part under the title bar, kept off the border by kFloatPad.
+    [[nodiscard]] static RectPx floatingInnerRect(RectPx frame) noexcept {
         const float inset = kFloatBorder + kFloatPad;
         const float top = kFloatTitleH + kFloatPad;
         return RectPx{
@@ -65,11 +113,20 @@ public:
             std::max(0.0f, frame.h - top - inset)};
     }
 
-    // Title bar drag, edge resize and the DOCK button. Returns true while the floating panel owns
-    // the mouse (a press on its title bar or edge, a drag in progress, the DOCK click): the
-    // widgets inside it should not see that mouse.
+    // What a floating panel shows. The mixer fills the inner area. The piano roll keeps the strip
+    // with the SNAP buttons on top, like the docked tab strip, and the notes under it.
+    [[nodiscard]] static RectPx floatingBodyRect(RectPx inner, BottomPanelState::Tab tab) noexcept;
+    [[nodiscard]] static RectPx floatingStripRect(RectPx inner) noexcept {
+        return RectPx{inner.x, inner.y, inner.w, kTabH};
+    }
+
+    // Title bar drag, edge resize, the DOCK button and (piano roll) the SNAP buttons. Returns true
+    // while this floating panel owns the mouse (a press on its title bar or edge, a drag in
+    // progress, the DOCK click): the widgets inside it should not see that mouse.
     static bool updateFloating(
         BottomPanelState& state,
+        BottomPanelState::Tab tab,
+        PianoRollState& roll,
         const MouseInputState& mouse,
         int viewportW,
         int viewportH
@@ -78,6 +135,8 @@ public:
     void renderFloatingFrame(
         QuadBatch& batch,
         const BottomPanelState& state,
+        BottomPanelState::Tab tab,
+        const PianoRollState& roll,
         const FontAtlas& font,
         const IconAtlas& icons,
         std::vector<GlyphQuadPx>& glyphScratch,

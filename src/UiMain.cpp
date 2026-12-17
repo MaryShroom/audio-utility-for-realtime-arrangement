@@ -331,7 +331,7 @@ int main() {
         const aura::ui::MainLayout layout = aura::ui::computeMainLayout(
             std::max(1, window.drawableWidth()),
             std::max(1, window.drawableHeight()),
-            !panelState.floating,   // a floating panel leaves the bottom: the timeline gets the height
+            !panelState.allFloating(),   // with every tab floating the bottom panel is gone: the timeline gets the height
             panelState.customHeightPx,
             panelState.collapsed,
             true,
@@ -346,7 +346,7 @@ int main() {
         // Folded by lack of space, not by the user.
         const bool leftAutoFolded = layout.leftCollapsed && !leftPanelState.collapsed;
         const bool rightAutoFolded = layout.rightCollapsed && !rightPanelState.collapsed;
-        const bool bottomAutoFolded = layout.collapsed && !panelState.collapsed && !panelState.floating;
+        const bool bottomAutoFolded = layout.collapsed && !panelState.collapsed && !panelState.allFloating();
 
         const aura::ui::TransportButtonRects transportButtons =
             aura::ui::TransportIndicator::computeButtonRects(
@@ -565,22 +565,45 @@ int main() {
         const int viewW = window.drawableWidth();
         const int viewH = window.drawableHeight();
         using aura::ui::SidePanel;
-        const aura::ui::RectPx bottomFrame = panelState.floating
-            ? aura::ui::BottomPanel::floatingRect(panelState, viewW, viewH) : aura::ui::RectPx{};
+        using BTab = aura::ui::BottomPanelState::Tab;
+        aura::ui::RectPx tabFrame[aura::ui::BottomPanelState::kTabCount]{};   // floating bottom tabs
+        for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
+            const BTab t = aura::ui::BottomPanelState::tabAt(i);
+            if (panelState.isFloating(t)) tabFrame[i] = aura::ui::BottomPanel::floatingRect(panelState, t, viewW, viewH);
+        }
         const aura::ui::RectPx rightFrame = rightPanelState.floating
             ? SidePanel::floatingRect(rightPanelState, SidePanel::Side::Right, viewW, viewH) : aura::ui::RectPx{};
         const aura::ui::RectPx leftFrame = leftPanelState.floating
             ? SidePanel::floatingRect(leftPanelState, SidePanel::Side::Left, viewW, viewH) : aura::ui::RectPx{};
         enum class FloatOwner { None, Left, Right, Bottom };
         FloatOwner floatOwner = FloatOwner::None;
-        if (panelState.floating && panelState.floatDrag != aura::ui::BottomPanelState::FloatDrag::None) {
+        BTab ownerTab = BTab::Mixer;   // which bottom tab, when floatOwner is Bottom
+        bool bottomOwns = false;
+        for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {   // a drag in progress
+            const BTab t = aura::ui::BottomPanelState::tabAt(i);
+            if (panelState.isFloating(t) && panelState.floater(t).drag != aura::ui::BottomPanelState::FloatDrag::None) {
+                bottomOwns = true;
+                ownerTab = t;
+            }
+        }
+        if (!bottomOwns && !(rightPanelState.floating && rightPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None) &&
+            !(leftPanelState.floating && leftPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None)) {
+            const BTab frontToBack[2] = {panelState.floatTop, panelState.backTab()};
+            for (const BTab t : frontToBack) {   // the mouse over a floating tab: the one in front wins
+                if (panelState.isFloating(t) &&
+                    aura::ui::pointInRect(tabFrame[aura::ui::BottomPanelState::index(t)], mouse.x, mouse.y)) {
+                    bottomOwns = true;
+                    ownerTab = t;
+                    break;
+                }
+            }
+        }
+        if (bottomOwns) {
             floatOwner = FloatOwner::Bottom;
         } else if (rightPanelState.floating && rightPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None) {
             floatOwner = FloatOwner::Right;
         } else if (leftPanelState.floating && leftPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None) {
             floatOwner = FloatOwner::Left;
-        } else if (panelState.floating && aura::ui::pointInRect(bottomFrame, mouse.x, mouse.y)) {
-            floatOwner = FloatOwner::Bottom;
         } else if (rightPanelState.floating && aura::ui::pointInRect(rightFrame, mouse.x, mouse.y)) {
             floatOwner = FloatOwner::Right;
         } else if (leftPanelState.floating && aura::ui::pointInRect(leftFrame, mouse.x, mouse.y)) {
@@ -598,9 +621,8 @@ int main() {
 
         // The view buttons and F1 / F2 / F3 fold a docked panel; a floating one goes back to its side.
         auto toggleBottomPanel = [&]() noexcept {
-            if (panelState.floating) {
-                panelState.floating = false;
-                panelState.collapsed = false;
+            if (panelState.allFloating()) {
+                panelState.dockAll();
             } else {
                 panelState.collapsed = !panelState.collapsed;
             }
@@ -705,8 +727,12 @@ int main() {
                 const std::uint32_t pid = mixer.trackAt(ti).midi->instances()[ci].patternId;
                 if (patternStore.valid(pid)) {
                     rollTarget = {true, timelineState.openRollTrack, timelineState.openRollClip, pid};
-                    panelState.tab = aura::ui::BottomPanelState::Tab::PianoRoll;
-                    panelState.collapsed = false;
+                    if (panelState.isFloating(aura::ui::BottomPanelState::Tab::PianoRoll)) {
+                        panelState.floatTop = aura::ui::BottomPanelState::Tab::PianoRoll;   // already out: bring it to the front
+                    } else {
+                        panelState.tab = aura::ui::BottomPanelState::Tab::PianoRoll;
+                        panelState.collapsed = false;
+                    }
                     rollFocusPending = true;
                 }
             }
@@ -879,29 +905,25 @@ int main() {
                 layout.rightPanelMinW, layout.rightPanelMaxW);
         }
 
-        // Where the bottom panel is this frame, and the mouse its tabs and body get.
-        aura::ui::RectPx bottomRect = layout.mixer;
-        bool bottomShown = layout.mixerVisible;
-        bool bottomCollapsed = panelState.collapsed;
-        aura::ui::MouseInputState bottomMouse = floatOwner == FloatOwner::Bottom ? floatMouse : mouse;
-        if (panelState.floating) {
+        // Floating tabs: title bar, edges, DOCK. A press there (or a drag) is not for the widgets inside.
+        aura::ui::MouseInputState tabMouse[aura::ui::BottomPanelState::kTabCount];   // what each tab's widgets get
+        for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
+            const BTab t = aura::ui::BottomPanelState::tabAt(i);
+            if (!panelState.isFloating(t)) continue;
+            aura::ui::MouseInputState mm = (floatOwner == FloatOwner::Bottom && ownerTab == t) ? floatMouse : mouse;
             const bool owns = aura::ui::BottomPanel::updateFloating(
-                panelState, bottomMouse,
-                window.drawableWidth(), window.drawableHeight());
-            bottomShown = panelState.floating;   // DOCK was just clicked: back at the bottom from the next frame
-            bottomCollapsed = false;
-            bottomRect = aura::ui::BottomPanel::floatingTabRect(
-                aura::ui::BottomPanel::floatingRect(panelState, window.drawableWidth(), window.drawableHeight()));
-            if (owns) {   // a title bar or edge press, or a drag: not for the widgets inside
-                bottomMouse.x = bottomMouse.y = -10000.0f;
-                bottomMouse.leftDown = bottomMouse.leftPressed = bottomMouse.leftReleased = false;
-                bottomMouse.leftDoubleClicked = bottomMouse.rightPressed = false;
-                bottomMouse.wheelX = bottomMouse.wheelY = 0.0f;
+                panelState, t, rollState, mm, window.drawableWidth(), window.drawableHeight());
+            if (owns) {
+                mm.x = mm.y = -10000.0f;
+                mm.leftDown = mm.leftPressed = mm.leftReleased = false;
+                mm.leftDoubleClicked = mm.rightPressed = false;
+                mm.wheelX = mm.wheelY = 0.0f;
             }
+            tabMouse[i] = mm;
         }
-        if (bottomShown || !panelState.floating) {
-            aura::ui::BottomPanel::update(panelState, rollState, bottomMouse, bottomRect,
-                                          panelState.floating ? aura::ui::RectPx{} : layout.resizeHandle,
+        // The docked part: the tab strip with the tabs that are left, and the showing tab.
+        if (!panelState.allFloating()) {
+            aura::ui::BottomPanel::update(panelState, rollState, mouse, layout.mixer, layout.resizeHandle,
                                           layout.panelMinH, layout.panelMaxH);
         }
 
@@ -929,36 +951,44 @@ int main() {
             }
         }
 
-        if (bottomShown) {
-            const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(bottomRect, bottomCollapsed);
-            const std::size_t notesBefore = rollPattern != nullptr ? rollPattern->notes().size() : 0;
-            const bool draggingBefore = (rollState.drag != aura::ui::PianoRollState::Drag::None);
-            if (!bottomCollapsed && content.h > 0.0f) {
-                if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
-                    if (rollPattern != nullptr) {
-                        if (rollFocusPending) {
-                            aura::ui::PianoRollWidget::focusOnClip(rollState, content, *rollPattern, rollInstance);
-                            rollFocusPending = false;
-                        }
-                        aura::ui::PianoRollWidget::update(rollState, bottomMouse, dtSec, content, *rollPattern);
-                        if (rollPattern->notes().size() != notesBefore ||
-                            draggingBefore ||
-                            rollState.drag != aura::ui::PianoRollState::Drag::None) {
-                            patternStore.publish(rollTarget.patternId);
-                        }
-                        // A finished edit (drag released, delete, cut, paste) is one undo step.
-                        if (rollState.drag == aura::ui::PianoRollState::Drag::None &&
-                            !sameNotes(rollPattern->notes(), committedNotes)) {
-                            std::vector<MidiNote> after = notesWithoutSelection(rollPattern->notes());
-                            undoStack.execute(std::make_unique<SetPatternNotesCommand>(
-                                patternStore, rollTarget.patternId, committedNotes, after, "Edit Notes", true));
-                            committedNotes = std::move(after);
-                        }
-                    }
-                } else {
-                    aura::ui::MixerWidget::update(mixerState, bottomMouse, dtSec, content, mixer, engine);
+        // What a bottom tab does with the mouse and keys, in its `content` area.
+        const auto updateTabContent = [&](BTab tab, aura::ui::RectPx content,
+                                          const aura::ui::MouseInputState& tabIn) {
+            if (content.w <= 0.0f || content.h <= 0.0f) return;
+            if (tab == BTab::PianoRoll) {
+                if (rollPattern == nullptr) return;
+                const std::size_t notesBefore = rollPattern->notes().size();
+                const bool draggingBefore = (rollState.drag != aura::ui::PianoRollState::Drag::None);
+                if (rollFocusPending) {
+                    aura::ui::PianoRollWidget::focusOnClip(rollState, content, *rollPattern, rollInstance);
+                    rollFocusPending = false;
                 }
+                aura::ui::PianoRollWidget::update(rollState, tabIn, dtSec, content, *rollPattern);
+                if (rollPattern->notes().size() != notesBefore ||
+                    draggingBefore ||
+                    rollState.drag != aura::ui::PianoRollState::Drag::None) {
+                    patternStore.publish(rollTarget.patternId);
+                }
+                // A finished edit (drag released, delete, cut, paste) is one undo step.
+                if (rollState.drag == aura::ui::PianoRollState::Drag::None &&
+                    !sameNotes(rollPattern->notes(), committedNotes)) {
+                    std::vector<MidiNote> after = notesWithoutSelection(rollPattern->notes());
+                    undoStack.execute(std::make_unique<SetPatternNotesCommand>(
+                        patternStore, rollTarget.patternId, committedNotes, after, "Edit Notes", true));
+                    committedNotes = std::move(after);
+                }
+            } else {
+                aura::ui::MixerWidget::update(mixerState, tabIn, dtSec, content, mixer, engine);
             }
+        };
+        for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
+            const BTab t = aura::ui::BottomPanelState::tabAt(i);
+            if (!panelState.isFloating(t)) continue;   // (just docked this frame: from the next frame)
+            const aura::ui::RectPx frame = aura::ui::BottomPanel::floatingRect(panelState, t, window.drawableWidth(), window.drawableHeight());
+            updateTabContent(t, aura::ui::BottomPanel::floatingBodyRect(aura::ui::BottomPanel::floatingInnerRect(frame), t), tabMouse[i]);
+        }
+        if (!panelState.allFloating() && layout.mixerVisible && !panelState.collapsed) {
+            updateTabContent(panelState.tab, aura::ui::BottomPanel::contentRect(layout.mixer, false), mouse);
         }
 
         mouse.scrubbingTimeline = (timelineState.drag == aura::ui::TimelineState::Drag::Ruler);
@@ -987,7 +1017,7 @@ int main() {
             (mixerState.drag != aura::ui::MixerState::Drag::None) ||
             (rollState.drag != aura::ui::PianoRollState::Drag::None) ||
             panelState.resizing ||
-            panelState.floatDrag != aura::ui::BottomPanelState::FloatDrag::None ||
+            panelState.anyFloatDrag() ||
             leftPanelState.resizing ||
             rightPanelState.resizing ||
             leftPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None ||

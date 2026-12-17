@@ -180,7 +180,7 @@ void UiRenderer::render(
     const MainLayout layout = computeMainLayout(
         w,
         h,
-        /*allowMixer=*/!(panelState != nullptr && panelState->floating),   // a floating panel leaves the bottom
+        /*allowMixer=*/!(panelState != nullptr && panelState->allFloating()),   // with every tab floating the bottom panel is gone
         preferredPanelH,
         panelCollapsed,
         /*allowSidePanels=*/true,
@@ -389,45 +389,48 @@ void UiRenderer::render(
         quadBatch_.flush();
     }
 
-    // Bottom panel: tab strip, then either the mixer or the piano roll. Docked at the bottom,
-    // or floating over the rest (drawn after everything but the menus).
-    auto drawBottomPanel = [&](RectPx rect, bool shownCollapsed) noexcept {
+    // What a bottom panel tab shows: the mixer or the piano roll, in `content`.
+    static const PianoRollState kDefaultRoll{};
+    const PianoRollState& roll = (rollState != nullptr) ? *rollState : kDefaultRoll;
+    auto drawTabBody = [&](BottomPanelState::Tab tab, RectPx content) noexcept {
+        if (content.w <= 0.0f || content.h <= 0.0f) return;
+        if (tab == BottomPanelState::Tab::PianoRoll && (rollPattern == nullptr || rollInstance == nullptr)) {
+            pianoRollWidget_.renderEmpty(
+                quadBatch_, fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
+        } else if (tab == BottomPanelState::Tab::PianoRoll) {
+            const double playheadBeats =
+            snapshot.songPosBeats - rollInstance->startBeat + rollInstance->offsetBeats;
+            pianoRollWidget_.render(
+                quadBatch_, roll, *rollPattern, playheadBeats,
+                rollInstance->offsetBeats, rollInstance->offsetBeats + rollInstance->lengthBeats,
+                snapshot.beatsPerBar,
+                fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
+        } else {
+            const float mixerScrollPx = (mixerState != nullptr) ? mixerState->scrollPx : 0.0f;
+            mixerWidget_.render(
+                quadBatch_, snapshot, fontAtlas_, glyphScratch_, content, w, h,
+                enableFn, disableFn, scissorFn, mixerScrollPx,
+                mixerState != nullptr && mixerState->drag == MixerState::Drag::HorizontalScrollbar);
+        }
+    };
+
+    // The docked bottom panel: the strip with the tabs that are docked, then the showing tab.
+    auto drawDockedPanel = [&](RectPx rect, bool shownCollapsed) noexcept {
         static const BottomPanelState kDefaultPanel{};
-        static const PianoRollState kDefaultRoll{};
         BottomPanelState panel = (panelState != nullptr) ? *panelState : kDefaultPanel;
         panel.collapsed = shownCollapsed;   // what is shown, not only what the user asked for
-        const PianoRollState& roll = (rollState != nullptr) ? *rollState : kDefaultRoll;
         const RectPx content = BottomPanel::contentRect(rect, panel.collapsed);
 
         bottomPanel_.renderTabBar(
             quadBatch_, panel, roll, smallFontAtlas_, iconAtlas_, glyphScratch_, rect, w, h,
             enableFn, disableFn, scissorFn);
 
-        if (!panel.collapsed && content.h > 0.0f) {
-            if (panel.tab == BottomPanelState::Tab::PianoRoll && (rollPattern == nullptr || rollInstance == nullptr)) {
-                pianoRollWidget_.renderEmpty(
-                    quadBatch_, fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
-            } else if (panel.tab == BottomPanelState::Tab::PianoRoll) {
-                const double playheadBeats =
-                snapshot.songPosBeats - rollInstance->startBeat + rollInstance->offsetBeats;
-                pianoRollWidget_.render(
-                    quadBatch_, roll, *rollPattern, playheadBeats,
-                    rollInstance->offsetBeats, rollInstance->offsetBeats + rollInstance->lengthBeats,
-                    snapshot.beatsPerBar,
-                    fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
-            } else {
-                const float mixerScrollPx = (mixerState != nullptr) ? mixerState->scrollPx : 0.0f;
-                mixerWidget_.render(
-                    quadBatch_, snapshot, fontAtlas_, glyphScratch_, content, w, h,
-                    enableFn, disableFn, scissorFn, mixerScrollPx,
-                    mixerState != nullptr && mixerState->drag == MixerState::Drag::HorizontalScrollbar);
-            }
-        }
+        if (!panel.collapsed) drawTabBody(panel.tab, content);
     };
 
     // Docked bottom panel first: every floating panel is drawn over it.
-    if (!(panelState != nullptr && panelState->floating) && layout.mixerVisible) {
-        drawBottomPanel(layout.mixer, layout.collapsed);
+    if (!(panelState != nullptr && panelState->allFloating()) && layout.mixerVisible) {
+        drawDockedPanel(layout.mixer, layout.collapsed);
     }
 
     // Floating side panels, then the floating bottom panel on top of them.
@@ -445,15 +448,20 @@ void UiRenderer::render(
     drawFloatingSide(leftPanelState, SidePanel::Side::Left, leftPanel_, "LEFT");
     drawFloatingSide(rightPanelState, SidePanel::Side::Right, rightPanel_, "RIGHT");
 
-    if (panelState != nullptr && panelState->floating) {
-        const RectPx frame = BottomPanel::floatingRect(*panelState, w, h);
-        bottomPanel_.renderFloatingFrame(
-            quadBatch_, *panelState, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
-            enableFn, disableFn, scissorFn);
-        drawBottomPanel(BottomPanel::floatingTabRect(frame), false);
-        bottomPanel_.renderFloatingFrame(   // the border last: the tab strip and body would cover it
-            quadBatch_, *panelState, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
-            enableFn, disableFn, scissorFn, /*borderOnly=*/true);
+    // Floating bottom panel tabs: the one clicked last is in front.
+    if (panelState != nullptr && panelState->anyFloating()) {
+        const BottomPanelState::Tab order[2] = {panelState->backTab(), panelState->floatTop};
+        for (const BottomPanelState::Tab tab : order) {
+            if (!panelState->isFloating(tab)) continue;
+            const RectPx frame = BottomPanel::floatingRect(*panelState, tab, w, h);
+            bottomPanel_.renderFloatingFrame(
+                quadBatch_, *panelState, tab, roll, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
+                enableFn, disableFn, scissorFn);
+            drawTabBody(tab, BottomPanel::floatingBodyRect(BottomPanel::floatingInnerRect(frame), tab));
+            bottomPanel_.renderFloatingFrame(   // the border last: the body would cover it
+                quadBatch_, *panelState, tab, roll, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
+                enableFn, disableFn, scissorFn, /*borderOnly=*/true);
+        }
     }
 
     // Settings dropdown goes last so it covers everything under it.
