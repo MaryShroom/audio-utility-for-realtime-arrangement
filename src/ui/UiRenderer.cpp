@@ -180,7 +180,7 @@ void UiRenderer::render(
     const MainLayout layout = computeMainLayout(
         w,
         h,
-        /*allowMixer=*/true,
+        /*allowMixer=*/!(panelState != nullptr && panelState->floating),   // a floating panel leaves the bottom
         preferredPanelH,
         panelCollapsed,
         /*allowSidePanels=*/true,
@@ -382,17 +382,18 @@ void UiRenderer::render(
         quadBatch_.flush();
     }
 
-    // Bottom panel: tab strip, then either the mixer or the piano roll
-    if (layout.mixerVisible) {
+    // Bottom panel: tab strip, then either the mixer or the piano roll. Docked at the bottom,
+    // or floating over the rest (drawn after everything but the menus).
+    auto drawBottomPanel = [&](RectPx rect, bool shownCollapsed) noexcept {
         static const BottomPanelState kDefaultPanel{};
         static const PianoRollState kDefaultRoll{};
         BottomPanelState panel = (panelState != nullptr) ? *panelState : kDefaultPanel;
-        panel.collapsed = layout.collapsed;   // what is shown, not only what the user asked for
+        panel.collapsed = shownCollapsed;   // what is shown, not only what the user asked for
         const PianoRollState& roll = (rollState != nullptr) ? *rollState : kDefaultRoll;
-        const RectPx content = BottomPanel::contentRect(layout.mixer, panel.collapsed);
+        const RectPx content = BottomPanel::contentRect(rect, panel.collapsed);
 
         bottomPanel_.renderTabBar(
-            quadBatch_, panel, roll, smallFontAtlas_, glyphScratch_, layout.mixer, w, h,
+            quadBatch_, panel, roll, smallFontAtlas_, glyphScratch_, rect, w, h,
             enableFn, disableFn, scissorFn);
 
         if (!panel.collapsed && content.h > 0.0f) {
@@ -415,6 +416,16 @@ void UiRenderer::render(
                     mixerState != nullptr && mixerState->drag == MixerState::Drag::HorizontalScrollbar);
             }
         }
+    };
+
+    if (panelState != nullptr && panelState->floating) {
+        const RectPx frame = BottomPanel::floatingRect(*panelState, w, h);
+        bottomPanel_.renderFloatingFrame(
+            quadBatch_, *panelState, smallFontAtlas_, glyphScratch_, frame, w, h,
+            enableFn, disableFn, scissorFn);
+        drawBottomPanel(BottomPanel::floatingTabRect(frame), false);
+    } else if (layout.mixerVisible) {
+        drawBottomPanel(layout.mixer, layout.collapsed);
     }
 
     // Settings dropdown goes last so it covers everything under it.

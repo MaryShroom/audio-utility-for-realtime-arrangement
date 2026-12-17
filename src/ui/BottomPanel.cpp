@@ -16,6 +16,7 @@ constexpr float kTabGap = 4.0f;
 constexpr float kToggleBtnW = 24.0f;
 constexpr float kSnapBtnW = 40.0f;
 constexpr float kSnapGap = 4.0f;
+constexpr float kFloatBtnW = 44.0f;   // FLOAT in the docked tab strip, DOCK in the floating title bar
 constexpr float kRightPad = 6.0f;
 constexpr float kSnapLabelGap = 8.0f;
 
@@ -25,8 +26,11 @@ RectPx tabRect(RectPx panel, int index) noexcept {
     return RectPx{x, panel.y, w, BottomPanel::kTabH};
 }
 
-bool toggleFits(RectPx panel) noexcept {
-    return panel.w >= (kMixerTabW + kTabGap + kRollTabW + kToggleBtnW + kRightPad + 16.0f);
+// The collapse arrow and the FLOAT button sit at the right end of the docked strip. A floating
+// panel has neither: it has no bottom edge to fold into, and its title bar has DOCK.
+bool toggleFits(RectPx panel, bool floating) noexcept {
+    if (floating) return false;
+    return panel.w >= (kMixerTabW + kTabGap + kRollTabW + kToggleBtnW + kSnapGap + kFloatBtnW + kRightPad + 16.0f);
 }
 
 RectPx toggleButton(RectPx panel) noexcept {
@@ -38,19 +42,31 @@ RectPx toggleButton(RectPx panel) noexcept {
     };
 }
 
+RectPx floatButton(RectPx panel) noexcept {
+    const RectPx t = toggleButton(panel);
+    return RectPx{t.x - kSnapGap - kFloatBtnW, panel.y, kFloatBtnW, BottomPanel::kTabH};
+}
+
+float reservedRight(RectPx panel, bool floating) noexcept {
+    return toggleFits(panel, floating) ? (kToggleBtnW + kSnapGap + kFloatBtnW + kSnapGap) : 0.0f;
+}
+
 // Snap buttons exist only if the strip is wide enough for tabs, toggle, and buttons.
-bool snapFits(RectPx panel, bool collapsed) noexcept {
+bool snapFits(RectPx panel, bool collapsed, bool floating) noexcept {
     if (collapsed) return false;
-    const float reservedToggle = toggleFits(panel) ? (kToggleBtnW + kSnapGap) : 0.0f;
-    const float need = kMixerTabW + kTabGap + kRollTabW + 3.0f * kSnapBtnW + 2.0f * kSnapGap + reservedToggle + kRightPad + 70.0f;
+    const float need = kMixerTabW + kTabGap + kRollTabW + 3.0f * kSnapBtnW + 2.0f * kSnapGap +
+                       reservedRight(panel, floating) + kRightPad + 70.0f;
     return panel.w >= need;
 }
 
-RectPx snapButton(RectPx panel, int i) noexcept {
-    const float reservedToggle = toggleFits(panel) ? (kToggleBtnW + kSnapGap) : 0.0f;
+RectPx snapButton(RectPx panel, int i, bool floating) noexcept {
     const float total = 3.0f * kSnapBtnW + 2.0f * kSnapGap;
-    const float startX = panel.x + panel.w - kRightPad - reservedToggle - total;
+    const float startX = panel.x + panel.w - kRightPad - reservedRight(panel, floating) - total;
     return RectPx{startX + static_cast<float>(i) * (kSnapBtnW + kSnapGap), panel.y, kSnapBtnW, BottomPanel::kTabH};
+}
+
+RectPx dockButton(RectPx frame) noexcept {
+    return RectPx{frame.x + frame.w - kFloatBtnW - 2.0f, frame.y + 1.0f, kFloatBtnW, BottomPanel::kFloatTitleH - 2.0f};
 }
 
 const char* snapLabel(int i) noexcept {
@@ -102,8 +118,14 @@ void BottomPanel::update(
         return;
     }
 
-    if (toggleFits(panel) && pointInRect(toggleButton(panel), mouse.x, mouse.y)) {
+    if (toggleFits(panel, state.floating) && pointInRect(toggleButton(panel), mouse.x, mouse.y)) {
         state.collapsed = !state.collapsed;
+        return;
+    }
+
+    if (toggleFits(panel, state.floating) && pointInRect(floatButton(panel), mouse.x, mouse.y)) {
+        state.floating = true;   // pops out where it was last, or near the bottom the first time
+        state.collapsed = false;
         return;
     }
 
@@ -119,14 +141,138 @@ void BottomPanel::update(
         return;
     }
 
-    if (state.tab == BottomPanelState::Tab::PianoRoll && snapFits(panel, state.collapsed)) {
+    if (state.tab == BottomPanelState::Tab::PianoRoll && snapFits(panel, state.collapsed, state.floating)) {
         for (int i = 0; i < 3; ++i) {
-            if (pointInRect(snapButton(panel, i), mouse.x, mouse.y)) {
+            if (pointInRect(snapButton(panel, i, state.floating), mouse.x, mouse.y)) {
                 roll.snapIndex = static_cast<std::uint8_t>(i);
                 return;
             }
         }
     }
+}
+
+RectPx BottomPanel::floatingRect(const BottomPanelState& state, int viewportW, int viewportH) noexcept {
+    const float vw = static_cast<float>(std::max(1, viewportW));
+    const float vh = static_cast<float>(std::max(1, viewportH));
+    RectPx r = state.floatRect;
+    if (!(r.w > 0.0f) || !(r.h > 0.0f)) {   // first time (or not a number): near the old bottom spot
+        r.w = std::min(600.0f, vw - 16.0f);
+        r.h = std::min(290.0f, vh - 16.0f);
+        r.x = (vw - r.w) * 0.5f;
+        r.y = vh - r.h - 16.0f;
+    }
+    r.w = std::clamp(r.w, std::min(kFloatMinW, vw), vw);
+    r.h = std::clamp(r.h, std::min(kFloatMinH, vh), vh);
+    r.x = std::clamp(r.x, 0.0f, vw - r.w);
+    r.y = std::clamp(r.y, 0.0f, vh - r.h);
+    return RectPx{std::floor(r.x), std::floor(r.y), std::floor(r.w), std::floor(r.h)};
+}
+
+bool BottomPanel::updateFloating(
+    BottomPanelState& state,
+    const MouseInputState& mouse,
+    int viewportW,
+    int viewportH
+) noexcept {
+    state.floatRect = floatingRect(state, viewportW, viewportH);
+    const RectPx r = state.floatRect;
+
+    if (state.floatDrag != BottomPanelState::FloatDrag::None) {
+        if (!mouse.leftDown || mouse.leftReleased) {
+            state.floatDrag = BottomPanelState::FloatDrag::None;
+        } else {
+            const float dx = mouse.x - state.floatDragStartX;
+            const float dy = mouse.y - state.floatDragStartY;
+            RectPx n = state.floatDragStartRect;
+            if (state.floatDrag == BottomPanelState::FloatDrag::Move) {
+                n.x += dx;
+                n.y += dy;
+            } else {
+                n.w += dx;
+                n.h += dy;
+            }
+            state.floatRect = n;
+            state.floatRect = floatingRect(state, viewportW, viewportH);
+        }
+        return true;   // the release frame still belongs to the drag
+    }
+
+    if (!mouse.leftPressed || !pointInRect(r, mouse.x, mouse.y)) return false;
+
+    auto dock = [&]() noexcept {
+        state.floating = false;
+        state.collapsed = false;
+    };
+
+    if (pointInRect(dockButton(r), mouse.x, mouse.y)) {
+        dock();
+        return true;
+    }
+
+    if (pointInRect(RectPx{r.x, r.y, r.w, kFloatTitleH}, mouse.x, mouse.y)) {
+        if (mouse.leftDoubleClicked) {
+            dock();
+            return true;
+        }
+        state.floatDrag = BottomPanelState::FloatDrag::Move;
+    } else if (mouse.x >= r.x + r.w - kFloatEdge || mouse.y >= r.y + r.h - kFloatEdge) {
+        state.floatDrag = BottomPanelState::FloatDrag::Resize;
+    } else {
+        return false;   // the tab strip or the body
+    }
+    state.floatDragStartX = mouse.x;
+    state.floatDragStartY = mouse.y;
+    state.floatDragStartRect = r;
+    return true;
+}
+
+void BottomPanel::renderFloatingFrame(
+    QuadBatch& batch,
+    const BottomPanelState& state,
+    const FontAtlas& font,
+    std::vector<GlyphQuadPx>& glyphScratch,
+    RectPx frame,
+    int viewportW,
+    int viewportH,
+    ScissorGuard::GlEnableFn glEnableFn,
+    ScissorGuard::GlDisableFn glDisableFn,
+    ScissorGuard::GlScissorFn glScissorFn
+) const noexcept {
+    if (viewportW <= 0 || viewportH <= 0 || frame.w <= 0.0f || frame.h <= 0.0f) return;
+
+    constexpr float kShadow = 3.0f;
+    const RectPx region{frame.x, frame.y, frame.w + kShadow, frame.h + kShadow};
+    drawClippedRegion(
+        batch, region, viewportW, viewportH, glEnableFn, glDisableFn, glScissorFn,
+        [&](QuadBatch& b) noexcept {
+            const Painter paint{b, viewportW, viewportH};
+            const TextPainter words{paint, font, glyphScratch};
+
+            paint.fill(RectPx{frame.x + kShadow, frame.y + kShadow, frame.w, frame.h}, region, theme::kSoft);
+            paint.fill(frame, region, theme::kPaper);
+
+            const RectPx title{frame.x, frame.y, frame.w, kFloatTitleH};
+            const bool dragging = state.floatDrag == BottomPanelState::FloatDrag::Move;
+            paint.fill(title, region, theme::kInk);
+            const char* name = (state.tab == BottomPanelState::Tab::PianoRoll) ? "PIANO ROLL" : "MIXER";
+            words.text(name, frame.x + 8.0f,
+                       std::floor(title.y + (kFloatTitleH - (font.ascent() - font.descent())) / 2.0f),
+                       region, theme::kPaper);
+
+            const RectPx dock = dockButton(frame);
+            paint.fill(dock, region, dragging ? theme::kShade : theme::kPaper);
+            paint.outline(dock, region, theme::kPaper);
+            words.centred("DOCK", dock, region, dragging ? theme::kPaper : theme::kInk);
+
+            paint.outline(frame, region, theme::kInk);
+
+            // Three small steps in the bottom right corner: the edges resize.
+            for (int i = 0; i < 3; ++i) {
+                const float o = 3.0f + 3.0f * static_cast<float>(i);
+                paint.fill(RectPx{frame.x + frame.w - o - 1.0f, frame.y + frame.h - 3.0f, 2.0f, 1.0f}, region, theme::kSoft);
+                paint.fill(RectPx{frame.x + frame.w - 3.0f, frame.y + frame.h - o - 1.0f, 1.0f, 2.0f}, region, theme::kSoft);
+            }
+        });
 }
 
 void BottomPanel::renderTabBar(
@@ -165,15 +311,15 @@ void BottomPanel::renderTabBar(
                 words.centred(names[i], r, strip, active ? theme::kPaper : theme::kInk);
             }
 
-            if (snapFits(panel, state.collapsed) && rollActive) {
-                const RectPx first = snapButton(panel, 0);
+            if (snapFits(panel, state.collapsed, state.floating) && rollActive) {
+                const RectPx first = snapButton(panel, 0, state.floating);
                 const float labelW = font.measureTextWidth("SNAP");
                 words.text(
                     "SNAP", std::floor(first.x - kSnapLabelGap - labelW),
                     std::floor(panel.y + (kTabH - (font.ascent() - font.descent())) / 2.0f),
                     strip, theme::kInk);
                 for (int i = 0; i < 3; ++i) {
-                    const RectPx r = snapButton(panel, i);
+                    const RectPx r = snapButton(panel, i, state.floating);
                     const bool on = (roll.snapIndex == i);
                     paint.fill(r, strip, on ? theme::kInk : theme::kPaper);
                     paint.outline(r, strip, theme::kInk);
@@ -182,7 +328,12 @@ void BottomPanel::renderTabBar(
             }
 
 
-            if (toggleFits(panel)) {
+            if (toggleFits(panel, state.floating)) {
+                const RectPx fr = floatButton(panel);
+                paint.fill(fr, strip, theme::kPaper);
+                paint.outline(fr, strip, theme::kInk);
+                words.centred("FLOAT", fr, strip, theme::kInk);
+
                 const RectPx tr = toggleButton(panel);
                 paint.fill(tr, strip, theme::kPaper);
                 paint.outline(tr, strip, theme::kInk);

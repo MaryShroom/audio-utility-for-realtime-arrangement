@@ -18,7 +18,7 @@
   - [x] Refactor blocking write loop into a dedicated audio engine thread / callback abstraction
 - [x] **Basic Oscillators**
   - [x] Implement `SineOscillator`
-  - [x] Add `SquareOscillator`, `SawtoothOscillator`, and `TriangleOscillator` (or a unified `Oscillator` base/waveform enum)
+  - [x] Add `SquareOscillator`, `SawtoothOscillator`, and `TriangleOscillatorF` (or a unified `Oscillator` base/waveform enum)
 - [x] **Master Gain & Clipping Protection**
   - [x] Clamp sample output to `[-1.0f, 1.0f]`
   - [x] Add a dedicated master gain / limiter stage before writing to ALSA
@@ -151,7 +151,11 @@
   - [ ] Runtime `Theme` struct replacing the `AuraTheme.hpp` constants and inline colours
   - [ ] Settings: Paper / Dark / Blueprint
 - [ ] **Window detach**
-  - [ ] Floating in-app panels, then real OS windows (2nd SDL window + shared GL context)
+  - [x] Floating in-app bottom panel (FLOAT / DOCK, drag title bar, resize edges)
+  - [ ] Floating side panels (left browser, right inspector)
+  - [ ] Remember floating state, position and size in settings
+  - [ ] Resize cursor on the floating panel's edges
+  - [ ] Real OS windows (2nd SDL window + shared GL context)
 
 ---
 

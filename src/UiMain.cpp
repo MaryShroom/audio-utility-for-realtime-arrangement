@@ -331,7 +331,7 @@ int main() {
         const aura::ui::MainLayout layout = aura::ui::computeMainLayout(
             std::max(1, window.drawableWidth()),
             std::max(1, window.drawableHeight()),
-            true,
+            !panelState.floating,   // a floating panel leaves the bottom: the timeline gets the height
             panelState.customHeightPx,
             panelState.collapsed,
             true,
@@ -344,7 +344,7 @@ int main() {
         // Folded by lack of space, not by the user.
         const bool leftAutoFolded = layout.leftCollapsed && !leftPanelState.collapsed;
         const bool rightAutoFolded = layout.rightCollapsed && !rightPanelState.collapsed;
-        const bool bottomAutoFolded = layout.collapsed && !panelState.collapsed;
+        const bool bottomAutoFolded = layout.collapsed && !panelState.collapsed && !panelState.floating;
 
         const aura::ui::TransportButtonRects transportButtons =
             aura::ui::TransportIndicator::computeButtonRects(
@@ -557,6 +557,34 @@ int main() {
             mouse.y = -10000.0f;
         }
 
+        // Floating bottom panel: it is on top of everything, so the mouse over it (or a drag that
+        // started on it) is its own. Everything else then sees no pointer, but still gets the keys.
+        const aura::ui::RectPx floatFrame = panelState.floating
+            ? aura::ui::BottomPanel::floatingRect(panelState, window.drawableWidth(), window.drawableHeight())
+            : aura::ui::RectPx{};
+        const bool floatHasMouse = panelState.floating &&
+            (panelState.floatDrag != aura::ui::BottomPanelState::FloatDrag::None ||
+             aura::ui::pointInRect(floatFrame, mouse.x, mouse.y));
+        aura::ui::MouseInputState floatMouse{};   // what the floating panel sees, when it has the mouse
+        if (floatHasMouse) {
+            floatMouse = mouse;
+            if (floatMouse.leftPressed) floatMouse.toggleLeftPressed = floatMouse.toggleBottomPressed = floatMouse.toggleRightPressed = false;
+            mouse.x = mouse.y = -10000.0f;
+            mouse.leftDown = mouse.leftPressed = mouse.leftReleased = mouse.leftDoubleClicked = false;
+            mouse.rightPressed = false;
+            mouse.wheelX = mouse.wheelY = 0.0f;
+        }
+
+        // The view button and F2 fold the docked panel; a floating one goes back to the bottom.
+        auto toggleBottomPanel = [&]() noexcept {
+            if (panelState.floating) {
+                panelState.floating = false;
+                panelState.collapsed = false;
+            } else {
+                panelState.collapsed = !panelState.collapsed;
+            }
+        };
+
         if (mouse.leftPressed) {
             if (aura::ui::pointInRect(transportButtons.play, mouse.x, mouse.y)) {
                 transport.play();
@@ -569,7 +597,7 @@ int main() {
             } else if (!leftAutoFolded && aura::ui::pointInRect(transportButtons.viewLeft, mouse.x, mouse.y)) {
                 leftPanelState.collapsed = !leftPanelState.collapsed;
             } else if (!bottomAutoFolded && aura::ui::pointInRect(transportButtons.viewBottom, mouse.x, mouse.y)) {
-                panelState.collapsed = !panelState.collapsed;
+                toggleBottomPanel();
             } else if (!rightAutoFolded && aura::ui::pointInRect(transportButtons.viewRight, mouse.x, mouse.y)) {
                 rightPanelState.collapsed = !rightPanelState.collapsed;
             }
@@ -577,7 +605,7 @@ int main() {
 
         // F1 / F2 / F3 fold the left, bottom and right panels (same rules as the view buttons).
         if (mouse.toggleLeftPressed && !leftAutoFolded) leftPanelState.collapsed = !leftPanelState.collapsed;
-        if (mouse.toggleBottomPressed && !bottomAutoFolded) panelState.collapsed = !panelState.collapsed;
+        if (mouse.toggleBottomPressed && !bottomAutoFolded) toggleBottomPanel();
         if (mouse.toggleRightPressed && !rightAutoFolded) rightPanelState.collapsed = !rightPanelState.collapsed;
 
         // Renaming a track: the text box owns the keyboard, so shortcuts (Delete, S, Ctrl+Z ...) are
@@ -812,8 +840,31 @@ int main() {
             rightPanelState, mouse, layout.rightPanel, layout.rightResizeHandle,
             layout.rightPanelMinW, layout.rightPanelMaxW);
 
-        aura::ui::BottomPanel::update(panelState, rollState, mouse, layout.mixer, layout.resizeHandle,
-                                      layout.panelMinH, layout.panelMaxH);
+        // Where the bottom panel is this frame, and the mouse its tabs and body get.
+        aura::ui::RectPx bottomRect = layout.mixer;
+        bool bottomShown = layout.mixerVisible;
+        bool bottomCollapsed = panelState.collapsed;
+        aura::ui::MouseInputState bottomMouse = floatHasMouse ? floatMouse : mouse;
+        if (panelState.floating) {
+            const bool owns = aura::ui::BottomPanel::updateFloating(
+                panelState, bottomMouse,
+                window.drawableWidth(), window.drawableHeight());
+            bottomShown = panelState.floating;   // DOCK was just clicked: back at the bottom from the next frame
+            bottomCollapsed = false;
+            bottomRect = aura::ui::BottomPanel::floatingTabRect(
+                aura::ui::BottomPanel::floatingRect(panelState, window.drawableWidth(), window.drawableHeight()));
+            if (owns) {   // a title bar or edge press, or a drag: not for the widgets inside
+                bottomMouse.x = bottomMouse.y = -10000.0f;
+                bottomMouse.leftDown = bottomMouse.leftPressed = bottomMouse.leftReleased = false;
+                bottomMouse.leftDoubleClicked = bottomMouse.rightPressed = false;
+                bottomMouse.wheelX = bottomMouse.wheelY = 0.0f;
+            }
+        }
+        if (bottomShown || !panelState.floating) {
+            aura::ui::BottomPanel::update(panelState, rollState, bottomMouse, bottomRect,
+                                          panelState.floating ? aura::ui::RectPx{} : layout.resizeHandle,
+                                          layout.panelMinH, layout.panelMaxH);
+        }
 
         if (leftAutoFolded) leftPanelState.collapsed = false;
         if (rightAutoFolded) rightPanelState.collapsed = false;
@@ -839,18 +890,18 @@ int main() {
             }
         }
 
-        if (layout.mixerVisible) {
-            const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(layout.mixer, panelState.collapsed);
+        if (bottomShown) {
+            const aura::ui::RectPx content = aura::ui::BottomPanel::contentRect(bottomRect, bottomCollapsed);
             const std::size_t notesBefore = rollPattern != nullptr ? rollPattern->notes().size() : 0;
             const bool draggingBefore = (rollState.drag != aura::ui::PianoRollState::Drag::None);
-            if (!panelState.collapsed && content.h > 0.0f) {
+            if (!bottomCollapsed && content.h > 0.0f) {
                 if (panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll) {
                     if (rollPattern != nullptr) {
                         if (rollFocusPending) {
                             aura::ui::PianoRollWidget::focusOnClip(rollState, content, *rollPattern, rollInstance);
                             rollFocusPending = false;
                         }
-                        aura::ui::PianoRollWidget::update(rollState, mouse, dtSec, content, *rollPattern);
+                        aura::ui::PianoRollWidget::update(rollState, bottomMouse, dtSec, content, *rollPattern);
                         if (rollPattern->notes().size() != notesBefore ||
                             draggingBefore ||
                             rollState.drag != aura::ui::PianoRollState::Drag::None) {
@@ -866,7 +917,7 @@ int main() {
                         }
                     }
                 } else {
-                    aura::ui::MixerWidget::update(mixerState, mouse, dtSec, content, mixer, engine);
+                    aura::ui::MixerWidget::update(mixerState, bottomMouse, dtSec, content, mixer, engine);
                 }
             }
         }
@@ -897,6 +948,7 @@ int main() {
             (mixerState.drag != aura::ui::MixerState::Drag::None) ||
             (rollState.drag != aura::ui::PianoRollState::Drag::None) ||
             panelState.resizing ||
+            panelState.floatDrag != aura::ui::BottomPanelState::FloatDrag::None ||
             leftPanelState.resizing ||
             rightPanelState.resizing ||
             mouse.scrubbingTimeline;
