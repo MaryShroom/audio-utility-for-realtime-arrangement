@@ -5,40 +5,97 @@
 #include <utility>
 #include <string>
 
+
+namespace {
+
+void configureHardwareAndSoftware(snd_pcm_t* handle, const AudioConfig& config,
+                                   unsigned int& ioRate, unsigned int& ioChannels,
+                                   snd_pcm_uframes_t& ioPeriodFrames) {
+    snd_pcm_hw_params_t* hw = nullptr;
+    snd_pcm_hw_params_alloca(&hw);
+    int err = snd_pcm_hw_params_any(handle, hw);
+    if (err < 0) {
+        throw std::runtime_error(std::string("snd_pcm_hw_params_any failed: ") + snd_strerror(err));
+    }
+
+    const int resampleFlag = config.allowResample ? 1 : 0;
+    if ((err = snd_pcm_hw_params_set_rate_resample(handle, hw, resampleFlag)) < 0) {
+        throw std::runtime_error(std::string("snd_pcm_hw_params_set_rate_resample failed: ") + snd_strerror(err));
+    }
+    if ((err = snd_pcm_hw_params_set_access(handle, hw, SND_PCM_ACCESS_RW_INTERLEAVED)) < 0) {
+        throw std::runtime_error(std::string("snd_pcm_hw_params_set_access failed: ") + snd_strerror(err));
+    }
+    if ((err = snd_pcm_hw_params_set_format(handle, hw, SND_PCM_FORMAT_FLOAT_LE)) < 0) {
+        throw std::runtime_error(std::string("snd_pcm_hw_params_set_format failed: ") + snd_strerror(err));
+    }
+    if ((err = snd_pcm_hw_params_set_channels_near(handle, hw, &ioChannels)) < 0 || ioChannels == 0) {
+        throw std::runtime_error(std::string("snd_pcm_hw_params_set_channels_near failed: ") + snd_strerror(err));
+    }
+
+    int dir = 0;
+    if ((err = snd_pcm_hw_params_set_rate_near(handle, hw, &ioRate, &dir)) < 0 || ioRate == 0) {
+        throw std::runtime_error(std::string("snd_pcm_hw_params_set_rate_near failed: ") + snd_strerror(err));
+    }
+
+    snd_pcm_uframes_t targetPeriod = config.periodFrames;
+    if (targetPeriod == 0) {
+        const unsigned long long framesFromLatency =
+            (static_cast<unsigned long long>(ioRate) * config.latencyUs) / 2000000ULL;
+        targetPeriod = framesFromLatency > 0 ? static_cast<snd_pcm_uframes_t>(framesFromLatency) : 512;
+    }
+
+    dir = 0;
+    if ((err = snd_pcm_hw_params_set_period_size_near(handle, hw, &targetPeriod, &dir)) < 0 || targetPeriod == 0) {
+        throw std::runtime_error(std::string("snd_pcm_hw_params_set_period_size_near failed: ") + snd_strerror(err));
+    }
+
+    unsigned int periods = config.periods > 0 ? config.periods : 2;
+    dir = 0;
+    (void)snd_pcm_hw_params_set_periods_near(handle, hw, &periods, &dir);
+
+    if ((err = snd_pcm_hw_params(handle, hw)) < 0) {
+        throw std::runtime_error(std::string("snd_pcm_hw_params failed: ") + snd_strerror(err));
+    }
+
+    snd_pcm_uframes_t gotPeriod = 0;
+    dir = 0;
+    if (snd_pcm_hw_params_get_period_size(hw, &gotPeriod, &dir) == 0 && gotPeriod > 0) {
+        ioPeriodFrames = gotPeriod;
+    } else {
+        ioPeriodFrames = targetPeriod;
+    }
+
+    snd_pcm_sw_params_t* sw = nullptr;
+    snd_pcm_sw_params_alloca(&sw);
+    if ((err = snd_pcm_sw_params_current(handle, sw)) < 0) {
+        throw std::runtime_error(std::string("snd_pcm_sw_params_current failed: ") + snd_strerror(err));
+    }
+    // Start playback once at least one full period is queued; wake when one period is available.
+    (void)snd_pcm_sw_params_set_start_threshold(handle, sw, ioPeriodFrames);
+    (void)snd_pcm_sw_params_set_avail_min(handle, sw, ioPeriodFrames);
+    if ((err = snd_pcm_sw_params(handle, sw)) < 0) {
+        throw std::runtime_error(std::string("snd_pcm_sw_params failed: ") + snd_strerror(err));
+    }
+}
+
+} // namespace
+
 AlsaOutput::AlsaOutput(const AudioConfig& config)
-    : actualSampleRate_(config.sampleRate), channels_(config.channels) {
-    int err = snd_pcm_open(&handle_, config.deviceName.c_str(), SND_PCM_STREAM_PLAYBACK, 0);
+    : actualSampleRate_(config.sampleRate),
+      channels_(config.channels),
+      actualPeriodFrames_(config.periodFrames)
+{
+    const int err = snd_pcm_open(&handle_, config.deviceName.c_str(), SND_PCM_STREAM_PLAYBACK, 0);
     if (err < 0) {
         throw std::runtime_error(std::string("Failed to open ALSA device: ") + snd_strerror(err));
     }
 
-    // Configure hardware/software parameters
-    err = snd_pcm_set_params(
-        handle_,
-        SND_PCM_FORMAT_FLOAT_LE,
-        SND_PCM_ACCESS_RW_INTERLEAVED,
-        channels_,
-        actualSampleRate_,
-        1, // 1 for true for allowing ALSA to resampling
-        config.latencyUs
-    );
-    if (err < 0) {
+    try {
+        configureHardwareAndSoftware(handle_, config, actualSampleRate_, channels_, actualPeriodFrames_);
+    } catch (...) {
         snd_pcm_close(handle_);
         handle_ = nullptr;
-        throw std::runtime_error(std::string("Failed to set ALSA params: ") + snd_strerror(err));
-    }
-
-    snd_pcm_hw_params_t* currentParams = nullptr;
-    snd_pcm_hw_params_alloca(&currentParams);
-    if (snd_pcm_hw_params_current(handle_, currentParams) == 0) {
-        unsigned int negotiatedRate = actualSampleRate_;
-        unsigned int negotiatedChannels = channels_;
-        if (snd_pcm_hw_params_get_rate(currentParams, &negotiatedRate, nullptr) == 0 && negotiatedRate > 0) {
-            actualSampleRate_ = negotiatedRate;
-        }
-        if (snd_pcm_hw_params_get_channels(currentParams, &negotiatedChannels) == 0 && negotiatedChannels > 0) {
-            channels_ = negotiatedChannels;
-        }
+        throw;
     }
 
 }
@@ -53,7 +110,12 @@ AlsaOutput::~AlsaOutput() noexcept {
 AlsaOutput::AlsaOutput(AlsaOutput&& other) noexcept
     : handle_(std::exchange(other.handle_, nullptr)),
       actualSampleRate_(other.actualSampleRate_),
-      channels_(other.channels_) {}
+      channels_(other.channels_),
+      actualPeriodFrames_(other.actualPeriodFrames_),
+      xrunCount_(other.xrunCount_.load(std::memory_order_relaxed)),
+      suspendCount_(other.suspendCount_.load(std::memory_order_relaxed)),
+      resumeInProgressCount_(other.resumeInProgressCount_.load(std::memory_order_relaxed)),
+      zeroFrameWrites_(other.zeroFrameWrites_.load(std::memory_order_relaxed)) {}
 
 AlsaOutput& AlsaOutput::operator=(AlsaOutput&& other) noexcept {
     if (this != &other) {
@@ -61,7 +123,11 @@ AlsaOutput& AlsaOutput::operator=(AlsaOutput&& other) noexcept {
 
         handle_ = std::exchange(other.handle_, nullptr);
         actualSampleRate_ = other.actualSampleRate_;
-        channels_ = other.channels_;
+        actualPeriodFrames_ = other.actualPeriodFrames_;
+        xrunCount_.store(other.xrunCount_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        suspendCount_.store(other.suspendCount_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        resumeInProgressCount_.store(other.resumeInProgressCount_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        zeroFrameWrites_.store(other.zeroFrameWrites_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
     return *this;
 }
@@ -76,33 +142,43 @@ snd_pcm_sframes_t AlsaOutput::writeFrames(std::span<const float> interleavedSamp
     return snd_pcm_writei(handle_, interleavedSamples.data(), frames);
 }
 
-int AlsaOutput::recoverUnderrun() {
+int AlsaOutput::recoverUnderrun() noexcept {
     if (handle_ == nullptr) return -ENODEV;
+    xrunCount_.fetch_add(1, std::memory_order_relaxed);
     return snd_pcm_prepare(handle_);
 }
 
-int AlsaOutput::recoverSuspended() {
+int AlsaOutput::recoverSuspended() noexcept {
     if (handle_ == nullptr) return -ENODEV;
+    suspendCount_.fetch_add(1, std::memory_order_relaxed);
 
-    int err = snd_pcm_resume(handle_);
+    // Never call snd_pcm_wait on the RT thread; if resume is still in progress (-EAGAIN),
+    // return early so the next period retries without stalling.
+    const int err = snd_pcm_resume(handle_);
     if (err == -EAGAIN) {
-        // Driver is still waking up, wait few moments and retry once
-        snd_pcm_wait(handle_, 100);
-        err = snd_pcm_resume(handle_);
+        resumeInProgressCount_.fetch_add(1, std::memory_order_relaxed);
+        return -EAGAIN;
     }
 
-    // Fallback for driver/hardware that don't support snd_pcm_resume (-ENOSYS)
-    if (err < 0) err = snd_pcm_prepare(handle_);
-
-    return err;
+    if (err < 0) return snd_pcm_prepare(handle_);
+    return 0;
 }
 
-int AlsaOutput::prepare() {
+int AlsaOutput::prepare() noexcept {
     if (handle_ == nullptr) return -ENODEV;
     return snd_pcm_prepare(handle_);
 }
 
-int AlsaOutput::drain() {
+int AlsaOutput::drain() noexcept {
     if (handle_ == nullptr) return -ENODEV;
     return snd_pcm_drain(handle_);
+}
+
+AlsaRtStats AlsaOutput::rtStats() const noexcept {
+    return AlsaRtStats{
+        .xruns = xrunCount_.load(std::memory_order_acquire),
+        .suspends = suspendCount_.load(std::memory_order_acquire),
+        .resumeInProgress = resumeInProgressCount_.load(std::memory_order_acquire),
+        .zeroFrameWrites = zeroFrameWrites_.load(std::memory_order_acquire),
+    };
 }

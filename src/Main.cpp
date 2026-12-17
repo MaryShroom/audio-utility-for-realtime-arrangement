@@ -11,6 +11,7 @@
 #include <vector>
 #include <exception>
 #include <string>
+#include <span>
 
 namespace {
 
@@ -21,6 +22,42 @@ AudioClipData loadClipOrEmpty(const std::string& path) {
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return {};
+    }
+}
+
+struct HeadlessAudioContext {
+    Transport* transport{nullptr};
+    Mixer* mixer{nullptr};
+    float* scratchL{nullptr};
+    float* scratchR{nullptr};
+    std::size_t scratchCap{0};
+    unsigned int channels{2};
+};
+
+static void headlessAudioCallback(void* userData, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept {
+    auto* ctx = static_cast<HeadlessAudioContext*>(userData);
+    if (!ctx || !interleavedSamples || frames == 0) return;
+
+    const std::size_t totalSamples = static_cast<std::size_t>(frames) * ctx->channels;
+    std::fill_n(interleavedSamples, totalSamples, 0.0f);
+
+    if (!ctx->transport || !ctx->mixer || !ctx->transport->isPlaying()) return;
+
+    const std::size_t n = std::min<std::size_t>(static_cast<std::size_t>(frames), ctx->scratchCap);
+    const std::size_t startFrame = ctx->transport->advance(n);
+    ctx->mixer->renderMaster(
+        startFrame,
+        n,
+        std::span<float>(ctx->scratchL, n),
+        std::span<float>(ctx->scratchR, n)
+    );
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t base = i * ctx->channels;
+        interleavedSamples[base] = ctx->scratchL[i];
+        if (ctx->channels > 1) {
+            interleavedSamples[base + 1] = ctx->scratchR[i];
+        }
     }
 }
 
@@ -58,30 +95,15 @@ int main() {
         });
     }
 
-    engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
-        std::fill(interleavedSamples.begin(), interleavedSamples.end(), 0.0f);
-        if (!transport.isPlaying()) return;
-
-        const std::size_t n = std::min<std::size_t>(
-            frames,
-            std::min(scratchL.size(), scratchR.size())
-        );
-        const std::size_t startFrame = transport.advance(n);
-        mixer.renderMaster(
-            startFrame,
-            n,
-            std::span<float>(scratchL.data(), n),
-            std::span<float>(scratchR.data(), n)
-        );
-
-        for (std::size_t i = 0; i < n; ++i) {
-            const std::size_t base = i * channels;
-            interleavedSamples[base] = scratchL[i];
-            if (channels > 1) {
-                interleavedSamples[base + 1] = scratchR[i];
-            }
-        }
-    });
+    HeadlessAudioContext audioCtx{
+        .transport = &transport,
+        .mixer = &mixer,
+        .scratchL = scratchL.data(),
+        .scratchR = scratchR.data(),
+        .scratchCap = std::min(scratchL.size(), scratchR.size()),
+        .channels = channels,
+    };
+    engine.setCallback(&headlessAudioCallback, &audioCtx);
 
     std::cout << "AURA (headless) v" << aura::versionString() << '\n';
 

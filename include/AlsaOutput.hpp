@@ -5,12 +5,24 @@
 #include <cstddef>
 #include <span>
 #include <string>
+#include <atomic>
+#include <cstdint>
 
 struct AudioConfig {
     std::string deviceName = "default";
     unsigned int sampleRate = 48000;
     unsigned int channels = 2; // 1 for mono, 2 for stereo
-    unsigned int latencyUs = 50000; // Overall latency in microseconds, 50000 microseconds = 50 milliseconds
+    unsigned int latencyUs = 50000; // Fallback target latency in microseconds if periodFrames == 0
+    snd_pcm_uframes_t periodFrames = 512;
+    unsigned int periods = 2;
+    bool allowResample = false;
+};
+
+struct AlsaRtStats {
+    std::uint64_t xruns{0};
+    std::uint64_t suspends{0};
+    std::uint64_t resumeInProgress{0};
+    std::uint64_t zeroFrameWrites{0};
 };
 
 class AlsaOutput {
@@ -28,18 +40,28 @@ public:
 
     unsigned int sampleRate() const noexcept { return actualSampleRate_; }
     unsigned int channels() const noexcept { return channels_; }
+    snd_pcm_uframes_t periodFrames() const noexcept { return actualPeriodFrames_; }
 
     snd_pcm_sframes_t writeFrames(std::span<const float> interleavedSamples, snd_pcm_uframes_t frames);
-    int recoverUnderrun();
-    int recoverSuspended();
-    int drain();
+    int recoverUnderrun() noexcept;
+    int recoverSuspended() noexcept;
+    int drain() noexcept;
 
     // Gets the device ready to be written to. Needed after drain() (which leaves it stopped), so
     // an engine that was stopped can play again. Harmless on a device that is already ready.
-    int prepare();
+    int prepare() noexcept;
+
+    void recordZeroFrameWrite() noexcept { zeroFrameWrites_.fetch_add(1, std::memory_order_relaxed); }
+    AlsaRtStats rtStats() const noexcept;
 
 private:
     snd_pcm_t* handle_ = nullptr;
     unsigned int actualSampleRate_ = 48000;
     unsigned int channels_ = 2;
+    snd_pcm_uframes_t actualPeriodFrames_ = 512;
+
+    std::atomic<std::uint64_t> xrunCount_{0};
+    std::atomic<std::uint64_t> suspendCount_{0};
+    std::atomic<std::uint64_t> resumeInProgressCount_{0};
+    std::atomic<std::uint64_t> zeroFrameWrites_{0};
 };

@@ -8,18 +8,13 @@
 #include <alsa/asoundlib.h>
 #include <atomic>
 #include <cstddef>
-#include <functional>
 #include <span>
 #include <thread>
 #include <mutex>
-#include <algorithm>
-#include <array>
 #include <cstdint>
 
-// Callback receives an interleaved sample span and the frame count to fill.
-// Keep this real-time safe: no heap allocations or locks inside the callback.
-using AudioProcessCallback =
-    std::function<void(std::span<float> interleavedSamples, snd_pcm_uframes_t frames)>;
+// Real-time callback signature: no heap allocations, locks, exceptions, or blocking calls.
+using AudioProcessFn = void (*)(void* userData, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept;
 
 class AudioEngine {
 public:
@@ -34,7 +29,7 @@ public:
     AudioEngine(AudioEngine&&) = delete;
     AudioEngine& operator=(AudioEngine&&) = delete;
 
-    void setCallback(AudioProcessCallback callback);
+    void setCallback(AudioProcessFn fn, void* userData = nullptr) noexcept;
     void start();
     void stop();
 
@@ -57,6 +52,7 @@ public:
     unsigned int sampleRate() const noexcept { return output_.sampleRate(); }
     unsigned int channels() const noexcept { return output_.channels(); }
     snd_pcm_uframes_t periodFrames() const noexcept { return periodFrames_; }
+    [[nodiscard]] AlsaRtStats rtStats() const noexcept { return output_.rtStats(); }
 
     // Called from non-RT / UI thread to gather a snapshot without blocking RT.
     [[nodiscard]] aura::ui::UiSnapshot buildUiSnapshot() const noexcept;
@@ -64,11 +60,14 @@ public:
 private:
     void stopLocked();
     void audioThreadLoop();
+    void trySetRealtimePriority() noexcept;
     void applyMasterStage(std::span<float> interleavedSamples, float& smoothedGain) const noexcept;
 
     AlsaOutput output_;
     snd_pcm_uframes_t periodFrames_ = 512;
-    AudioProcessCallback callback_;
+
+    std::atomic<AudioProcessFn> callbackFn_{nullptr};
+    std::atomic<void*> callbackCtx_{nullptr};
 
     std::mutex controlMutex_;
     std::atomic<bool> running_{false};

@@ -83,6 +83,56 @@ AudioClipData loadClipOrEmpty(const std::string& path) {
     }
 }
 
+struct RtAudioContext {
+    Transport* transport{nullptr};
+    Mixer* mixer{nullptr};
+    Metronome* metronome{nullptr};
+    float* scratchL{nullptr};
+    float* scratchR{nullptr};
+    float* clickScratch{nullptr};
+    std::size_t scratchCap{0};
+    unsigned int channels{2};
+    bool wasPlaying{false};
+};
+
+static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept {
+    auto* ctx = static_cast<RtAudioContext*>(userData);
+    if (!ctx || !interleavedSamples || frames == 0) return;
+
+    const std::size_t totalSamples = static_cast<std::size_t>(frames) * ctx->channels;
+    std::fill_n(interleavedSamples, totalSamples, 0.0f);
+
+    if (!ctx->transport || !ctx->mixer || !ctx->metronome) return;
+    if (!ctx->transport->isPlaying()) {
+        if (ctx->wasPlaying) {
+            ctx->mixer->silenceMidiTracks();
+            ctx->wasPlaying = false;
+        }
+        return;
+    }
+    ctx->wasPlaying = true;
+
+    const std::size_t n = std::min<std::size_t>(static_cast<std::size_t>(frames), ctx->scratchCap);
+    const std::size_t startFrame = ctx->transport->advance(n);
+
+    ctx->mixer->renderMaster(
+        startFrame,
+        n,
+        std::span<float>(ctx->scratchL, n),
+        std::span<float>(ctx->scratchR, n)
+    );
+    ctx->metronome->renderBlock(std::span<float>(ctx->clickScratch, n), *ctx->transport, startFrame, n);
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t base = i * ctx->channels;
+        const float click = ctx->clickScratch[i];
+        interleavedSamples[base] = ctx->scratchL[i] + click;
+        if (ctx->channels > 1) {
+            interleavedSamples[base + 1] = ctx->scratchR[i] + click;
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -169,43 +219,18 @@ int main() {
     // The MIDI tracks play their own synths inside the mixer.
     mixer.setMidiSource(&patternStore, &transport);
 
-    bool wasPlaying = false;
-
-    engine.setCallback([&](std::span<float> interleavedSamples, snd_pcm_uframes_t frames) {
-        std::fill(interleavedSamples.begin(), interleavedSamples.end(), 0.0f);
-        const bool isPlaying = transport.isPlaying();
-        if (!isPlaying) {
-            if (wasPlaying) mixer.silenceMidiTracks();
-
-            wasPlaying = false;
-            return;
-        }
-        wasPlaying = true;
-
-        const std::size_t n = std::min<std::size_t>(
-            frames,
-            std::min({scratchL.size(), scratchR.size(), clickScratch.size()})
-        );
-        const std::size_t startFrame = transport.advance(n);
-
-        mixer.renderMaster(
-            startFrame,
-            n,
-            std::span<float>(scratchL.data(), n),
-                           std::span<float>(scratchR.data(), n)
-        );
-
-        metronome.renderBlock(std::span<float>(clickScratch.data(), n), transport, startFrame, n);
-
-        for (std::size_t i = 0; i < n; ++i) {
-            const std::size_t base = i * channels;
-            const float click = clickScratch[i];
-            const float l = scratchL[i] + click;
-            const float r = ((channels > 1) ? scratchR[i] : scratchL[i]) + click;
-            interleavedSamples[base] = l;
-            if (channels > 1) interleavedSamples[base + 1] = r;
-        }
-    });
+    RtAudioContext rtAudioCtx{
+        .transport = &transport,
+        .mixer = &mixer,
+        .metronome = &metronome,
+        .scratchL = scratchL.data(),
+        .scratchR = scratchR.data(),
+        .clickScratch = clickScratch.data(),
+        .scratchCap = std::min({scratchL.size(), scratchR.size(), clickScratch.size()}),
+        .channels = channels,
+        .wasPlaying = false,
+    };
+    engine.setCallback(&rtAudioCallback, &rtAudioCtx);
 
     std::cout << "AURA (UI) v" << aura::versionString() << '\n';
 

@@ -1,5 +1,8 @@
 #include "AudioEngine.hpp"
 
+#include <pthread.h>
+#include <sched.h>
+
 #include <cerrno>
 #include <stdexcept>
 #include <utility>
@@ -8,9 +11,11 @@
 #include <cmath>
 
 namespace {
+
 constexpr float kMaxMasterGain = 2.0f;
 constexpr float kLimiterThreshold = 0.9f;
 constexpr float kMinGainDb = -120.0f;
+constexpr int kMaxZeroFrameWritesPerPeriod = 16;
 
 inline float limitSample(float x) noexcept {
     // Pass low/moderate signals linearly; softly compress peaks above threshold
@@ -32,6 +37,15 @@ inline float limitSample(float x) noexcept {
     }
     return 20.0f * std::log10(gain);
 }
+
+int clampRtPriority(int policy, int desired) noexcept {
+    const int lo = ::sched_get_priority_min(policy);
+    const int hi = ::sched_get_priority_max(policy);
+    if (lo < 0 || hi < 0 || lo > hi) return desired;
+
+    return std::clamp(desired, lo, hi);
+}
+
 } // namespace
 
 AudioEngine::AudioEngine(const AudioConfig& config, snd_pcm_uframes_t periodFrames)
@@ -48,10 +62,9 @@ AudioEngine::~AudioEngine() noexcept {
     }
 }
 
-void AudioEngine::setCallback(AudioProcessCallback callback) {
-    std::lock_guard<std::mutex> lock(controlMutex_);
-    if (running_.load(std::memory_order_acquire) || audioThread_.joinable()) stopLocked();
-    callback_ = std::move(callback);
+void AudioEngine::setCallback(AudioProcessFn fn, void* userData) noexcept {
+    callbackCtx_.store(userData, std::memory_order_release);
+    callbackFn_.store(fn, std::memory_order_release);
 }
 
 void AudioEngine::start() {
@@ -160,39 +173,49 @@ aura::ui::UiSnapshot AudioEngine::buildUiSnapshot() const noexcept {
     return snap;
 }
 
+void AudioEngine::trySetRealtimePriority() noexcept {
+    const pthread_t self = ::pthread_self();
+    sched_param param{};
+    param.sched_priority = clampRtPriority(SCHED_FIFO, 80);
+    if (::pthread_setschedparam(self, SCHED_FIFO, &param) != 0) {
+        param.sched_priority = clampRtPriority(SCHED_RR, 50);
+        (void)::pthread_setschedparam(self, SCHED_RR, &param);
+    }
+}
+
 void AudioEngine::applyMasterStage(std::span<float> interleavedSamples, float& smoothedGain) const noexcept {
+    const unsigned int numChannels = std::max(1u, output_.channels());
     const float gain = masterGain_.load(std::memory_order_acquire);
     const bool muted = muted_.load(std::memory_order_acquire);
     const float targetGain = muted ? 0.0f : gain;
+    const std::size_t totalFrames = interleavedSamples.size() / numChannels;
 
-    // Smooth gain changes per sample to avoid clicks or pops when muting/unmuting
+    // Smooth once per frame so stereo channels stay balanced and rate does not scale with channels.
     constexpr float coeff = 0.05f;
-
-    for (float& sample : interleavedSamples) {
+    for (std::size_t f = 0; f < totalFrames; ++f) {
         smoothedGain += (targetGain - smoothedGain) * coeff;
-        sample = limitSample(sample * smoothedGain);
+        const std::size_t base = f * numChannels;
+        for (unsigned int ch = 0; ch < numChannels; ++ch) {
+            interleavedSamples[base + ch] = limitSample(interleavedSamples[base + ch] * smoothedGain);
+        }
     }
 }
 
 void AudioEngine::audioThreadLoop() {
+    trySetRealtimePriority();
+
     const unsigned int numChannels = output_.channels();
     // Pre-allocated outside the real-time write loop to avoid heap allocations
     std::vector<float> interleavedBuffer(static_cast<std::size_t>(periodFrames_) * numChannels, 0.0f);
     float smoothedMasterGain = masterGain_.load(std::memory_order_acquire);
 
-
-    // Audio synthesis & playback loop strictly lock-free and I/O-free
     while (running_.load(std::memory_order_acquire)) {
         std::span<float> bufferSpan(interleavedBuffer);
 
-        if (callback_) {
-            try {
-                callback_(bufferSpan, periodFrames_);
-            } catch (...) {
-                lastError_.store(-ECANCELED, std::memory_order_release);
-                running_.store(false, std::memory_order_release);
-                break;
-            }
+        AudioProcessFn fn = callbackFn_.load(std::memory_order_acquire);
+        void* ctx = callbackCtx_.load(std::memory_order_acquire);
+        if (fn != nullptr) {
+            fn(ctx, interleavedBuffer.data(), periodFrames_);
         } else {
             std::fill(bufferSpan.begin(), bufferSpan.end(), 0.0f);
         }
@@ -215,6 +238,7 @@ void AudioEngine::audioThreadLoop() {
         masterPeakRight_.store(std::max(blockPeakR, prevR), std::memory_order_release);
 
         snd_pcm_sframes_t written = 0;
+        int zeroWrites = 0;
         while (written < static_cast<snd_pcm_sframes_t>(periodFrames_) && running_.load(std::memory_order_acquire)) {
             const auto remaining = static_cast<snd_pcm_uframes_t>(static_cast<snd_pcm_sframes_t>(periodFrames_) - written);
             const std::size_t offset = static_cast<std::size_t>(written) * numChannels;
@@ -230,20 +254,33 @@ void AudioEngine::audioThreadLoop() {
                     running_.store(false, std::memory_order_release);
                     break;
                 }
+                zeroWrites = 0;
             } else if (result == -ESTRPIPE) {
-                // Device/hardware sleep occured. recover and keep going
                 const int recErr = output_.recoverSuspended();
+                if (recErr == -EAGAIN) {
+                    // Resume still in progress; skip remaining writes this cycle without blocking.
+                    break;
+                }
                 if (recErr < 0) {
                     lastError_.store(recErr, std::memory_order_release);
                     running_.store(false, std::memory_order_release);
                     break;
                 }
+                zeroWrites = 0;
             } else if (result < 0) {
                 lastError_.store(static_cast<int>(result), std::memory_order_release);
                 running_.store(false, std::memory_order_release);
                 break;
+            } else if (result == 0) {
+                output_.recordZeroFrameWrite();
+                if (++zeroWrites >= kMaxZeroFrameWritesPerPeriod) {
+                    lastError_.store(-EIO, std::memory_order_release);
+                    running_.store(false, std::memory_order_release);
+                    break;
+                }
             } else {
                 written += result;
+                zeroWrites = 0;
             }
         }
     }
