@@ -816,6 +816,13 @@ struct MouseInputState {
     bool pastePressed{false};      // Ctrl+V
     bool selectAllPressed{false};  // Ctrl+A
     bool deselectPressed{false};   // Ctrl+Shift+A
+    // Arrow keys and Enter for menus. Unlike leftKey/rightKey/enterKey these are set even when no
+    // text box is being edited; Up and Down also repeat while held.
+    bool menuUp{false};
+    bool menuDown{false};
+    bool menuLeft{false};
+    bool menuRight{false};
+    bool menuEnter{false};
     bool toggleLeftPressed{false};    // F1
     bool toggleBottomPressed{false};  // F2
     bool toggleRightPressed{false};   // F3

@@ -223,6 +223,7 @@ int main() {
     enum class TrackMenuPage { Main, Colours, ConfirmRemove };
     TrackMenuPage trackMenuPage = TrackMenuPage::Main;
     enum TrackMenuItemId : int { kAddAudio = 0, kAddMidi, kDuplicate, kRename, kColour, kRemove };
+    constexpr int kColourBase = 100;   // the colour submenu returns kColourBase + the colour number
 
 
     aura::ui::SnapshotBridge bridge;
@@ -434,6 +435,17 @@ int main() {
             !mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).isRemoved();
         if (!haveSelTrack && trackMenuPage != TrackMenuPage::Main) trackMenuPage = TrackMenuPage::Main;
 
+        // The colour list: a submenu of "Colour" in the in-app menu (a page of its own in the window menu).
+        std::array<aura::ui::PopupMenuItem, aura::ui::kTrackColourCount> colourItems{};
+        if (haveSelTrack) {
+            const std::uint8_t current = mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).colour;
+            for (std::size_t k = 0; k < aura::ui::kTrackColourCount; ++k) {
+                colourItems[k] = aura::ui::PopupMenuItem{
+                    aura::ui::kTrackColourNames[k], true, current == k, k > 0, aura::ui::kTrackColours[k],
+                    false, kColourBase + static_cast<int>(k)};
+            }
+        }
+
         // The items of one list of the menu.
         using MenuItemArray = std::array<aura::ui::PopupMenuItem, aura::ui::PopupMenu::kMaxItems>;
         const auto fillMenuItems = [&](TrackMenuPage page, MenuItemArray& menuItems, bool haveSelTrack) -> std::size_t {
@@ -456,6 +468,7 @@ int main() {
             menuItems[kDuplicate] = {"Duplicate track", haveSelTrack && !trackMenuFull, false, false, {}, true};
             menuItems[kRename] = {"Rename", haveSelTrack};
             menuItems[kColour] = {"Colour", haveSelTrack};
+            menuItems[kColour].children = colourItems;
             menuItems[kRemove] = {"Remove track", haveSelTrack, false, false, {}, true};
             menuCount = 6;
         }
@@ -493,7 +506,7 @@ int main() {
         int trackChoice = aura::ui::PopupMenu::update(
             trackMenuState, mouse,
             aura::ui::TimelineWidget::addButtonRect(layout.timeline),
-            trackMenuItems, window.drawableWidth(), window.drawableHeight());
+            trackMenuItems, window.drawableWidth(), window.drawableHeight(), renderer.font());
 
         // The window menu: a choice made in it is handled like one made in the in-app menu.
         const bool winMenuWasActive = winMenuActive;
@@ -563,12 +576,17 @@ int main() {
         };
 
         bool removeNow = false;
-        if (trackMenuPage == TrackMenuPage::Colours && trackChoice >= 0) {
-            // A colour was picked.
+        // A colour was picked: from the submenu (id kColourBase + n) or the window menu's page (n).
+        const bool pickedColour = haveSelTrack && trackChoice >= 0 &&
+            ((trackMenuPage == TrackMenuPage::Colours) ||
+             (trackMenuPage == TrackMenuPage::Main && trackChoice >= kColourBase));
+        if (pickedColour) {
+            const int colourNumber = trackMenuPage == TrackMenuPage::Colours ? trackChoice : trackChoice - kColourBase;
             MixerTrack& coloured = mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack));
-            if (coloured.colour != static_cast<std::uint8_t>(trackChoice)) {
+            if (colourNumber < static_cast<int>(aura::ui::kTrackColourCount) &&
+                coloured.colour != static_cast<std::uint8_t>(colourNumber)) {
                 undoStack.execute(std::make_unique<SetTrackColourCommand>(
-                    coloured, coloured.colour, static_cast<std::uint8_t>(trackChoice)));
+                    coloured, coloured.colour, static_cast<std::uint8_t>(colourNumber)));
             }
             trackMenuPage = TrackMenuPage::Main;
         } else if (trackMenuPage == TrackMenuPage::ConfirmRemove && trackChoice >= 0) {

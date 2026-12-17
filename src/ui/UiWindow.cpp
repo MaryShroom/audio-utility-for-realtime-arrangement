@@ -105,6 +105,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.selectAllPressed = false;
     mouse_.leftDoubleClicked = false;
     mouse_.deselectPressed = false;
+    mouse_.menuUp = mouse_.menuDown = mouse_.menuLeft = mouse_.menuRight = mouse_.menuEnter = false;
     mouse_.toggleLeftPressed = false;
     mouse_.toggleBottomPressed = false;
     mouse_.toggleRightPressed = false;
@@ -183,6 +184,15 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     }
                     break;
                 case SDL_KEYDOWN:
+                    switch (ev.key.keysym.sym) {
+                        case SDLK_UP:    mouse_.menuUp = true; break;
+                        case SDLK_DOWN:  mouse_.menuDown = true; break;
+                        case SDLK_LEFT:  if (ev.key.repeat == 0) mouse_.menuLeft = true; break;
+                        case SDLK_RIGHT: if (ev.key.repeat == 0) mouse_.menuRight = true; break;
+                        case SDLK_RETURN:
+                        case SDLK_KP_ENTER: if (ev.key.repeat == 0) mouse_.menuEnter = true; break;
+                        default: break;
+                    }
                     if (textInputOn_) {
                         if ((ev.key.keysym.mod & KMOD_SHIFT) != 0) shiftOnKey = true;
                         switch (ev.key.keysym.sym) {
