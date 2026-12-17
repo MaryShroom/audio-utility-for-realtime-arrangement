@@ -529,7 +529,7 @@ void PianoRollWidget::renderEmpty(
             const Painter paint{b, viewportW, viewportH};
             const TextPainter words{paint, font, glyphScratch};
             paint.fill(bounds, bounds, theme::kPaper);
-            words.centred("No clip open. Double-click a MIDI clip in the timeline to edit its notes.",
+            words.centred("No clip open. Double-click a MIDI clip (or an empty MIDI lane) to edit.",
             bounds, bounds, theme::kSoft);
         }
     );

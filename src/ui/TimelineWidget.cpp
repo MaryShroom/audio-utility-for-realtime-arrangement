@@ -661,6 +661,37 @@ void TimelineWidget::update(
                             break;
                         }
                     }
+
+                    // Double-click on an empty part of a MIDI lane: a new empty clip (one bar, or
+                    // as much as fits before the next clip), opened in the piano roll.
+                    if (s.selClip < 0 && m.leftDoubleClicked && patterns != nullptr && undo != nullptr) {
+                        MidiTrack& mt = *mixer->trackAt(static_cast<std::size_t>(ti)).midi;
+                        const std::vector<MidiClipInstance> before = mt.instances();
+                        const double mouseBeat = beatAtX(m.x);
+                        double lo = 0.0;
+                        double hi = static_cast<double>(kBeats);
+                        bool onClip = false;
+                        for (const MidiClipInstance& c : before) {
+                            if (mouseBeat >= c.startBeat && mouseBeat < c.endBeat()) onClip = true;
+                            else if (c.endBeat() <= mouseBeat) lo = std::max(lo, c.endBeat());
+                            else hi = std::min(hi, c.startBeat);
+                        }
+                        const double start = std::max(lo, std::floor(mouseBeat));
+                        const double len = std::min(std::max(1.0, transport.beatsPerBar()), hi - start);
+                        if (!onClip && len >= kSnapBeats) {
+                            const std::uint32_t id = patterns->add("Pattern " + std::to_string(patterns->count() + 1));
+                            if (id != kNoPattern) {   // (the store can be full)
+                                patterns->publish(id);
+                                std::vector<MidiClipInstance> after = before;
+                                after.push_back(MidiClipInstance{id, start, len, 0.0});
+                                undo->execute(std::make_unique<SetMidiInstancesCommand>(
+                                    mt, before, std::move(after), "New MIDI Clip"));
+                                s.selClip = static_cast<int>(before.size());
+                                s.openRollTrack = ti;
+                                s.openRollClip = s.selClip;
+                            }
+                        }
+                    }
                 } else if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
                     for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {   // top-most first
                         const AudioClip& c = clips[static_cast<std::size_t>(ci)];
