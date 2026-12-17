@@ -29,7 +29,8 @@ public:
     AudioEngine(AudioEngine&&) = delete;
     AudioEngine& operator=(AudioEngine&&) = delete;
 
-    void setCallback(AudioProcessFn fn, void* userData = nullptr) noexcept;
+    // Stops the engine first if it is running (start() it again afterwards).
+    void setCallback(AudioProcessFn fn, void* userData = nullptr);
     void start();
     void stop();
 
@@ -60,6 +61,7 @@ public:
 private:
     void stopLocked();
     void audioThreadLoop();
+    // Asks for a real-time priority for the calling (audio) thread and says what it got on stderr.
     void trySetRealtimePriority() noexcept;
     void applyMasterStage(std::span<float> interleavedSamples, float& smoothedGain) const noexcept;
 

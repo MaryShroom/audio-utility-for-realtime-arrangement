@@ -4,6 +4,10 @@
 #include <sched.h>
 
 #include <cerrno>
+#include <chrono>
+#include <cstring>
+#include <iostream>
+#include <thread>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -62,7 +66,11 @@ AudioEngine::~AudioEngine() noexcept {
     }
 }
 
-void AudioEngine::setCallback(AudioProcessFn fn, void* userData) noexcept {
+void AudioEngine::setCallback(AudioProcessFn fn, void* userData) {
+    // The function and its data are two values, and the audio thread reads both. Change them only
+    // while that thread is not running, or it could pair the new function with the old data.
+    std::lock_guard<std::mutex> lock(controlMutex_);
+    if (running_.load(std::memory_order_acquire) || audioThread_.joinable()) stopLocked();
     callbackCtx_.store(userData, std::memory_order_release);
     callbackFn_.store(fn, std::memory_order_release);
 }
@@ -177,10 +185,20 @@ void AudioEngine::trySetRealtimePriority() noexcept {
     const pthread_t self = ::pthread_self();
     sched_param param{};
     param.sched_priority = clampRtPriority(SCHED_FIFO, 80);
-    if (::pthread_setschedparam(self, SCHED_FIFO, &param) != 0) {
-        param.sched_priority = clampRtPriority(SCHED_RR, 50);
-        (void)::pthread_setschedparam(self, SCHED_RR, &param);
+    int err = ::pthread_setschedparam(self, SCHED_FIFO, &param);
+    if (err == 0) {
+        std::cerr << "Audio thread: SCHED_FIFO priority " << param.sched_priority << '\n';
+        return;
     }
+    param.sched_priority = clampRtPriority(SCHED_RR, 50);
+    err = ::pthread_setschedparam(self, SCHED_RR, &param);
+    if (err == 0) {
+        std::cerr << "Audio thread: SCHED_RR priority " << param.sched_priority << '\n';
+        return;
+    }
+    // Usually the user has no real-time limit (rtprio in limits.conf, or rtkit): not an error,
+    // but the audio may glitch when the machine is busy.
+    std::cerr << "Audio thread: no real-time priority (" << std::strerror(err) << ")\n";
 }
 
 void AudioEngine::applyMasterStage(std::span<float> interleavedSamples, float& smoothedGain) const noexcept {
@@ -258,7 +276,10 @@ void AudioEngine::audioThreadLoop() {
             } else if (result == -ESTRPIPE) {
                 const int recErr = output_.recoverSuspended();
                 if (recErr == -EAGAIN) {
-                    // Resume still in progress; skip remaining writes this cycle without blocking.
+                    // The device is still waking up. Skip the rest of this period, but wait a
+                    // moment first: nothing here blocks now, so without it this loop would spin
+                    // at real-time priority and run the playhead ahead until the device is back.
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
                     break;
                 }
                 if (recErr < 0) {

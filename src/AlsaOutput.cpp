@@ -123,6 +123,7 @@ AlsaOutput& AlsaOutput::operator=(AlsaOutput&& other) noexcept {
 
         handle_ = std::exchange(other.handle_, nullptr);
         actualSampleRate_ = other.actualSampleRate_;
+        channels_ = other.channels_;
         actualPeriodFrames_ = other.actualPeriodFrames_;
         xrunCount_.store(other.xrunCount_.load(std::memory_order_relaxed), std::memory_order_relaxed);
         suspendCount_.store(other.suspendCount_.load(std::memory_order_relaxed), std::memory_order_relaxed);
