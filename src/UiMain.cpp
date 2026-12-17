@@ -36,6 +36,7 @@
 #include <span>
 #include <exception>
 #include <string>
+#include <cstring>
 
 namespace {
 
@@ -254,6 +255,13 @@ int main() {
                 return false;
         }
     });
+
+    // The window menu needs real screen positions, which only X11 gives (native Wayland has none:
+    // the popup lands in the wrong place). Under Wayland, Shift + right-click opens the in-app menu.
+    const char* videoDriver = SDL_GetCurrentVideoDriver();
+    const bool winMenuSupported = videoDriver != nullptr && std::strcmp(videoDriver, "x11") == 0;
+    std::cout << "Video driver: " << (videoDriver != nullptr ? videoDriver : "?")
+              << (winMenuSupported ? "" : " (OS popup menu off)") << '\n';
 
     if (!window.isValid()) {
         std::cerr << "Failed to initialize UI window\n";
@@ -969,7 +977,7 @@ int main() {
         // A right-click on a track name opens the track menu at the mouse.
         if (timelineState.menuTrack >= 0) {
             if (!settingsState.open) {
-                if (rawMouse.shiftHeld) {   // Shift + right-click: the menu as an OS window
+                if (rawMouse.shiftHeld && winMenuSupported) {   // Shift + right-click: the menu as an OS window
                     int gx = 0, gy = 0;
                     SDL_GetGlobalMouseState(&gx, &gy);
                     trackMenuState.open = false;
