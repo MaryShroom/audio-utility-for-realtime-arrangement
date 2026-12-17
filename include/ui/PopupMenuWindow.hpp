@@ -139,6 +139,9 @@ public:
 
         SDL_ShowWindow(window_);
         SDL_RaiseWindow(window_);
+        // Buttons that are already down (the click that opened this menu, or picked the item that
+        // opened the next list) must not count as a click outside.
+        buttonsPrev_ = SDL_GetGlobalMouseState(nullptr, nullptr);
         SDL_CaptureMouse(SDL_TRUE);   // best effort: clicks outside the popup still reach update()/handleEvent()
         return true;
     }
@@ -301,7 +304,9 @@ public:
         int gx = 0;
         int gy = 0;
         const Uint32 buttons = SDL_GetGlobalMouseState(&gx, &gy);
-        if ((buttons & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK)) != 0) {
+        const Uint32 newlyDown = buttons & ~buttonsPrev_;   // pressed since the last call
+        buttonsPrev_ = buttons;
+        if ((newlyDown & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK)) != 0) {
             int wx = 0;
             int wy = 0;
             SDL_GetWindowPosition(window_, &wx, &wy);
@@ -496,6 +501,7 @@ private:
     SDL_Window* window_{nullptr};
     SDL_GLContext glContext_{nullptr};
     SDL_Window* parentWindow_{nullptr};      // the main window and its context, made current again after the popup draws
+    Uint32 buttonsPrev_{0};   // SDL_GetGlobalMouseState() buttons at the last open()/update()
     SDL_GLContext parentContext_{nullptr};
     QuadBatch batch_{};                      // the popup's own: its GL objects live in the popup's context
     std::vector<GlyphQuadPx> textScratch_{};

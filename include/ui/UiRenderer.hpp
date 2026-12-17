@@ -40,6 +40,8 @@ struct RenderStats {
 
 class UiRenderer {
 public:
+    // The UI font, for the OS popup menu (it shares the texture with its own GL context).
+    [[nodiscard]] const FontAtlas& font() const noexcept { return fontAtlas_; }
     struct CachedScissorProcs {
         ScissorGuard::GlEnableFn glEnable{nullptr};
         ScissorGuard::GlDisableFn glDisable{nullptr};
