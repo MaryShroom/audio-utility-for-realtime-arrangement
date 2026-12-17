@@ -18,7 +18,7 @@
 
 namespace aura::ui {
 
-struct PopupMenuItem {
+struct PopupMenuWindowItem {
     int id{-1};
     std::string label{};
     std::string shortcut{};
@@ -60,11 +60,13 @@ public:
     PopupMenuWindow(const PopupMenuWindow&) = delete;
     PopupMenuWindow& operator=(const PopupMenuWindow&) = delete;
 
-    // Opens a borderless popup near (anchorScreenX, anchorScreenY), clamped to display bounds.
-    // Pass `parentWindow` when opening from a panel or UiMain so screen coords can be derived
-    // easily if needed.
+    // Opens a borderless popup near (anchorScreenX, anchorScreenY), clamped to the display that
+    // holds the main window. Call it from the UI thread with the main window's GL context current
+    // (the normal state inside the UI loop): the popup gets its own context that SHARES with it, so
+    // `font`'s texture can be used here, and the main context is made current again before
+    // returning. `font` must outlive the popup.
     bool open(
-        std::vector<PopupMenuItem> items,
+        std::vector<PopupMenuWindowItem> items,
         int anchorScreenX,
         int anchorScreenY,
         const FontAtlas* font = nullptr,
@@ -84,10 +86,6 @@ public:
             return false;
         }
 
-        int posX = anchorScreenX;
-        int posY = anchorScreenY;
-        clampToDisplay(posX, posY, menuW_, menuH_);
-
         if (SDL_WasInit(SDL_INIT_VIDEO) == 0) {
             if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
                 close();
@@ -95,27 +93,53 @@ public:
             }
         }
 
+        // Whatever is current now is the main window: remember it, so it is current again after
+        // every call that makes the popup's context current.
+        parentWindow_ = SDL_GL_GetCurrentWindow();
+        parentContext_ = SDL_GL_GetCurrentContext();
+
+        int posX = anchorScreenX;
+        int posY = anchorScreenY;
+        clampToDisplay(parentWindow_, posX, posY, menuW_, menuH_);
+
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
-        const Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_BORDERLESS | SDL_WINDOW_SKIP_TASKBAR;
+        // A popup menu is not a normal window: no taskbar entry, above the main window. On X11
+        // SDL_WINDOW_POPUP_MENU makes the window manager leave it alone, so it never takes the
+        // keyboard focus: handleEvent() therefore also reacts to Escape from the main window, and
+        // update() watches the mouse buttons itself to close the popup on a click outside it.
+        Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_BORDERLESS | SDL_WINDOW_SKIP_TASKBAR |
+                       SDL_WINDOW_ALWAYS_ON_TOP;
+#ifdef SDL_WINDOW_POPUP_MENU
+        flags |= SDL_WINDOW_POPUP_MENU;
+#endif
         window_ = SDL_CreateWindow("AURA_POPUP", posX, posY, menuW_, menuH_, flags);
         if (!window_) {
             close();
             return false;
         }
 
+        // Share textures and buffers with the main context (vertex arrays are never shared, so the
+        // popup draws with its own QuadBatch). Only the popup's context gets the flag.
+        if (parentContext_ != nullptr) SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
         glContext_ = SDL_GL_CreateContext(window_);
+        SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
         if (!glContext_) {
             close();
             return false;
         }
 
         SDL_GL_MakeCurrent(window_, glContext_);
-        SDL_GL_SetSwapInterval(1);
+        SDL_GL_SetSwapInterval(0);   // the main window's vsync paces the frame; a second wait here would halve it
         refreshDrawableSize();
+        restoreParentContext();
+
+        SDL_ShowWindow(window_);
+        SDL_RaiseWindow(window_);
+        SDL_CaptureMouse(SDL_TRUE);   // best effort: clicks outside the popup still reach update()/handleEvent()
         return true;
     }
 
@@ -124,7 +148,7 @@ public:
         SDL_Window* parentWindow,
         float localX,
         float localY,
-        std::vector<PopupMenuItem> items,
+        std::vector<PopupMenuWindowItem> items,
         const FontAtlas* font = nullptr,
         PopupMenuStyle style = {}
     ) {
@@ -143,14 +167,22 @@ public:
     }
 
     void close() noexcept {
+        if (window_ && glContext_) {
+            SDL_GL_MakeCurrent(window_, glContext_);   // its GL objects are freed in its own context
+            batch_.shutdown();
+        }
         if (glContext_) {
             SDL_GL_DeleteContext(glContext_);
             glContext_ = nullptr;
         }
         if (window_) {
+            SDL_CaptureMouse(SDL_FALSE);
             SDL_DestroyWindow(window_);
             window_ = nullptr;
         }
+        restoreParentContext();
+        parentWindow_ = nullptr;
+        parentContext_ = nullptr;
         items_.clear();
         hoveredIndex_ = -1;
         menuW_ = 0;
@@ -165,7 +197,9 @@ public:
     [[nodiscard]] int height() const noexcept { return menuH_; }
 
     // Handles SDL events belonging to the popup (or dismisses on Escape / focus loss /
-    // outside click). Call once per frame while `isOpen()`.
+    // outside click). Call it for EVERY event while `isOpen()`, whichever window it is for: the
+    // popup may never get the keyboard focus, so Escape arrives through the main window, and the
+    // caller should not use that Escape for anything else while the popup is open.
     PopupMenuFrameResult handleEvent(const SDL_Event& ev) noexcept {
         PopupMenuFrameResult res{};
         res.isOpen = isOpen();
@@ -212,6 +246,14 @@ public:
 
             case SDL_MOUSEBUTTONDOWN:
                 if (ev.button.windowID == myId) {
+                    if (ev.button.x < 0 || ev.button.y < 0 || ev.button.x >= menuW_ || ev.button.y >= menuH_) {
+                        // Mouse capture reports a click outside the popup through the popup window.
+                        close();
+                        res.isOpen = false;
+                        res.closedThisFrame = true;
+                        res.hoveredIndex = -1;
+                        return res;
+                    }
                     if (ev.button.button == SDL_BUTTON_LEFT) {
                         const int idx = hitTestRow(static_cast<float>(ev.button.x), static_cast<float>(ev.button.y));
                         hoveredIndex_ = idx;
@@ -247,12 +289,41 @@ public:
         return res;
     }
 
-    // Renders the menu into this popup window's own GL context.
-    void render(QuadBatch& batch, std::vector<GlyphQuadPx>& textScratch) noexcept {
+    // Call once per frame while open. Closes the popup when a mouse button is down outside it:
+    // a click in another application never reaches this program as an event, but the global mouse
+    // state is still readable (X11 / XWayland).
+    PopupMenuFrameResult update() noexcept {
+        PopupMenuFrameResult res{};
+        res.isOpen = isOpen();
+        res.hoveredIndex = hoveredIndex_;
+        if (!res.isOpen) return res;
+
+        int gx = 0;
+        int gy = 0;
+        const Uint32 buttons = SDL_GetGlobalMouseState(&gx, &gy);
+        if ((buttons & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK)) != 0) {
+            int wx = 0;
+            int wy = 0;
+            SDL_GetWindowPosition(window_, &wx, &wy);
+            if (gx < wx || gy < wy || gx >= wx + menuW_ || gy >= wy + menuH_) {
+                close();
+                res.isOpen = false;
+                res.closedThisFrame = true;
+                res.hoveredIndex = -1;
+            }
+        }
+        return res;
+    }
+
+    // Renders the menu into this popup window's own GL context, then makes the main window's
+    // context current again.
+    void render() noexcept {
         if (!isOpen()) return;
 
-        refreshDrawableSize();
         SDL_GL_MakeCurrent(window_, glContext_);
+        refreshDrawableSize();
+        QuadBatch& batch = batch_;
+        std::vector<GlyphQuadPx>& textScratch = textScratch_;
 
         glViewport(0, 0, drawableW_, drawableH_);
         glClearColor(style_.bg.r, style_.bg.g, style_.bg.b, 1.0f);
@@ -267,7 +338,7 @@ public:
 
         float curY = style_.padV;
         for (std::size_t i = 0; i < items_.size(); ++i) {
-            const PopupMenuItem& item = items_[i];
+            const PopupMenuWindowItem& item = items_[i];
             const RectPx rowRect{1.0f, curY, std::max(0.0f, vw - 2.0f), style_.itemHeight};
 
             if (static_cast<int>(i) == hoveredIndex_ && item.enabled) {
@@ -344,6 +415,7 @@ public:
 
         batch.flush();
         SDL_GL_SwapWindow(window_);
+        restoreParentContext();
     }
 
 private:
@@ -352,7 +424,7 @@ private:
         float totalH = style_.padV * 2.0f;
 
         for (std::size_t i = 0; i < items_.size(); ++i) {
-            const PopupMenuItem& item = items_[i];
+            const PopupMenuWindowItem& item = items_[i];
             float rowW = style_.padH * 2.0f;
             if (font_ && font_->isValid()) {
                 rowW += font_->measureTextWidth(item.label.c_str());
@@ -374,9 +446,11 @@ private:
         outH = static_cast<int>(std::ceil(std::max(style_.itemHeight + style_.padV * 2.0f, totalH)));
     }
 
-    static void clampToDisplay(int& x, int& y, int w, int h) noexcept {
+    static void clampToDisplay(SDL_Window* parent, int& x, int& y, int w, int h) noexcept {
         SDL_Rect bounds{0, 0, 1920, 1080};
-        if (SDL_GetDisplayBounds(0, &bounds) == 0) {
+        int display = parent ? SDL_GetWindowDisplayIndex(parent) : 0;
+        if (display < 0) display = 0;
+        if (SDL_GetDisplayBounds(display, &bounds) == 0) {
             const int maxX = bounds.x + bounds.w - w;
             const int maxY = bounds.y + bounds.h - h;
             x = (maxX >= bounds.x) ? std::clamp(x, bounds.x, maxX) : bounds.x;
@@ -415,11 +489,19 @@ private:
         drawableH_ = std::max(1, pxH);
     }
 
+    void restoreParentContext() noexcept {
+        if (parentWindow_ && parentContext_) SDL_GL_MakeCurrent(parentWindow_, parentContext_);
+    }
+
     SDL_Window* window_{nullptr};
     SDL_GLContext glContext_{nullptr};
+    SDL_Window* parentWindow_{nullptr};      // the main window and its context, made current again after the popup draws
+    SDL_GLContext parentContext_{nullptr};
+    QuadBatch batch_{};                      // the popup's own: its GL objects live in the popup's context
+    std::vector<GlyphQuadPx> textScratch_{};
     const FontAtlas* font_{nullptr};
     PopupMenuStyle style_{};
-    std::vector<PopupMenuItem> items_{};
+    std::vector<PopupMenuWindowItem> items_{};
     int hoveredIndex_{-1};
     int menuW_{0};
     int menuH_{0};

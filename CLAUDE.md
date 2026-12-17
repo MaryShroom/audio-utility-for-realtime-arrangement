@@ -44,8 +44,10 @@ cmake --build build-debug
 
 ## Working style
 
-- The maintainer applies changes and runs all git commands. Do not commit or push. Give patches for big changes or snippets for moderate changes and a one-line commit message.
-- Small and medium changes: show a code snippet. Large changes: a whole file or a `git apply` patch.
+- The maintainer applies changes and runs all git commands. Do not commit or push.
+- **More code, less prose:** Skip long explanations, recaps, and filler. Lead with the code snippet (for small/medium changes) or a whole file / `git apply` patch (for large changes), followed by a 1–3 line plain-English summary of what changed and why.
+- **Take every bug seriously (do not be nonchalant):** Flag real bugs, edge cases, UB, and RT-safety violations directly and clearly. Do not brush off issues as "probably fine," "minor," or "harmless."
+- **Be specific and concrete:** Name the exact file, function, line, and fix. Avoid vague advice.
 - Keep commit messages to one meaningful line (`area: what changed`).
 - Prefer simple, readable code, with a comment where the reason is not obvious.
 - Keep `TODO.md` current. Tick an item only when it works in the real app.
