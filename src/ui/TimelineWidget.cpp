@@ -938,6 +938,52 @@ void TimelineWidget::update(
         }
     }
 
+    // Resize cursor: over a clip's start or end (where a drag trims it), or while trimming.
+    s.trimCursor = (s.drag == Drag::ClipTrimStart || s.drag == Drag::ClipTrimEnd);
+    if (s.drag == Drag::None && editTracks > 0 && mixer != nullptr && pointInRect(g.lanes, m.x, m.y)) {
+        const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
+        const int ti = static_cast<int>(std::floor(row));
+        if (row >= 0.0f && static_cast<std::size_t>(ti) < editTracks &&
+            !isTrackRemoved(mixer, static_cast<std::size_t>(ti))) {
+            const float laneTop = g.lanes.y - scrollYc + static_cast<float>(ti) * kLaneH;
+            const MixerTrack& tr = mixer->trackAt(static_cast<std::size_t>(ti));
+            const auto nearEdge = [&](float x1, float x2) {
+                return x2 - x1 >= kMinTrimClipPx && (m.x - x1 < kTrimEdgePx || x2 - m.x < kTrimEdgePx);
+            };
+            if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
+                if (tr.isMidi()) {
+                    const auto& insts = tr.midi->instances();
+                    for (int ci = static_cast<int>(insts.size()) - 1; ci >= 0; --ci) {   // top-most first
+                        const MidiClipInstance& c = insts[static_cast<std::size_t>(ci)];
+                        const float x1 = g.lanes.x - scrollXc + static_cast<float>(c.startBeat) * beatPx;
+                        const float x2 = g.lanes.x - scrollXc + static_cast<float>(c.endBeat()) * beatPx;
+                        if (m.x < x1 || m.x > x2) continue;
+                        s.trimCursor = nearEdge(x1, x2);
+                        break;
+                    }
+                } else {
+                    const auto& clips = tr.track->clips();
+                    const float areaTop = laneTop + kClipInsetY + kClipHeaderH;
+                    for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {
+                        const AudioClip& c = clips[static_cast<std::size_t>(ci)];
+                        const float x1 = g.lanes.x - scrollXc + static_cast<float>(
+                            static_cast<double>(c.timelineStartFrame) / framesPerBeat) * beatPx;
+                        const float x2 = g.lanes.x - scrollXc + static_cast<float>(
+                            static_cast<double>(c.timelineEndFrame()) / framesPerBeat) * beatPx;
+                        if (m.x < x1 || m.x > x2) continue;
+                        const float inPx = static_cast<float>(static_cast<double>(c.fadeInFrames) / framesPerBeat) * beatPx;
+                        const float outPx = static_cast<float>(static_cast<double>(c.fadeOutFrames) / framesPerBeat) * beatPx;
+                        const bool onFade = x2 - x1 >= kMinFadeClipPx &&
+                            (pointInRectPad(fadeInHandle(x1, areaTop, inPx), m.x, m.y, 2.0f) ||
+                             pointInRectPad(fadeOutHandle(x2, areaTop, outPx), m.x, m.y, 2.0f));   // fade handles win
+                        s.trimCursor = !onFade && nearEdge(x1, x2);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     // ---- Keyboard: undo / redo, delete, split, duplicate (UiMain only passes these when the
     // mouse is over the timeline, except undo / redo). ----
     if (s.drag == Drag::None && undo != nullptr) {

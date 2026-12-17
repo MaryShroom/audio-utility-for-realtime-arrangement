@@ -1012,7 +1012,8 @@ int main() {
 
         const int desiredCursorMode =
             (panelState.resizing || overVertHandle) ? 1 :
-            ((leftPanelState.resizing || rightPanelState.resizing || overHorizHandle) ? 2 : 0);
+            ((leftPanelState.resizing || rightPanelState.resizing || overHorizHandle ||
+              (timelineState.trimCursor && !trackMenuState.open && !settingsState.open)) ? 2 : 0);
 
         if (desiredCursorMode != activeCursorMode) {
             if (desiredCursorMode == 1 && resizeCursor != nullptr) {

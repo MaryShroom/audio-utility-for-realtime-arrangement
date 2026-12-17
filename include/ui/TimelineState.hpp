@@ -30,6 +30,10 @@ namespace aura::ui {
         int hoverTrack{-1};
         int hoverClip{-1};
 
+        // True while a clip's edge is being dragged, or the mouse is over one: UiMain then shows
+        // the left-right resize cursor.
+        bool trimCursor{false};
+
         // While a clip is dragged: the track's list before the drag (for undo), where inside
         // the clip the mouse grabbed it (in frames), and whether anything moved yet.
         std::vector<AudioClip> dragBefore;
