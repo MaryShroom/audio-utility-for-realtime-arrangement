@@ -42,6 +42,25 @@ RectPx floatButton(RectPx panel) noexcept {
     return RectPx{t.x - 2.0f - kToggleBtnW, t.y, kToggleBtnW, t.h};
 }
 
+// A folded panel is a narrow strip, drawn like the folded bottom panel: paper, outlined, with its
+// buttons in a column from the top: expand, then pop out.
+constexpr float kStripBtnH = 18.0f;
+constexpr float kStripPad = 3.0f;
+
+RectPx stripToggle(RectPx panel) noexcept {
+    const float w = std::min(kToggleBtnW, std::max(0.0f, panel.w - 2.0f * kStripPad));
+    return RectPx{std::floor(panel.x + (panel.w - w) * 0.5f), panel.y + kStripPad, w, kStripBtnH};
+}
+
+RectPx stripFloat(RectPx panel) noexcept {
+    const RectPx t = stripToggle(panel);
+    return RectPx{t.x, t.y + kStripBtnH + kStripPad, t.w, kStripBtnH};
+}
+
+bool stripFloatFits(RectPx panel) noexcept {
+    return panel.w >= kToggleBtnW + 2.0f * kStripPad && panel.h >= 2.0f * (kStripBtnH + kStripPad) + kStripPad;
+}
+
 void drawIconIn(QuadBatch& batch, const IconAtlas& icons, IconId id, RectPx slot,
                 int viewportW, int viewportH, ColorRgb colour) noexcept {
     const float size = static_cast<float>(icons.iconPixelSize() > 0 ? icons.iconPixelSize() : static_cast<int>(kIconPx));
@@ -98,6 +117,15 @@ void SidePanel::update(
         state.resizing = true;
         state.resizeStartX = mouse.x;
         state.resizeStartWidth = panel.w;
+        return;
+    }
+
+    if (state.collapsed) {   // the folded strip: expand, or pop out (it stays folded when it is docked again)
+        if (pointInRect(stripToggle(panel), mouse.x, mouse.y)) {
+            state.collapsed = false;
+        } else if (stripFloatFits(panel) && pointInRect(stripFloat(panel), mouse.x, mouse.y)) {
+            state.floating = true;
+        }
         return;
     }
 
@@ -267,9 +295,24 @@ void SidePanel::render(
         const Painter paint{b, viewportW, viewportH};
         const TextPainter words{paint, font, glyphScratch};
 
+        if (state.collapsed) {
+            const RectPx tr = stripToggle(panel);
+            paint.fill(tr, panel, theme::kPaper);
+            paint.outline(tr, panel, theme::kInk);
+            const bool tuckLeft = (side_ == Side::Left) != state.collapsed;
+            drawChevronIcon(b, tr, viewportW, viewportH,
+                            tuckLeft ? ChevronDir::Left : ChevronDir::Right, theme::kInk);
+            if (stripFloatFits(panel)) {
+                const RectPx fr = stripFloat(panel);
+                paint.fill(fr, panel, theme::kPaper);
+                paint.outline(fr, panel, theme::kInk);
+                drawIconIn(b, icons, IconId::FloatOut, fr, viewportW, viewportH, theme::kInk);
+            }
+            return;
+        }
+
         const RectPx header{panel.x, panel.y, panel.w, kHeaderH};
         paint.fill(header, panel, state.collapsed ? kHeaderIdle : theme::kPaper);
-        paint.outline(header, panel, theme::kInk);
 
         if (toggleFits(panel)) {
             const RectPx tr = toggleButton(panel);
