@@ -21,7 +21,6 @@
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
-#include "ui/PopupMenuWindow.hpp"
 #include "ui/TrackColours.hpp"
 #include "ui/TextEdit.hpp"
 
@@ -218,12 +217,14 @@ int main() {
     aura::ui::PopupMenuState trackMenuState;
     trackMenuState.below = true;       // the button is at the top: the menu hangs below it
     bool trackMenuHoldsMouse = false;  // same, for the "+ Track" menu
-    // The menu has three lists: the main one, the colours (after "Colour") and the question
-    // before removing a track that has clips on it.
-    enum class TrackMenuPage { Main, Colours, ConfirmRemove };
-    TrackMenuPage trackMenuPage = TrackMenuPage::Main;
+    // The menu has two lists: the main one, and the question before removing a track that has
+    // clips on it (it replaces the main list in the same place).
+    bool trackMenuConfirm = false;
+    // Item ids of the track menu. "Colour" opens a submenu; what it returns is below.
     enum TrackMenuItemId : int { kAddAudio = 0, kAddMidi, kDuplicate, kRename, kColour, kRemove };
-    constexpr int kColourBase = 100;   // the colour submenu returns kColourBase + the colour number
+    constexpr int kColourBase = 100;     // the colour submenu returns kColourBase + the colour number
+    constexpr int kRemoveConfirm = 200;  // "Remove track" in the question
+    constexpr int kRemoveCancel = 201;
 
 
     aura::ui::SnapshotBridge bridge;
@@ -235,34 +236,6 @@ int main() {
         .vsync = true,
     });
     aura::ui::UiRenderer renderer;
-
-    // The same track menu as a real OS window (it may reach outside the main window). For now it
-    // is a second way in, next to the in-app one: Shift + right-click on a track name. It shows the
-    // same lists and its choices go through the same code below (trackMenuPage / trackChoice).
-    aura::ui::PopupMenuWindow winMenu;
-    bool winMenuActive = false;      // the window menu is the one showing trackMenuPage
-    int winMenuPick = -1;            // set by the event hook, used once per frame
-    int winMenuX = 0, winMenuY = 0;  // where it opened (screen pixels): the next list opens there too
-    window.setEventHook([&](const SDL_Event& ev) {
-        if (!winMenu.isOpen()) return false;
-        const aura::ui::PopupMenuFrameResult r = winMenu.handleEvent(ev);
-        if (r.clickedId >= 0) winMenuPick = r.clickedId;
-        // While it is open it owns the keyboard and the mouse buttons.
-        switch (ev.type) {
-            case SDL_KEYDOWN: case SDL_KEYUP: case SDL_TEXTINPUT:
-            case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
-                return true;
-            default:
-                return false;
-        }
-    });
-
-    // The window menu needs real screen positions, which only X11 gives (native Wayland has none:
-    // the popup lands in the wrong place). Under Wayland, Shift + right-click opens the in-app menu.
-    const char* videoDriver = SDL_GetCurrentVideoDriver();
-    const bool winMenuSupported = videoDriver != nullptr && std::strcmp(videoDriver, "x11") == 0;
-    std::cout << "Video driver: " << (videoDriver != nullptr ? videoDriver : "?")
-              << (winMenuSupported ? "" : " (OS popup menu off)") << '\n';
 
     if (!window.isValid()) {
         std::cerr << "Failed to initialize UI window\n";
@@ -433,9 +406,8 @@ int main() {
         const bool haveSelTrack = timelineState.selTrack >= 0 &&
             static_cast<std::size_t>(timelineState.selTrack) < mixer.trackCount() &&
             !mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).isRemoved();
-        if (!haveSelTrack && trackMenuPage != TrackMenuPage::Main) trackMenuPage = TrackMenuPage::Main;
 
-        // The colour list: a submenu of "Colour" in the in-app menu (a page of its own in the window menu).
+        // The colour list: a submenu of "Colour".
         std::array<aura::ui::PopupMenuItem, aura::ui::kTrackColourCount> colourItems{};
         if (haveSelTrack) {
             const std::uint8_t current = mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).colour;
@@ -445,22 +417,23 @@ int main() {
                     false, kColourBase + static_cast<int>(k)};
             }
         }
+        // Removing a track with clips on it asks first, because removing a track also clears the
+        // undo history. An empty track goes at once.
+        bool selTrackHasClips = false;
+        if (haveSelTrack) {
+            const MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack));
+            selTrackHasClips = t.isMidi() ? !t.midi->instances().empty() : !t.track->clips().empty();
+        }
 
         // The items of one list of the menu.
         using MenuItemArray = std::array<aura::ui::PopupMenuItem, aura::ui::PopupMenu::kMaxItems>;
-        const auto fillMenuItems = [&](TrackMenuPage page, MenuItemArray& menuItems, bool haveSelTrack) -> std::size_t {
+        if (!haveSelTrack) trackMenuConfirm = false;
+        MenuItemArray menuItems{};
         std::size_t menuCount = 0;
-        if (page == TrackMenuPage::Colours) {
-            const std::uint8_t current = mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).colour;
-            for (std::size_t k = 0; k < aura::ui::kTrackColourCount; ++k) {
-                menuItems[k] = aura::ui::PopupMenuItem{
-                    aura::ui::kTrackColourNames[k], true, current == k, k > 0, aura::ui::kTrackColours[k]};
-            }
-            menuCount = aura::ui::kTrackColourCount;
-        } else if (page == TrackMenuPage::ConfirmRemove) {
+        if (trackMenuConfirm) {
             menuItems[0] = {"Can't be undone", false};
-            menuItems[1] = {"Remove track", true};
-            menuItems[2] = {"Cancel", true};
+            menuItems[1] = {"Remove track", true, false, false, {}, false, kRemoveConfirm};
+            menuItems[2] = {"Cancel", true, false, false, {}, false, kRemoveCancel};
             menuCount = 3;
         } else {
             menuItems[kAddAudio] = {"Add audio track", !trackMenuFull};
@@ -472,35 +445,7 @@ int main() {
             menuItems[kRemove] = {"Remove track", haveSelTrack, false, false, {}, true};
             menuCount = 6;
         }
-        return menuCount;
-        };
-        MenuItemArray menuItems{};
-        const std::size_t menuCount = fillMenuItems(trackMenuPage, menuItems, haveSelTrack);
         const std::span<const aura::ui::PopupMenuItem> trackMenuItems(menuItems.data(), menuCount);
-
-        // Open the window menu on a list, at a screen position.
-        const auto openWinMenu = [&](TrackMenuPage page, int sx, int sy) {
-            // The right-click that opens this has just selected a track (this frame), so check again.
-            const bool selNow = timelineState.selTrack >= 0 &&
-                static_cast<std::size_t>(timelineState.selTrack) < mixer.trackCount() &&
-                !mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack)).isRemoved();
-            MenuItemArray src{};
-            const std::size_t n = fillMenuItems(page, src, selNow);
-            std::vector<aura::ui::PopupMenuWindowItem> items;
-            for (std::size_t k = 0; k < n; ++k) {
-                aura::ui::PopupMenuWindowItem it;
-                it.id = static_cast<int>(k);   // the item's number: what the in-app menu returns
-                it.label = src[k].label;
-                it.enabled = src[k].enabled;
-                it.checked = src[k].checked;
-                it.separatorAfter = (k + 1 < n) && src[k + 1].separatorAbove;
-                items.push_back(std::move(it));
-            }
-            winMenuX = sx;
-            winMenuY = sy;
-            winMenuActive = winMenu.open(std::move(items), sx, sy, &renderer.font());
-            if (winMenuActive) trackMenuPage = page;
-        };
         const bool trackMenuWasOpen = trackMenuState.open;
         const bool trackMenuWasAtCursor = trackMenuState.atCursor;
         int trackChoice = aura::ui::PopupMenu::update(
@@ -508,24 +453,6 @@ int main() {
             aura::ui::TimelineWidget::addButtonRect(layout.timeline),
             trackMenuItems, window.drawableWidth(), window.drawableHeight(), renderer.font());
 
-        // The window menu: a choice made in it is handled like one made in the in-app menu.
-        const bool winMenuWasActive = winMenuActive;
-        if (winMenuActive) {
-            if (!trackMenuState.open && winMenuPick >= 0) trackChoice = winMenuPick;
-            winMenuPick = -1;
-            if (winMenu.isOpen()) winMenu.update();   // click outside closes it
-        }
-
-        // The same menu stays open, in the same place, showing another list.
-        const auto showMenuPage = [&](TrackMenuPage page) {
-            if (winMenuActive) {   // the window menu shows the next list in the same place
-                openWinMenu(page, winMenuX, winMenuY);
-                return;
-            }
-            trackMenuPage = page;
-            trackMenuState.open = true;
-            trackMenuState.atCursor = trackMenuWasAtCursor;
-        };
         // "Track N" / "MIDI N" with the lowest N no track uses yet.
         const auto freeTrackName = [&](const char* prefix) {
             for (std::size_t n = 1;; ++n) {
@@ -576,34 +503,29 @@ int main() {
         };
 
         bool removeNow = false;
-        // A colour was picked: from the submenu (id kColourBase + n) or the window menu's page (n).
-        const bool pickedColour = haveSelTrack && trackChoice >= 0 &&
-            ((trackMenuPage == TrackMenuPage::Colours) ||
-             (trackMenuPage == TrackMenuPage::Main && trackChoice >= kColourBase));
-        if (pickedColour) {
-            const int colourNumber = trackMenuPage == TrackMenuPage::Colours ? trackChoice : trackChoice - kColourBase;
+        if (haveSelTrack && trackChoice >= kColourBase &&
+            trackChoice < kColourBase + static_cast<int>(aura::ui::kTrackColourCount)) {
+            // A colour was picked.
+            const auto colourNumber = static_cast<std::uint8_t>(trackChoice - kColourBase);
             MixerTrack& coloured = mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack));
-            if (colourNumber < static_cast<int>(aura::ui::kTrackColourCount) &&
-                coloured.colour != static_cast<std::uint8_t>(colourNumber)) {
+            if (coloured.colour != colourNumber) {
                 undoStack.execute(std::make_unique<SetTrackColourCommand>(
-                    coloured, coloured.colour, static_cast<std::uint8_t>(colourNumber)));
+                    coloured, coloured.colour, colourNumber));
             }
-            trackMenuPage = TrackMenuPage::Main;
-        } else if (trackMenuPage == TrackMenuPage::ConfirmRemove && trackChoice >= 0) {
-            removeNow = (trackChoice == 1);
-            trackMenuPage = TrackMenuPage::Main;
-        } else if (trackMenuPage == TrackMenuPage::Main && trackChoice == kRename && haveSelTrack) {
+        } else if (trackMenuConfirm && trackChoice == kRemoveConfirm) {
+            removeNow = true;   // "Cancel" (kRemoveCancel) does nothing
+        } else if (!trackMenuConfirm && trackChoice == kRemove && haveSelTrack) {
+            if (selTrackHasClips) {
+                // Ask first, in the same menu, in the same place.
+                trackMenuConfirm = true;
+                trackMenuState.open = true;
+                trackMenuState.atCursor = trackMenuWasAtCursor;
+            } else {
+                removeNow = true;
+            }
+        } else if (trackChoice == kRename && haveSelTrack) {
             timelineState.renameRequest = timelineState.selTrack;
-        } else if (trackMenuPage == TrackMenuPage::Main && trackChoice == kColour && haveSelTrack) {
-            showMenuPage(TrackMenuPage::Colours);
-        } else if (trackMenuPage == TrackMenuPage::Main && trackChoice == kRemove && haveSelTrack) {
-            // An empty track goes at once. One with clips on it asks first, because removing a
-            // track also clears the undo history.
-            const MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(timelineState.selTrack));
-            const bool hasClips = t.isMidi() ? !t.midi->instances().empty() : !t.track->clips().empty();
-            if (hasClips) showMenuPage(TrackMenuPage::ConfirmRemove);
-            else removeNow = true;
-        } else if (trackMenuPage == TrackMenuPage::Main && trackChoice == kDuplicate &&
+        } else if (trackChoice == kDuplicate &&
                    haveSelTrack && !trackMenuFull) {
             try {
                 const auto source = static_cast<std::size_t>(timelineState.selTrack);
@@ -623,7 +545,7 @@ int main() {
             } catch (const std::exception& e) {
                 std::cerr << "Could not duplicate track: " << e.what() << '\n';
             }
-        } else if (trackMenuPage == TrackMenuPage::Main && !trackMenuFull &&
+        } else if (!trackMenuFull &&
                    (trackChoice == kAddAudio || trackChoice == kAddMidi)) {
             try {
                 const bool midi = (trackChoice == kAddMidi);
@@ -658,9 +580,8 @@ int main() {
             // Undo commands point at tracks that may be gone.
             undoStack.clear();
         }
-        if (winMenuActive && !winMenu.isOpen()) winMenuActive = false;   // picked, cancelled or clicked away
-        if (!trackMenuState.open && !winMenuActive) trackMenuPage = TrackMenuPage::Main;
-        const bool menuBlocks = trackMenuWasOpen || trackMenuState.open || winMenuActive || winMenuWasActive ||
+        if (!trackMenuState.open) trackMenuConfirm = false;   // picked, cancelled or clicked away
+        const bool menuBlocks = trackMenuWasOpen || trackMenuState.open ||
             (trackMenuHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
         trackMenuHoldsMouse = menuBlocks && rawMouse.leftDown;
         if (menuBlocks) {
@@ -995,14 +916,7 @@ int main() {
         // A right-click on a track name opens the track menu at the mouse.
         if (timelineState.menuTrack >= 0) {
             if (!settingsState.open) {
-                if (rawMouse.shiftHeld && winMenuSupported) {   // Shift + right-click: the menu as an OS window
-                    int gx = 0, gy = 0;
-                    SDL_GetGlobalMouseState(&gx, &gy);
-                    trackMenuState.open = false;
-                    openWinMenu(TrackMenuPage::Main, gx, gy);
-                } else {
-                    aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
-                }
+                aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
             }
             timelineState.menuTrack = -1;
         }
@@ -1169,7 +1083,6 @@ int main() {
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
                         &trackMenuState, trackMenuItems);
         window.endFrame();
-        if (winMenu.isOpen()) winMenu.render();   // its own window; the main context is current again after
 
         const bool overVertHandle =
             (layout.resizeHandle.w > 0.0f) &&
@@ -1200,7 +1113,6 @@ int main() {
         const std::uint64_t nowAfterRenderMs = SDL_GetTicks64();
         const bool keepHighFps =
         transport.isPlaying() ||
-        winMenu.isOpen() ||
         anyDragActive ||
         anyMeterActive ||
         (nowAfterRenderMs <= activeHoldUntilMs);

@@ -130,24 +130,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
 
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
-        const Uint32 mainId = SDL_GetWindowID(window_);
         do {
-            if (eventHook_ && eventHook_(ev)) continue;
-            // Events of another SDL window (the popup menu) are not ours: their coordinates are
-            // relative to that window.
-            Uint32 srcWindow = 0;
-            switch (ev.type) {
-                case SDL_MOUSEMOTION: srcWindow = ev.motion.windowID; break;
-                case SDL_MOUSEBUTTONDOWN:
-                case SDL_MOUSEBUTTONUP: srcWindow = ev.button.windowID; break;
-                case SDL_MOUSEWHEEL: srcWindow = ev.wheel.windowID; break;
-                case SDL_KEYDOWN:
-                case SDL_KEYUP: srcWindow = ev.key.windowID; break;
-                case SDL_TEXTINPUT: srcWindow = ev.text.windowID; break;
-                case SDL_WINDOWEVENT: srcWindow = ev.window.windowID; break;
-                default: break;
-            }
-            if (srcWindow != 0 && srcWindow != mainId) continue;   // (continue re-checks SDL_PollEvent)
             switch (ev.type) {
                 case SDL_QUIT:
                     shouldClose_ = true;

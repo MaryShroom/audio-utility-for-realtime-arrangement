@@ -3,11 +3,9 @@
 #include "ui/Layout2D.hpp"
 
 #include <cstdint>
-#include <functional>
 #include <string>
 
 struct SDL_Window;
-union SDL_Event;
 using SDL_GLContext = void*;
 
 namespace aura::ui {
@@ -53,19 +51,12 @@ public:
 
     [[nodiscard]] const MouseInputState& mouseState() const noexcept { return mouse_; }
 
-    // Every SDL event passes through this first. Return true to swallow it (the window never sees
-    // it). Used by the OS popup menu, which has its own SDL window. Events that belong to another
-    // SDL window are never turned into mouse or key input for this one.
-    using EventHook = std::function<bool(const SDL_Event&)>;
-    void setEventHook(EventHook hook) { eventHook_ = std::move(hook); }
-
 private:
     void shutdown() noexcept;
     void refreshDrawableSize() noexcept;
     void updateMousePos(int logicalX, int logicalY) noexcept;
 
     SDL_Window* window_{nullptr};
-    EventHook eventHook_{};
     SDL_GLContext glContext_{nullptr};
     int width_{1280};
     int height_{720};
