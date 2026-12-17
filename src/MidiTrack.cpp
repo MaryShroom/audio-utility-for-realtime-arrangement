@@ -54,6 +54,7 @@ void MidiTrack::prepare(double sampleRate) noexcept {
 void MidiTrack::silence() noexcept {
     synth_.reset();
     expectedNextFrame_ = static_cast<std::size_t>(-1);
+    lastBpm_ = 0.0;
     lastAudible_ = false;
     silenceNext_ = false;
 }
@@ -69,8 +70,11 @@ void MidiTrack::renderBlock(
     const std::size_t n = std::min(numFrames, outMono.size());
     std::fill_n(outMono.begin(), n, 0.0f);
 
-    const bool jumped = blockStartFrame != expectedNextFrame_;   // scrub / seek: old NoteOffs never come
-    expectedNextFrame_ = blockStartFrame + numFrames;
+    const double bpm = transport.bpm();
+    const bool tempoChanged = bpm != lastBpm_;
+    const bool jumped = blockStartFrame != expectedNextFrame_ || tempoChanged;
+    expectedNextFrame_ = blockStartFrame + n;   // was numFrames; do not skip a short span
+    lastBpm_ = bpm;
 
     if (!audible) {
         if (lastAudible_) synth_.reset();
@@ -85,7 +89,7 @@ void MidiTrack::renderBlock(
     lastAudible_ = true;
 
     MidiEventSink sink{std::span<MidiEvent>(events_.data(), events_.size())};
-    collectEvents(patterns, transport, blockStartFrame, n, sampleRate_, sink);
+    collectEvents(patterns, transport, blockStartFrame, n, sampleRate_, sink, jumped);
     MidiClipScheduler::sort(sink.events());   // instances were collected one by one
     silenceNext_ = sink.lostNoteOff();        // takes effect at the start of the next block
 
@@ -130,7 +134,8 @@ void MidiTrack::collectEvents(
     std::size_t blockStartFrame,
     std::size_t blockFrames,
     double sampleRate,
-    MidiEventSink& sink
+    MidiEventSink& sink,
+    bool jump
 ) const noexcept {
     if (blockFrames == 0) return;
 
@@ -151,6 +156,6 @@ void MidiTrack::collectEvents(
         if (notes == nullptr) continue;
 
         MidiClipScheduler::collectBlockEventsInto(
-            *notes, instance, transport, blockStartFrame, blockFrames, sampleRate, sink);
+            *notes, instance, transport, blockStartFrame, blockFrames, sampleRate, sink, jump);
     }
 }

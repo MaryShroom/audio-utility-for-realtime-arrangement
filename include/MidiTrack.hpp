@@ -100,7 +100,8 @@ public:
         std::size_t blockStartFrame,
         std::size_t blockFrames,
         double sampleRate,
-        MidiEventSink& sink
+        MidiEventSink& sink,
+        bool jump
     ) const noexcept;
 
     // Not while the audio thread is running (setup, or after the engine is stopped).
@@ -146,6 +147,7 @@ private:
     double sampleRate_{48000.0};
     std::uint32_t lastRevision_{0};
     std::size_t expectedNextFrame_{static_cast<std::size_t>(-1)};
+    double lastBpm_{0.0};
     bool lastAudible_{false};
     bool silenceNext_{false};                // a NoteOff was lost last block
 };

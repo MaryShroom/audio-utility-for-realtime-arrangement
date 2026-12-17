@@ -11,6 +11,8 @@
 #include <atomic>
 #include <span>
 #include <utility>
+#include <limits>
+#include <cmath>
 
 struct MidiNote {
     std::uint8_t pitch{60};       // 0..127
@@ -125,7 +127,7 @@ public:
         std::span<MidiEvent> outEvents
     ) noexcept {
         MidiEventSink sink(outEvents);
-        collectFromNotes(pattern.notes(), instance, transport, blockStartFrame, blockFrames, sampleRate, sink);
+        collectFromNotes(pattern.notes(), instance, transport, blockStartFrame, blockFrames, sampleRate, sink, false);
         sortEvents(sink.events());
         return sink.size();
     }
@@ -140,13 +142,11 @@ public:
         std::span<MidiEvent> outEvents
     ) noexcept {
         MidiEventSink sink(outEvents);
-        collectFromNotes(pattern.notes, instance, transport, blockStartFrame, blockFrames, sampleRate, sink);
+        collectFromNotes(pattern.notes, instance, transport, blockStartFrame, blockFrames, sampleRate, sink, false);
         sortEvents(sink.events());
         return sink.size();
     }
 
-    // Adds a clip's events to a shared sink, NOT sorted. For merging several clips: sort the
-    // sink's events() once at the end.
     static void collectBlockEventsInto(
         const MidiPatternSnapshot& pattern,
         const MidiClipInstance& instance,
@@ -154,9 +154,11 @@ public:
         std::size_t blockStartFrame,
         std::size_t blockFrames,
         double sampleRate,
-        MidiEventSink& sink
+        MidiEventSink& sink,
+        bool jump
     ) noexcept {
-        collectFromNotes(pattern.notes, instance, transport, blockStartFrame, blockFrames, sampleRate, sink);
+        collectFromNotes(pattern.notes, instance, transport,
+                        blockStartFrame, blockFrames, sampleRate, sink, jump);
     }
 
     // Puts events in playing order. Use it after merging events from several clips.
@@ -170,29 +172,34 @@ private:
         std::size_t blockStartFrame,
         std::size_t blockFrames,
         double sampleRate,
-        MidiEventSink& sink
+        MidiEventSink& sink,
+        bool jump
     ) noexcept {
         if (!transport.isPlaying() || blockFrames == 0 || sampleRate <= 0.0) return;
 
-        const double blockStartBeat = transport.framesToBeats(blockStartFrame, sampleRate);
-        const double blockEndBeat = transport.framesToBeats(blockStartFrame + blockFrames, sampleRate);
-        if (blockEndBeat <= blockStartBeat) return;
+        const double spb = transport.samplesPerBeat(sampleRate);
+        if (!(spb > 0.0) || !transport.isPlaying() || blockFrames == 0) return;
 
         const std::size_t blockEndFrame = blockStartFrame + blockFrames;
 
-        auto emitAtBeat = [&](double beat, MidiEventType type, std::uint8_t pitch, std::uint8_t vel, std::uint8_t ch) noexcept {
-            if (beat + 1e-9 < blockStartBeat || beat + 1e-9 >= blockEndBeat) return;
+        auto toFrame = [&](double beat) noexcept -> std::size_t {
+            if (!(beat > 0.0)) return 0;
+            const double exact = beat * spb;
+            const double maxFrames = static_cast<double>(std::numeric_limits<std::size_t>::max());
+            if (exact >= maxFrames) return std::numeric_limits<std::size_t>::max();
+            return static_cast<std::size_t>(std::llround(exact));
+        };
 
-            const std::size_t eventFrame = transport.beatsToFrames(beat, sampleRate);
+        auto emitAtFrame = [&](std::size_t eventFrame, MidiEventType type,
+                            std::uint8_t pitch, std::uint8_t vel, std::uint8_t ch) noexcept {
+            // blockEndFrame belongs to the next block, so it cannot be emitted twice.
             if (eventFrame < blockStartFrame || eventFrame >= blockEndFrame) return;
-
-            const std::size_t offset = eventFrame - blockStartFrame;
             sink.push(MidiEvent{
                 .type = type,
                 .channel = ch,
                 .data1 = pitch,
                 .data2 = vel,
-                .sampleOffset = offset
+                .sampleOffset = eventFrame - blockStartFrame
             });
         };
 
@@ -221,8 +228,14 @@ private:
             const std::uint8_t safePitch = static_cast<std::uint8_t>(note.pitch & 0x7Fu);
             const std::uint8_t safeCh = static_cast<std::uint8_t>(note.channel & 0x0Fu);
 
-            emitAtBeat(noteOnBeat, MidiEventType::NoteOn, safePitch, safeVel, safeCh);
-            emitAtBeat(noteOffBeat, MidiEventType::NoteOff, safePitch, 0u, safeCh);
+            const std::size_t onFrame  = toFrame(noteOnBeat);
+            const std::size_t offFrame = std::max(toFrame(noteOffBeat), onFrame + 1); // at least one sample
+
+            if (jump && onFrame < blockStartFrame && offFrame > blockStartFrame)
+                emitAtFrame(blockStartFrame, MidiEventType::NoteOn, safePitch, safeVel, safeCh);
+
+            emitAtFrame(onFrame, MidiEventType::NoteOn, safePitch, safeVel, safeCh);
+            emitAtFrame(offFrame, MidiEventType::NoteOff, safePitch, 0u, safeCh);
         }
 
     }
