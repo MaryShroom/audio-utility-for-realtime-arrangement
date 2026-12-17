@@ -149,8 +149,8 @@ bool SidePanel::updateFloating(
                 n.x += dx;
                 n.y += dy;
             } else {
-                n.w += dx;
-                n.h += dy;
+                n.w = std::max(n.w + dx, kFloatMinW);   // never below the minimum (w <= 0 would mean "not placed yet")
+                n.h = std::max(n.h + dy, kFloatMinH);
             }
             state.floatRect = n;
             state.floatRect = floatingRect(state, side, viewportW, viewportH);

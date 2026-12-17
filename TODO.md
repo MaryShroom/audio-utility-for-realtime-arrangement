@@ -153,7 +153,7 @@
 - [ ] **Window detach**
   - [x] Floating in-app bottom panel (FLOAT / DOCK, drag title bar, resize edges)
   - [x] Floating side panels (left browser, right inspector)
-  - [ ] Remember floating state, position and size in settings
+  - [x] Remember floating state, position and size in settings
   - [ ] Resize cursor on the floating panel's edges
   - [ ] Real OS windows (2nd SDL window + shared GL context)
 

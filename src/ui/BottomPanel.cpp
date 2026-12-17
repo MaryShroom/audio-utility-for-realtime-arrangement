@@ -166,6 +166,7 @@ void BottomPanel::update(
                 f.rect.x = mouse.x - f.rect.w * 0.5f;
                 f.rect.y = mouse.y - kFloatTitleH * 0.5f;
                 state.popOut(t);
+                state.collapsed = state.pressWasCollapsed;   // the press unfolded it; popping out keeps the old state
                 f.drag = BottomPanelState::FloatDrag::Move;
                 f.dragStartX = mouse.x;
                 f.dragStartY = mouse.y;
@@ -206,6 +207,7 @@ void BottomPanel::update(
         const Tab t = BottomPanelState::tabAt(i);
         if (state.isFloating(t) || !pointInRect(tabRect(panel, state, t), mouse.x, mouse.y)) continue;
         state.tab = t;
+        state.pressWasCollapsed = state.collapsed;
         state.collapsed = false;
         state.pressedTab = i;
         state.pressX = mouse.x;

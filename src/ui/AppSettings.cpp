@@ -21,6 +21,10 @@ std::filesystem::path AppSettings::defaultPath() {
     return {};
 }
 
+namespace {
+const char* const kFloatNames[AppSettings::kFloatSlots] = {"mixer", "roll", "left", "right"};
+}
+
 AppSettings AppSettings::load(const std::filesystem::path& path) {
     AppSettings out{};
     std::ifstream in(path);
@@ -53,6 +57,16 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         takeFlag("left_collapsed", out.leftCollapsed);
         takeFlag("right_collapsed", out.rightCollapsed);
         takeFlag("bottom_collapsed", out.bottomCollapsed);
+        for (int i = 0; i < kFloatSlots; ++i) {
+            const std::string base = std::string("float_") + kFloatNames[i];
+            const std::string k(key);
+            FloatPlace& f = out.floats[i];
+            if (k == base) { if (value == 0 || value == 1) f.floating = (value == 1); }
+            else if (k == base + "_x") { if (value >= -20000 && value <= 20000) f.x = value; }
+            else if (k == base + "_y") { if (value >= -20000 && value <= 20000) f.y = value; }
+            else if (k == base + "_w") { if (value >= 0 && value <= 20000) f.w = value; }
+            else if (k == base + "_h") { if (value >= 0 && value <= 20000) f.h = value; }
+        }
     }
     return out;
 }
@@ -75,6 +89,15 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "bottom_tab=" << bottomTab << '\n'
         << "snap=" << snapIndex << '\n'
         << "timeline_zoom=" << timelineZoom << '\n';
+    for (int i = 0; i < kFloatSlots; ++i) {
+        const std::string base = std::string("float_") + kFloatNames[i];
+        const FloatPlace& f = floats[i];
+        out << base << '=' << (f.floating ? 1 : 0) << '\n'
+            << base << "_x=" << f.x << '\n'
+            << base << "_y=" << f.y << '\n'
+            << base << "_w=" << f.w << '\n'
+            << base << "_h=" << f.h << '\n';
+    }
     return static_cast<bool>(out.flush());
 }
 

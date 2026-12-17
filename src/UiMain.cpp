@@ -294,6 +294,25 @@ int main() {
     panelState.collapsed = settings.bottomCollapsed;
     panelState.tab = settings.bottomTab == 1 ? aura::ui::BottomPanelState::Tab::PianoRoll
                                              : aura::ui::BottomPanelState::Tab::Mixer;
+    // Floating panels from the last run (their rect is clamped into the window when drawn).
+    {
+        using AS = aura::ui::AppSettings;
+        const auto toRect = [](const AS::FloatPlace& f) {
+            return aura::ui::RectPx{static_cast<float>(f.x), static_cast<float>(f.y),
+                                    static_cast<float>(f.w), static_cast<float>(f.h)};
+        };
+        for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
+            const AS::FloatPlace& f = settings.floats[AS::kFloatMixer + i];
+            auto& fl = panelState.floater(aura::ui::BottomPanelState::tabAt(i));
+            fl.rect = toRect(f);
+            fl.floating = f.floating;
+        }
+        panelState.keepDockedTabValid();
+        leftPanelState.floatRect = toRect(settings.floats[AS::kFloatLeft]);
+        leftPanelState.floating = settings.floats[AS::kFloatLeft].floating;
+        rightPanelState.floatRect = toRect(settings.floats[AS::kFloatRight]);
+        rightPanelState.floating = settings.floats[AS::kFloatRight].floating;
+    }
     rollState.snapIndex = static_cast<std::uint8_t>(settings.snapIndex);
     timelineState.pxPerBeat = static_cast<float>(settings.timelineZoom);
 
@@ -933,7 +952,10 @@ int main() {
 
         // Save the panel layout when it changes. Not while a grip is being dragged, so the
         // file is written once, when the drag ends.
-        if (!panelState.resizing && !leftPanelState.resizing && !rightPanelState.resizing) {
+        const bool floatDragging = panelState.anyFloatDrag() ||
+            leftPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None ||
+            rightPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None;
+        if (!panelState.resizing && !leftPanelState.resizing && !rightPanelState.resizing && !floatDragging) {
             aura::ui::AppSettings now = settings;
             now.leftWidth = static_cast<int>(std::lround(leftPanelState.customWidthPx));
             now.rightWidth = static_cast<int>(std::lround(rightPanelState.customWidthPx));
@@ -944,6 +966,24 @@ int main() {
             now.bottomTab = panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll ? 1 : 0;
             now.snapIndex = std::min<int>(rollState.snapIndex, 2);
             now.timelineZoom = static_cast<int>(std::lround(timelineState.pxPerBeat));
+            {
+                using AS = aura::ui::AppSettings;
+                const auto place = [](bool floating, aura::ui::RectPx r) {
+                    AS::FloatPlace f;
+                    f.floating = floating;
+                    f.x = static_cast<int>(std::lround(r.x));
+                    f.y = static_cast<int>(std::lround(r.y));
+                    f.w = static_cast<int>(std::lround(r.w));
+                    f.h = static_cast<int>(std::lround(r.h));
+                    return f;
+                };
+                for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
+                    const auto& fl = panelState.floater(aura::ui::BottomPanelState::tabAt(i));
+                    now.floats[AS::kFloatMixer + i] = place(fl.floating, fl.rect);
+                }
+                now.floats[AS::kFloatLeft] = place(leftPanelState.floating, leftPanelState.floatRect);
+                now.floats[AS::kFloatRight] = place(rightPanelState.floating, rightPanelState.floatRect);
+            }
             if (!(now == settings)) {
                 settings = now;
                 if (!settings.save(settingsPath))

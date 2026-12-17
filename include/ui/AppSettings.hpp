@@ -20,6 +20,16 @@ struct AppSettings {
     int snapIndex{1};     // piano roll snap: 0 = 1/4, 1 = 1/8, 2 = 1/16
     int timelineZoom{20}; // timeline zoom, in pixels per beat
 
+    // Floating panels: whether each one is out of its dock, and where it sits (pixels, w == 0: not
+    // placed yet). The window keeps a restored panel inside the window.
+    struct FloatPlace {
+        bool floating{false};
+        int x{0}, y{0}, w{0}, h{0};
+        bool operator==(const FloatPlace&) const = default;
+    };
+    enum FloatSlot { kFloatMixer = 0, kFloatRoll = 1, kFloatLeft = 2, kFloatRight = 3, kFloatSlots = 4 };
+    FloatPlace floats[kFloatSlots]{};
+
     bool operator==(const AppSettings&) const = default;
 
     // $XDG_CONFIG_HOME/aura/settings.conf, else ~/.config/aura/settings.conf.

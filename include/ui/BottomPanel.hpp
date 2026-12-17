@@ -43,6 +43,7 @@ struct BottomPanelState {
     Tab floatTop{Tab::PianoRoll};   // which floating panel is drawn on top (the last one clicked)
 
     // A docked tab button that is held down: dragging it away pops that tab out.
+    bool pressWasCollapsed{false};   // the panel was folded when the tab button went down (a drag-out puts that back)
     int pressedTab{-1};
     float pressX{0.0f};
     float pressY{0.0f};
@@ -75,8 +76,7 @@ struct BottomPanelState {
     }
     void popOut(Tab t) noexcept {
         floater(t).floating = true;
-        floatTop = t;
-        collapsed = false;
+        floatTop = t;   // `collapsed` is left alone: a folded panel stays folded when a tab pops out
         keepDockedTabValid();
     }
 };
