@@ -45,8 +45,8 @@ public:
 
     // Floating panel (same look and rules as the floating bottom panel)
     static constexpr float kFloatTitleH = 18.0f;
-    static constexpr float kFloatMinW = 160.0f;
-    static constexpr float kFloatMinH = 120.0f;
+    static constexpr float kFloatMinW = 240.0f;   // room for the browser's three tabs and a line of text
+    static constexpr float kFloatMinH = 220.0f;
     static constexpr float kFloatEdge = 6.0f;   // all four edges and corners resize (see FloatResize.hpp)
     static constexpr float kFloatBorder = 2.0f;
     static constexpr float kFloatPad = 2.0f;

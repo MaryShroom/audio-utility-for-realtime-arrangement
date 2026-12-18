@@ -63,7 +63,7 @@ public:
     static constexpr float kTabH = 20.0f;
     static constexpr float kRowH = 20.0f;
     static constexpr float kIndentPx = 12.0f;
-    static constexpr float kStatusH = 18.0f;
+    static constexpr float kStatusH = 32.0f;   // two lines: long messages wrap
     static constexpr float kScrollbarW = 5.0f;
     static constexpr float kDragStartPx = 6.0f;
     static constexpr float kRescanSec = 1.5f;

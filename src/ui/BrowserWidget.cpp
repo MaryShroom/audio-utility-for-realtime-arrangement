@@ -1,6 +1,7 @@
 #include "ui/BrowserWidget.hpp"
 
 #include "ui/PaintKit.hpp"
+#include "ui/TextWrap.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -14,6 +15,23 @@ namespace fs = std::filesystem;
 using namespace paintkit;
 
 namespace {
+
+// Text broken into lines that fit `maxW`, drawn from the top of `area`; centred in it if `centre`.
+void drawWrapped(const TextPainter& words, const FontAtlas& font, const std::string& text, RectPx area,
+                 const RectPx& clip, ColorRgb colour, bool centre, std::size_t maxLines) {
+    const float lineH = font.ascent() - font.descent();
+    const float pad = 6.0f;
+    const auto measure = [&](const std::string& t) { return font.measureTextWidth(t.c_str()); };
+    const std::vector<std::string> lines = wrapText(text, area.w - 2.0f * pad, maxLines, measure);
+    const float total = lineH * static_cast<float>(lines.size());
+    float y = centre ? std::floor(area.y + (area.h - total) * 0.5f) : area.y;
+    for (const std::string& l : lines) {
+        const float w = font.measureTextWidth(l.c_str());
+        const float x = centre ? std::floor(area.x + (area.w - w) * 0.5f) : area.x + pad;
+        words.text(l.c_str(), x, y, clip, colour);
+        y += lineH;
+    }
+}
 
 bool isWav(const fs::path& p) {
     std::string ext = p.extension().string();
@@ -219,14 +237,14 @@ void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAt
             }
 
             if (s.tab != BrowserState::Tab::Files) {
-                words.centred(s.tab == BrowserState::Tab::Clips ? "MIDI patterns will be listed here." : "Plugins will be listed here.",
-                              RectPx{body.x, body.y + kTabH, body.w, std::max(0.0f, body.h - kTabH)}, body, theme::kSoft);
+                drawWrapped(words, font, s.tab == BrowserState::Tab::Clips ? "MIDI patterns will be listed here." : "Plugins will be listed here.",
+                            RectPx{body.x, body.y + kTabH, body.w, std::max(0.0f, body.h - kTabH)}, body, theme::kSoft, true, 6);
                 return;
             }
 
             const RectPx list = listRect(body);
             if (s.rows.empty()) {
-                words.centred(s.root.empty() ? "No folder." : "No .wav files here.", list, body, theme::kSoft);
+                drawWrapped(words, font, s.root.empty() ? "No folder." : "No .wav files here.", list, body, theme::kSoft, true, 4);
             }
             const float first = std::floor(s.scrollY / kRowH);
             for (int i = std::max(0, static_cast<int>(first)); i < static_cast<int>(s.rows.size()); ++i) {
@@ -267,7 +285,10 @@ void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAt
                 const std::size_t cut = s.root.find_last_of("/\\");
                 line = s.root.empty() ? "" : (cut == std::string::npos ? s.root : s.root.substr(cut + 1)) + "/  -  drag a file onto a track";
             }
-            words.text(line.c_str(), st.x + 6.0f, st.y + (kStatusH - lineH) * 0.5f, body, s.status.empty() ? theme::kSoft : theme::kInk);
+            // Up to two lines; a longer message ends in "..". (The single line is centred in the strip.)
+            const float lineH2 = lineH * 2.0f;
+            drawWrapped(words, font, line, RectPx{st.x, st.y + std::max(0.0f, (kStatusH - lineH2) * 0.5f), st.w, lineH2},
+                        body, s.status.empty() ? theme::kSoft : theme::kInk, false, 2);
         });
 }
 
