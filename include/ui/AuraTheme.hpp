@@ -29,6 +29,8 @@ namespace aura::ui {
         inline constexpr ColorRgb kPaper {248.0f / 255.0f, 248.0f / 255.0f, 246.0f / 255.0f};
         inline constexpr ColorRgb kShade {120.0f / 255.0f, 120.0f / 255.0f, 118.0f / 255.0f};
         inline constexpr ColorRgb kLoud  {190.0f / 255.0f, 60.0f / 255.0f,  50.0f / 255.0f};
+        inline constexpr ColorRgb kSelTint  {232.0f / 255.0f, 232.0f / 255.0f, 227.0f / 255.0f};  // selected range
+        inline constexpr ColorRgb kLoopTint {217.0f / 255.0f, 217.0f / 255.0f, 209.0f / 255.0f};  // loop on
 
     } // namespace theme
 } // namespace aura::ui

@@ -456,6 +456,11 @@ void TimelineWidget::update(
 ) noexcept {
     // Clip editing works in frames; the screen is in pixels (s.pxPerBeat per beat).
     const double sr = sampleRate > 0 ? static_cast<double>(sampleRate) : 48000.0;
+
+    // Never shorter than 0.25 beat, and never shorter than the engine's minimum loop.
+    const double minRegion = std::max(kMinRegionBeats,
+                                      transport.framesToBeats(Transport::kMinLoopFrames, sr) + 0.001);
+
     const double framesPerBeat = sr * 60.0 / std::max(20.0, transport.bpm());
 
     // Zoom: Ctrl + wheel, Ctrl + / Ctrl - / Ctrl 0. The point under the mouse stays where it is
@@ -544,8 +549,8 @@ void TimelineWidget::update(
     // Keep the loop sane, then hand it to the audio side in frames (so a tempo change moves it
     // with the music).
     if (s.hasLoop) {
-        s.loopStartBeat = std::clamp(s.loopStartBeat, 0.0, static_cast<double>(kBeats) - kMinRegionBeats);
-        s.loopEndBeat = std::clamp(s.loopEndBeat, s.loopStartBeat + kMinRegionBeats, static_cast<double>(kBeats));
+        s.loopStartBeat = std::clamp(s.loopStartBeat, 0.0, static_cast<double>(kBeats) - minRegion);
+        s.loopEndBeat = std::clamp(s.loopEndBeat, s.loopStartBeat + minRegion, static_cast<double>(kBeats));
     }
     transport.setLoop(transport.beatsToFrames(s.loopStartBeat, sr), transport.beatsToFrames(s.loopEndBeat, sr),
                       s.hasLoop && s.loopOn);
@@ -694,16 +699,16 @@ void TimelineWidget::update(
             }
         } else if (pointInRect(g.ruler, m.x, m.y)) {
             const float startX = g.ruler.x + static_cast<float>(s.loopStartBeat * beatPx) - scrollXc;
-            const float endX = g.ruler.x + static_cast<float>(s.loopEndBeat * beatPx) - scrollXc;
-            if (m.ctrlHeld) {
-                s.drag = Drag::Ruler;                       // Ctrl: scrub the playhead
-            } else if (s.hasLoop && std::fabs(m.x - startX) <= kLoopEdgePx && std::fabs(m.x - startX) <= std::fabs(m.x - endX)) {
+            const float endX   = g.ruler.x + static_cast<float>(s.loopEndBeat   * beatPx) - scrollXc;
+            if (s.hasLoop && std::fabs(m.x - startX) <= kLoopEdgePx && std::fabs(m.x - startX) <= std::fabs(m.x - endX)) {
                 s.drag = Drag::LoopStart;
             } else if (s.hasLoop && std::fabs(m.x - endX) <= kLoopEdgePx) {
                 s.drag = Drag::LoopEnd;
-            } else {                                        // drag: select a range; click: move the playhead
-                s.drag = Drag::Region;
+            } else if (m.ctrlHeld) {
+                s.drag = Drag::Region;          // Ctrl+drag: select a range
                 s.regionFromRuler = true;
+            } else {
+                s.drag = Drag::Ruler;           // plain: scrub the playhead
             }
         } else if (pointInRect(g.vbar, m.x, m.y)) {
             const Thumb t = thumbFor(g.vbar.y, g.vbar.h, s.scrollY, g.maxScrollY, g.lanes.h, g.totalH);
@@ -864,18 +869,18 @@ void TimelineWidget::update(
                 const double b = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
                 double lo = std::min(s.regionAnchor, b);
                 double hi = std::max(s.regionAnchor, b);
-                if (hi - lo < kMinRegionBeats) {   // never shorter than the minimum
-                    if (b >= s.regionAnchor) hi = std::min(lo + kMinRegionBeats, static_cast<double>(kBeats)), lo = hi - kMinRegionBeats;
-                    else lo = std::max(hi - kMinRegionBeats, 0.0), hi = lo + kMinRegionBeats;
+                if (hi - lo < minRegion) {
+                    if (b >= s.regionAnchor) hi = std::min(lo + minRegion, static_cast<double>(kBeats)), lo = hi - minRegion;
+                    else lo = std::max(hi - minRegion, 0.0), hi = lo + minRegion;
                 }
                 s.hasSel = true;
                 s.selStartBeat = lo;
                 s.selEndBeat = hi;
             }
         } else if (s.drag == Drag::LoopStart) {
-            s.loopStartBeat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, s.loopEndBeat - kMinRegionBeats);
+            s.loopStartBeat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, s.loopEndBeat - minRegion);
         } else if (s.drag == Drag::LoopEnd) {
-            s.loopEndBeat = std::clamp(snapBeat(beatAtX(m.x)), s.loopStartBeat + kMinRegionBeats, static_cast<double>(kBeats));
+            s.loopEndBeat = std::clamp(snapBeat(beatAtX(m.x)), s.loopStartBeat + minRegion, static_cast<double>(kBeats));
         } else if (isClipDrag(s.drag) && s.dragSrcTrack >= 0 && s.dragSrcClip >= 0 && mixer != nullptr &&
                    static_cast<std::size_t>(s.dragSrcClip) < s.midiBefore.size() &&
                    static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
@@ -1295,7 +1300,7 @@ void TimelineWidget::update(
         const bool playing = transport.isPlaying();
         if (playing && !s.wasPlaying) s.followPaused = false;
         s.wasPlaying = playing;
-        if (s.drag == TimelineState::Drag::HScroll || (m.wheelX != 0.0f && !m.ctrlHeld && pointInRect(g.outer, m.x, m.y))) {
+        if (s.drag == TimelineState::Drag::HScroll || (m.wheelX != 0.0f && pointInRect(g.outer, m.x, m.y))) {
             if (playing) s.followPaused = true;
         }
         if (s.follow && playing && !s.followPaused && s.drag == TimelineState::Drag::None && !s.zoomSliderDrag) {
@@ -1415,12 +1420,12 @@ void TimelineWidget::render(
                 const auto beatToX = [&](double b) { return originX + static_cast<float>(b * static_cast<double>(beatPx)); };
                 if (state.hasSel) {
                     paint.fill(RectPx{beatToX(state.selStartBeat), view.y, static_cast<float>((state.selEndBeat - state.selStartBeat) * static_cast<double>(beatPx)), view.h},
-                               view, ColorRgb{0.91f, 0.91f, 0.89f});
+                               view, theme::kSelTint);
                 }
                 if (state.hasLoop) {
                     const float lx1 = beatToX(state.loopStartBeat);
                     const float lx2 = beatToX(state.loopEndBeat);
-                    if (state.loopOn) paint.fill(RectPx{lx1, view.y, lx2 - lx1, view.h}, view, ColorRgb{0.85f, 0.85f, 0.82f});
+                    if (state.loopOn) paint.fill(RectPx{lx1, view.y, lx2 - lx1, view.h}, view, theme::kLoopTint);
                     const ColorRgb edge = state.loopOn ? theme::kInk : theme::kSoft;
                     paint.fill(RectPx{lx1, view.y, 2.0f, view.h}, view, edge);
                     paint.fill(RectPx{lx2 - 2.0f, view.y, 2.0f, view.h}, view, edge);
@@ -1576,7 +1581,7 @@ void TimelineWidget::render(
                 const auto rulerX = [&](double b) { return ruler.x + static_cast<float>(b * static_cast<double>(beatPx)) - scrollX; };
                 if (state.hasSel) {
                     paint.fill(RectPx{rulerX(state.selStartBeat), ruler.y, static_cast<float>((state.selEndBeat - state.selStartBeat) * static_cast<double>(beatPx)), kRulerH},
-                               ruler, ColorRgb{0.91f, 0.91f, 0.89f});
+                               ruler, theme::kSelTint);
                 }
                 if (state.hasLoop) {   // a band along the bottom of the ruler: solid when on, outlined when off
                     const RectPx band{rulerX(state.loopStartBeat), ruler.y + kRulerH - 7.0f,

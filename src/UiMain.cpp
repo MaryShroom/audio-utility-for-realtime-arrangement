@@ -151,6 +151,9 @@ int main() {
     metronome.setEnabled(false);
 
     constexpr snd_pcm_uframes_t kPeriodFrames = 512;
+    static_assert(kPeriodFrames / Transport::kMinLoopFrames + 1 <= Transport::kMaxSegments,
+                  "period too long for the loop segment limit");
+
     AudioConfig cfg{};
     AudioEngine engine(cfg, kPeriodFrames);
 
