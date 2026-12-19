@@ -1,0 +1,77 @@
+#pragma once
+
+#include "ui/AuraTheme.hpp"
+#include "ui/Layout2D.hpp"
+#include "ui/QuadBatch.hpp"
+#include "ui/TextDraw.hpp"
+
+#include <SDL2/SDL.h>
+
+#include <vector>
+
+namespace aura::ui {
+
+// A second real OS window (its own title bar, movable to another monitor) that draws with its own
+// OpenGL context SHARING textures with the main window's, so the font and icon atlases are reused.
+//
+// Life cycle, all on the UI thread:
+//   open()         with the main window's GL context current (the normal state in the UI loop)
+//   handleEvent()  for each SDL event; UiWindow forwards the ones that belong to another window
+//   mouse()        what the widgets inside see (pixel coordinates, one-frame flags)
+//   endInput()     after the widgets have read mouse(): clears the one-frame flags
+//   beginFrame() / endFrame()   around drawing; they switch to this window's context and back
+// Vertex arrays are not shared between contexts, so the window owns its QuadBatch.
+class OsWindow {
+public:
+    OsWindow() = default;
+    ~OsWindow() noexcept { close(); }
+
+    OsWindow(const OsWindow&) = delete;
+    OsWindow& operator=(const OsWindow&) = delete;
+
+    bool open(const char* title, int x, int y, int width, int height) noexcept;
+    void close() noexcept;
+
+    [[nodiscard]] bool isOpen() const noexcept { return window_ != nullptr && glContext_ != nullptr; }
+    [[nodiscard]] Uint32 windowId() const noexcept { return window_ != nullptr ? SDL_GetWindowID(window_) : 0; }
+    [[nodiscard]] int drawableWidth() const noexcept { return drawableW_; }
+    [[nodiscard]] int drawableHeight() const noexcept { return drawableH_; }
+
+    // True once the user pressed the window's close button. The owner decides what closing means.
+    [[nodiscard]] bool closeRequested() const noexcept { return closeRequested_; }
+
+    // Returns true if the event belongs to this window (and was used).
+    bool handleEvent(const SDL_Event& ev) noexcept;
+
+    [[nodiscard]] const MouseInputState& mouse() const noexcept { return mouse_; }
+    void endInput() noexcept;
+    void pollModifiers() noexcept;   // Ctrl / Shift as they are now; call before the widgets read mouse()
+
+    // Draw with this window's context: clears to `clear`, sets the viewport. endFrame() swaps and
+    // makes the main window's context current again.
+    void beginFrame(ColorRgb clear) noexcept;
+    void endFrame() noexcept;
+
+    [[nodiscard]] QuadBatch& batch() noexcept { return batch_; }
+    [[nodiscard]] std::vector<GlyphQuadPx>& glyphScratch() noexcept { return glyphScratch_; }
+
+private:
+    void refreshDrawableSize() noexcept;
+    void setMouse(int logicalX, int logicalY) noexcept;
+
+    SDL_Window* window_{nullptr};
+    SDL_GLContext glContext_{nullptr};
+    SDL_Window* parentWindow_{nullptr};
+    SDL_GLContext parentContext_{nullptr};
+    int logicalW_{0};
+    int logicalH_{0};
+    int drawableW_{0};
+    int drawableH_{0};
+    bool closeRequested_{false};
+
+    MouseInputState mouse_{};
+    QuadBatch batch_{};
+    std::vector<GlyphQuadPx> glyphScratch_{};
+};
+
+} // namespace aura::ui

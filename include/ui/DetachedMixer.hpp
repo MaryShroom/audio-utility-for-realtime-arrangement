@@ -1,0 +1,37 @@
+#pragma once
+
+#include "ui/FontAtlas.hpp"
+#include "ui/MixerWidget.hpp"
+#include "ui/OsWindow.hpp"
+#include "ui/UiSnapshot.hpp"
+
+#include <SDL2/SDL.h>
+
+class AudioEngine;
+class Mixer;
+
+namespace aura::ui {
+
+// The MIXER tab in its own OS window. The whole window is the mixer: the same MixerWidget
+// update() and render() the docked tab uses, with its own MixerState (scroll, drag).
+class DetachedMixer {
+public:
+    bool open(int x, int y, int width, int height) noexcept;
+    void close() noexcept { window_.close(); state_ = MixerState{}; }
+
+    [[nodiscard]] bool isOpen() const noexcept { return window_.isOpen(); }
+    [[nodiscard]] bool closeRequested() const noexcept { return window_.closeRequested(); }
+    bool handleEvent(const SDL_Event& ev) noexcept { return window_.handleEvent(ev); }
+
+    // Once per frame, before the main window draws: faders, pans, M / S, scrolling.
+    void update(float dtSec, Mixer& mixer, AudioEngine& engine) noexcept;
+    // Once per frame, after the main window's frame was swapped.
+    void render(const UiSnapshot& snapshot, const FontAtlas& font) noexcept;
+
+private:
+    OsWindow window_{};
+    MixerState state_{};
+    MixerWidget widget_{};
+};
+
+} // namespace aura::ui

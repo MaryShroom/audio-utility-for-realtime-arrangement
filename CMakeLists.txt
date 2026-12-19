@@ -146,6 +146,8 @@ if(AURA_ENABLE_UI)
         src/ui/IconAtlas.cpp
         src/ui/UiRenderer.cpp
         src/ui/UiWindow.cpp
+        src/ui/OsWindow.cpp
+        src/ui/DetachedMixer.cpp
         src/ui/AppSettings.cpp
         src/ui/SettingsDropdown.cpp
         src/ui/PopupMenu.cpp

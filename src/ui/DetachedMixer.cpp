@@ -1,0 +1,64 @@
+#include "ui/DetachedMixer.hpp"
+
+#include "ui/AuraTheme.hpp"
+
+#include <SDL2/SDL.h>
+
+namespace aura::ui {
+
+namespace {
+
+// glEnable / glDisable / glScissor, found through SDL so the widgets can clip their content.
+struct ScissorProcs {
+    ScissorGuard::GlEnableFn enable{nullptr};
+    ScissorGuard::GlDisableFn disable{nullptr};
+    ScissorGuard::GlScissorFn scissor{nullptr};
+    bool tried{false};
+};
+
+void loadScissor(ScissorProcs& p) noexcept {
+    if (p.tried) return;
+    p.tried = true;
+    p.enable = reinterpret_cast<ScissorGuard::GlEnableFn>(SDL_GL_GetProcAddress("glEnable"));
+    p.disable = reinterpret_cast<ScissorGuard::GlDisableFn>(SDL_GL_GetProcAddress("glDisable"));
+    p.scissor = reinterpret_cast<ScissorGuard::GlScissorFn>(SDL_GL_GetProcAddress("glScissor"));
+    if (p.enable == nullptr || p.disable == nullptr || p.scissor == nullptr) {
+        p.enable = nullptr;
+        p.disable = nullptr;
+        p.scissor = nullptr;
+    }
+}
+
+} // namespace
+
+bool DetachedMixer::open(int x, int y, int width, int height) noexcept {
+    state_ = MixerState{};
+    return window_.open("AURA - Mixer", x, y, width, height);
+}
+
+void DetachedMixer::update(float dtSec, Mixer& mixer, AudioEngine& engine) noexcept {
+    if (!window_.isOpen()) return;
+    window_.pollModifiers();
+    const RectPx bounds{0.0f, 0.0f, static_cast<float>(window_.drawableWidth()), static_cast<float>(window_.drawableHeight())};
+    MixerWidget::update(state_, window_.mouse(), dtSec, bounds, mixer, engine);
+    window_.endInput();
+}
+
+void DetachedMixer::render(const UiSnapshot& snapshot, const FontAtlas& font) noexcept {
+    if (!window_.isOpen()) return;
+    static ScissorProcs procs;   // the function pointers are the same in every context
+    loadScissor(procs);
+
+    window_.beginFrame(theme::kPaper);
+    const int w = window_.drawableWidth();
+    const int h = window_.drawableHeight();
+    window_.batch().begin();
+    widget_.render(window_.batch(), snapshot, font, window_.glyphScratch(),
+                   RectPx{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)}, w, h,
+                   procs.enable, procs.disable, procs.scissor, state_.scrollPx,
+                   state_.drag == MixerState::Drag::HorizontalScrollbar);
+    window_.batch().flush();
+    window_.endFrame();
+}
+
+} // namespace aura::ui

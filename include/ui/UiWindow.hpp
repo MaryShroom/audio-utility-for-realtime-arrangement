@@ -6,6 +6,7 @@
 #include <string>
 
 struct SDL_Window;
+union SDL_Event;
 using SDL_GLContext = void*;
 
 namespace aura::ui {
@@ -52,6 +53,12 @@ public:
 
     void setTargetFps(std::uint32_t fps) noexcept { if (fps > 0) targetFps_ = fps; }
 
+    // Events that belong to another OS window (window id, mouse, wheel) are not main-window input:
+    // they go to this handler instead. Return value ignored; keys always count as main-window input,
+    // so shortcuts work whichever window has the focus.
+    using ExtraEventFn = void (*)(const SDL_Event&, void* user);
+    void setExtraEventHandler(ExtraEventFn fn, void* user) noexcept { extraEvent_ = fn; extraEventUser_ = user; }
+
     [[nodiscard]] const MouseInputState& mouseState() const noexcept { return mouse_; }
 
 private:
@@ -70,6 +77,8 @@ private:
     bool textInputOn_{false};
 
     MouseInputState mouse_{};
+    ExtraEventFn extraEvent_{nullptr};
+    void* extraEventUser_{nullptr};
 };
 
 } // namespace aura::ui

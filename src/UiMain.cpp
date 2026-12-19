@@ -13,6 +13,7 @@
 
 #include "ui/FloatResize.hpp"
 #include "ui/Layout2D.hpp"
+#include "ui/DetachedMixer.hpp"
 #include "ui/UiRenderer.hpp"
 #include "ui/UiSnapshot.hpp"
 #include "ui/UiWindow.hpp"
@@ -297,6 +298,15 @@ int main() {
     constexpr std::uint64_t kInputHoldMs = 350u;
 
     aura::ui::MixerState mixerState;
+
+    // The mixer in its own OS window (F4). While it is out, the docked bottom panel is folded so the
+    // mixer is not shown twice; mixerWindowBottomWasCollapsed puts the fold back when it returns.
+    // (Declared after `window`: it must be destroyed first.)
+    aura::ui::DetachedMixer detachedMixer;
+    bool mixerWindowBottomWasCollapsed = false;
+    window.setExtraEventHandler(
+        [](const SDL_Event& ev, void* user) { static_cast<aura::ui::DetachedMixer*>(user)->handleEvent(ev); },
+        &detachedMixer);
     aura::ui::TimelineState timelineState;
     UndoStack undoStack;
 
@@ -785,6 +795,29 @@ int main() {
         if (mouse.toggleBottomPressed && !bottomAutoFolded) toggleBottomPanel();
         if (mouse.toggleRightPressed && !rightAutoFolded) toggleSidePanel(rightPanelState);
 
+        // F4: the mixer in its own OS window, or back into the bottom panel.
+        if (mouse.toggleMixerWindowPressed && timelineState.renameTrack < 0) {
+            if (detachedMixer.isOpen()) {
+                detachedMixer.close();
+                panelState.collapsed = mixerWindowBottomWasCollapsed;
+            } else {
+                int wx = 0, wy = 0;
+                SDL_GetWindowPosition(SDL_GL_GetCurrentWindow(), &wx, &wy);
+                if (detachedMixer.open(wx + 60, wy + 120, 900, 300)) {
+                    mixerWindowBottomWasCollapsed = panelState.collapsed;
+                    panelState.dock(BTab::Mixer);
+                    panelState.collapsed = true;
+                } else {
+                    std::cerr << "Could not open the mixer window\n";
+                }
+            }
+        }
+        // Closing the mixer window with its own close button puts the mixer back.
+        if (detachedMixer.isOpen() && detachedMixer.closeRequested()) {
+            detachedMixer.close();
+            panelState.collapsed = mixerWindowBottomWasCollapsed;
+        }
+
         // Renaming a track: the text box owns the keyboard, so shortcuts (Delete, S, Ctrl+Z ...) are
         // switched off while it is open.
         if (timelineState.renameTrack >= 0) {
@@ -1214,7 +1247,7 @@ int main() {
             now.bottomHeight = static_cast<int>(std::lround(panelState.customHeightPx));
             now.leftCollapsed = leftPanelState.collapsed;
             now.rightCollapsed = rightPanelState.collapsed;
-            now.bottomCollapsed = panelState.collapsed;
+            now.bottomCollapsed = detachedMixer.isOpen() ? mixerWindowBottomWasCollapsed : panelState.collapsed;
             now.bottomTab = panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll ? 1 : 0;
             now.snapIndex = std::min<int>(rollState.snapIndex, 2);
             now.timelineZoom = static_cast<int>(std::lround(timelineState.pxPerBeat));
@@ -1285,6 +1318,8 @@ int main() {
             updateTabContent(panelState.tab, aura::ui::BottomPanel::contentRect(layout.mixer, false), mouse);
         }
 
+        detachedMixer.update(dtSec, mixer, engine);
+
         mouse.scrubbingTimeline = (timelineState.drag == aura::ui::TimelineState::Drag::Ruler);
 
         const float decayFactor = std::pow(0.02f, dtSec);
@@ -1323,6 +1358,7 @@ int main() {
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
                         &trackMenuState, trackMenuItems, &browserState);
         window.endFrame();
+        detachedMixer.render(snapshot, renderer.font());   // after the main swap; leaves the main context current
 
         const bool overVertHandle =
             (layout.resizeHandle.w > 0.0f) &&
