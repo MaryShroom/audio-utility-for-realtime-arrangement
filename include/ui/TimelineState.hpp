@@ -12,7 +12,8 @@ namespace aura::ui {
 
     // Things the timeline remembers between frames. main.cpp owns one of these.
     struct TimelineState {
-        enum class Drag : std::uint8_t { None, Ruler, VScroll, HScroll, ClipMove, ClipTrimStart, ClipTrimEnd, FadeIn, FadeOut };
+        enum class Drag : std::uint8_t { None, Ruler, VScroll, HScroll, ClipMove, ClipTrimStart, ClipTrimEnd, FadeIn, FadeOut,
+                          Region, LoopStart, LoopEnd };
 
         float pxPerBeat{20.0f};   // horizontal zoom: width of one beat in pixels
         float scrollX{0.0f};      // pixels scrolled to the right
@@ -40,6 +41,40 @@ namespace aura::ui {
         bool follow{false};        // scroll along with the playhead while playing
         bool followPaused{false};  // the user scrolled sideways while playing: leave the view alone until the next play
         bool wasPlaying{false};
+
+        // Loop region, in beats (the transport gets it in frames every frame). hasLoop: a region
+        // exists; loopOn: the playhead wraps at its end. Not saved with the project yet, no undo.
+        bool hasLoop{false};
+        bool loopOn{false};
+        double loopStartBeat{0.0};
+        double loopEndBeat{0.0};
+
+        // Selected time range (made by dragging in the ruler or on empty lane space). "Add loop"
+        // turns it into the loop region.
+        bool hasSel{false};
+        double selStartBeat{0.0};
+        double selEndBeat{0.0};
+        // While a region is being dragged out: where it started (snapped), where the mouse went
+        // down (pixels), whether it moved far enough to count as a drag, and whether it began in
+        // the ruler (a plain click there moves the playhead).
+        double regionAnchor{0.0};
+        float regionPressX{0.0f};
+        bool regionMoved{false};
+        bool regionFromRuler{false};
+        bool loopEdgeCursor{false};   // the mouse is over a loop edge in the ruler (left-right cursor)
+
+        // Set by a right-click on the ruler or on empty lane space ("open the region menu here").
+        // UiMain reads it and sets it back to false.
+        bool menuRegion{false};
+
+        void addLoopFromSelection() noexcept {
+            if (!hasSel) return;
+            loopStartBeat = selStartBeat;
+            loopEndBeat = selEndBeat;
+            hasLoop = true;
+            loopOn = true;
+            hasSel = false;
+        }
 
         // A file is being dragged over an audio lane (set by UiMain each frame): the lane and the
         // beat where it would land. dropTrack < 0: nothing to show.

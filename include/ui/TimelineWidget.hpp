@@ -62,6 +62,7 @@ public:
         RectPx snapLabel{};
         RectPx snap[kSnapChoices]{};
         RectPx follow{};
+        RectPx loop{};
         RectPx readout{};
     };
     [[nodiscard]] static TitleBar titleBar(RectPx bounds) noexcept;

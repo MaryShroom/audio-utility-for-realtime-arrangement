@@ -49,6 +49,55 @@ std::size_t Transport::advance(std::size_t frames) noexcept {
     }
 }
 
+std::size_t Transport::advanceSegments(std::size_t frames, Segment* out, std::size_t maxSegments) noexcept {
+    if (out == nullptr || maxSegments == 0) return 0;
+    std::uint64_t word = positionWord_.load(std::memory_order_acquire);
+    while (true) {
+        if (state_.load(std::memory_order_acquire) != TransportState::Playing) return 0;
+
+        const std::uint64_t loop = loopWord_.load(std::memory_order_acquire);
+        const std::uint64_t loopStart = loop >> 32;
+        const std::uint64_t loopEnd = loop & 0xFFFFFFFFu;
+        const bool looping = loopEnd >= loopStart + kMinLoopFrames;
+
+        std::uint64_t pos = word & kPosMask;
+        std::size_t remaining = frames;
+        std::size_t count = 0;
+        while (remaining > 0 && count < maxSegments) {
+            std::size_t take = remaining;
+            bool wrap = false;
+            if (looping && pos < loopEnd) {          // past the end already: just play on
+                const std::uint64_t room = loopEnd - pos;
+                if (room <= remaining) { take = static_cast<std::size_t>(room); wrap = true; }
+            }
+            out[count++] = Segment{static_cast<std::size_t>(pos), take};
+            remaining -= take;
+            pos = wrap ? loopStart : ((pos + take) & kPosMask);
+        }
+        // If maxSegments ran out, the rest of the block stays silent and time moves on from here.
+
+        const std::uint64_t next = (word & ~kPosMask) | pos;
+        if (positionWord_.compare_exchange_weak(word, next, std::memory_order_acq_rel, std::memory_order_acquire))
+            return count;
+        // seek()/stop() got in between: 'word' is the new value; start again from it.
+    }
+}
+
+void Transport::setLoop(std::size_t startFrame, std::size_t endFrame, bool enabled) noexcept {
+    constexpr std::size_t kMax32 = 0xFFFFFFFFu;
+    if (!enabled || endFrame > kMax32 || endFrame < startFrame + kMinLoopFrames) {
+        loopWord_.store(0, std::memory_order_release);
+        return;
+    }
+    loopWord_.store((static_cast<std::uint64_t>(startFrame) << 32) | static_cast<std::uint64_t>(endFrame),
+                    std::memory_order_release);
+}
+
+bool Transport::loopActive() const noexcept {
+    const std::uint64_t loop = loopWord_.load(std::memory_order_acquire);
+    return (loop & 0xFFFFFFFFu) != 0;
+}
+
 TransportState Transport::state() const noexcept {
     return state_.load(std::memory_order_acquire);
 }

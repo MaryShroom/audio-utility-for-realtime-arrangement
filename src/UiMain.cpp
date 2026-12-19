@@ -116,17 +116,25 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
     ctx->wasPlaying = true;
 
     const std::size_t n = std::min<std::size_t>(static_cast<std::size_t>(frames), ctx->scratchCap);
-    const std::size_t startFrame = ctx->transport->advance(n);
 
-    ctx->mixer->renderMaster(
-        startFrame,
-        n,
-        std::span<float>(ctx->scratchL, n),
-        std::span<float>(ctx->scratchR, n)
-    );
-    ctx->metronome->renderBlock(std::span<float>(ctx->clickScratch, n), *ctx->transport, startFrame, n);
-
-    for (std::size_t i = 0; i < n; ++i) {
+    // The block may be cut at the loop end into several pieces; each is rendered at its own
+    // timeline position into its own part of the scratch buffers.
+    Transport::Segment segs[Transport::kMaxSegments];
+    const std::size_t segCount = ctx->transport->advanceSegments(n, segs, Transport::kMaxSegments);
+    std::size_t offset = 0;
+    for (std::size_t s = 0; s < segCount; ++s) {
+        const std::size_t len = segs[s].frames;
+        ctx->mixer->renderMaster(
+            segs[s].start,
+            len,
+            std::span<float>(ctx->scratchL + offset, len),
+            std::span<float>(ctx->scratchR + offset, len)
+        );
+        ctx->metronome->renderBlock(std::span<float>(ctx->clickScratch + offset, len), *ctx->transport, segs[s].start, len);
+        offset += len;
+    }
+    // Pieces that did not fit (stopped meanwhile, or too many) stay silent.
+    for (std::size_t i = 0; i < offset; ++i) {
         const std::size_t base = i * ctx->channels;
         const float click = ctx->clickScratch[i];
         interleavedSamples[base] = ctx->scratchL[i] + click;
@@ -254,6 +262,9 @@ int main() {
     constexpr int kColourBase = 100;     // the colour submenu returns kColourBase + the colour number
     constexpr int kRemoveConfirm = 200;  // "Remove track" in the question
     constexpr int kRemoveCancel = 201;
+    // The region menu (right-click on the ruler or empty lane space) replaces the main list too.
+    bool trackMenuRegion = false;
+    constexpr int kAddLoop = 300, kLoopToggle = 301, kRemoveLoop = 302, kClearSel = 303;
 
 
     aura::ui::SnapshotBridge bridge;
@@ -476,7 +487,14 @@ int main() {
         if (!haveSelTrack) trackMenuConfirm = false;
         MenuItemArray menuItems{};
         std::size_t menuCount = 0;
-        if (trackMenuConfirm) {
+        if (trackMenuRegion) {
+            const aura::ui::TimelineState& ts = timelineState;
+            menuItems[0] = {"Add loop from selection", ts.hasSel, false, false, {}, false, kAddLoop};
+            menuItems[1] = {"Loop on", ts.hasLoop, ts.hasLoop && ts.loopOn, false, {}, false, kLoopToggle};
+            menuItems[2] = {"Remove loop", ts.hasLoop, false, false, {}, false, kRemoveLoop};
+            menuItems[3] = {"Clear selection", ts.hasSel, false, false, {}, true, kClearSel};
+            menuCount = 4;
+        } else if (trackMenuConfirm) {
             menuItems[0] = {"Can't be undone", false};
             menuItems[1] = {"Remove track", true, false, false, {}, false, kRemoveConfirm};
             menuItems[2] = {"Cancel", true, false, false, {}, false, kRemoveCancel};
@@ -547,6 +565,15 @@ int main() {
                 if (rollTarget.track == static_cast<int>(index)) rollTarget = RollTarget{};
             }
         };
+
+        if (trackMenuRegion) {
+            aura::ui::TimelineState& ts = timelineState;
+            if (trackChoice == kAddLoop) ts.addLoopFromSelection();
+            else if (trackChoice == kLoopToggle && ts.hasLoop) ts.loopOn = !ts.loopOn;
+            else if (trackChoice == kRemoveLoop) ts.hasLoop = ts.loopOn = false;
+            else if (trackChoice == kClearSel) ts.hasSel = false;
+            trackChoice = -1;   // none of the track menu's business
+        }
 
         bool removeNow = false;
         if (haveSelTrack && trackChoice >= kColourBase &&
@@ -626,7 +653,7 @@ int main() {
             // Undo commands point at tracks that may be gone.
             undoStack.clear();
         }
-        if (!trackMenuState.open) trackMenuConfirm = false;   // picked, cancelled or clicked away
+        if (!trackMenuState.open) trackMenuConfirm = trackMenuRegion = false;   // picked, cancelled or clicked away
         const bool menuBlocks = trackMenuWasOpen || trackMenuState.open ||
             (trackMenuHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
         trackMenuHoldsMouse = menuBlocks && rawMouse.leftDown;
@@ -962,9 +989,20 @@ int main() {
         // A right-click on a track name opens the track menu at the mouse.
         if (timelineState.menuTrack >= 0) {
             if (!settingsState.open) {
+                trackMenuRegion = false;
+                trackMenuConfirm = false;
                 aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
             }
             timelineState.menuTrack = -1;
+        }
+        // A right-click on the ruler or empty lane space opens the region menu.
+        if (timelineState.menuRegion) {
+            if (!settingsState.open) {
+                trackMenuRegion = true;
+                trackMenuConfirm = false;
+                aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
+            }
+            timelineState.menuRegion = false;
         }
 
         if (leftPanelState.floating) {

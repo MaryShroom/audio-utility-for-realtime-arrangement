@@ -31,6 +31,24 @@ public:
     // Called from the real-time audio thread; never allocates or locks.
     std::size_t advance(std::size_t frames) noexcept;
 
+    // One piece of an audio block that is contiguous on the timeline.
+    struct Segment {
+        std::size_t start{0};    // timeline frame where the piece begins
+        std::size_t frames{0};
+    };
+    static constexpr std::size_t kMaxSegments = 16;
+    static constexpr std::size_t kMinLoopFrames = 512;
+
+    // Like advance(), but wraps at the loop end (sample-accurate). The block comes back as
+    // 1..maxSegments pieces in playing order; the caller renders each at its own offset.
+    // Returns 0 when not playing. Real-time safe.
+    std::size_t advanceSegments(std::size_t frames, Segment* out, std::size_t maxSegments) noexcept;
+
+    // Loop region [start, end) in frames. Set from the UI thread. A region shorter than
+    // kMinLoopFrames, or one past 2^32 frames, turns the loop off.
+    void setLoop(std::size_t startFrame, std::size_t endFrame, bool enabled) noexcept;
+    [[nodiscard]] bool loopActive() const noexcept;
+
     [[nodiscard]] TransportState state() const noexcept;
     [[nodiscard]] std::size_t positionFrames() const noexcept;
     [[nodiscard]] bool isPlaying() const noexcept;
@@ -82,4 +100,8 @@ private:
     static constexpr std::uint64_t kPosMask = (std::uint64_t{1} << 48) - 1;
     std::atomic<std::uint64_t> positionWord_{0};
     void resetPosition(std::size_t frame) noexcept;
+
+    // Loop start (high 32 bits) and end (low 32 bits) in one word so the audio thread always
+    // reads a matching pair. end <= start means no loop.
+    std::atomic<std::uint64_t> loopWord_{0};
 };

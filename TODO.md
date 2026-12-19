@@ -129,6 +129,10 @@
 - [ ] **Timeline track controls (corner under track list)**
   - [x] Add `+ Track` button and menu (Add audio track, Add MIDI track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
   - [ ] Horizontal zoom slider next to it
+- [ ] **Loop region**
+  - [x] Drag in the ruler or on empty lane space to select a range; right-click there: Add loop / Loop on / Remove loop / Clear selection; LOOP button; drag the loop ends in the ruler
+  - [x] `Transport::advanceSegments`: sample-accurate wrap in the audio callback (offline export ignores the loop)
+  - [ ] Check by ear on a real device (no click at the wrap yet: no crossfade), keep the loop in the project file, undo for loop edits, auto-scroll while dragging a range
 - [ ] **Patterns and MIDI tracks**
   - [x] Split `MidiClip` into `MidiPattern` (notes) and clip instances (track, start, length, offset)
   - [x] MIDI track type (`MidiTrack`, `MidiPatternStore`), played through individual `PolySynth` (see "Per-track synths")

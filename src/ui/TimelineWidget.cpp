@@ -47,6 +47,9 @@ using Drag = TimelineState::Drag;
 // ---- Clip editing helpers ----
 constexpr float kTrimEdgePx = 5.0f;     // grab zone at each end of a clip
 constexpr float kMinTrimClipPx = 24.0f; // narrower clips can only be moved
+constexpr double kMinRegionBeats = 0.25; // the shortest selection / loop (the engine needs 512 frames)
+constexpr float kRegionDragPx = 4.0f;    // the mouse must move this far before a press becomes a region drag
+constexpr float kLoopEdgePx = 5.0f;      // grab zone at each end of the loop band in the ruler
 constexpr double kMinClipBeats = 0.25;   // the shortest a clip can be (a 16th note), whatever the snap
 
 bool isClipDrag(Drag d) noexcept {
@@ -521,8 +524,31 @@ void TimelineWidget::update(
             s.follow = !s.follow;
             s.followPaused = false;
         }
+        if (tb.loop.w > 0.0f && pointInRect(tb.loop, m.x, m.y)) {
+            if (s.hasLoop) {
+                s.loopOn = !s.loopOn;
+            } else if (s.hasSel) {
+                s.addLoopFromSelection();
+            } else {   // nothing selected: loop the bar the playhead is in
+                const double bpb = std::max(1.0, static_cast<double>(transport.beatsPerBar()));
+                const double playBeat = transport.framesToBeats(transport.positionFrames(), sr);
+                s.loopStartBeat = std::floor(playBeat / bpb) * bpb;
+                s.loopEndBeat = std::min(s.loopStartBeat + bpb, static_cast<double>(kBeats));
+                s.hasLoop = true;
+                s.loopOn = true;
+            }
+        }
     }
     s.snapIndex = std::clamp(s.snapIndex, 0, kSnapChoices - 1);
+
+    // Keep the loop sane, then hand it to the audio side in frames (so a tempo change moves it
+    // with the music).
+    if (s.hasLoop) {
+        s.loopStartBeat = std::clamp(s.loopStartBeat, 0.0, static_cast<double>(kBeats) - kMinRegionBeats);
+        s.loopEndBeat = std::clamp(s.loopEndBeat, s.loopStartBeat + kMinRegionBeats, static_cast<double>(kBeats));
+    }
+    transport.setLoop(transport.beatsToFrames(s.loopStartBeat, sr), transport.beatsToFrames(s.loopEndBeat, sr),
+                      s.hasLoop && s.loopOn);
 
     const float beatPx = s.pxPerBeat;
     const Geo g = computeGeo(bounds, trackCount, beatPx);
@@ -603,6 +629,35 @@ void TimelineWidget::update(
         }
     }
 
+    // Right-click on the ruler or on empty lane space: ask for the region menu.
+    if (m.rightPressed && s.drag == Drag::None) {
+        bool empty = pointInRect(g.ruler, m.x, m.y);
+        if (!empty && pointInRect(g.lanes, m.x, m.y)) {
+            empty = true;
+            const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
+            if (mixer != nullptr && row >= 0.0f && static_cast<std::size_t>(row) < editTracks &&
+                !isTrackRemoved(mixer, static_cast<std::size_t>(row))) {
+                const MixerTrack& tr = mixer->trackAt(static_cast<std::size_t>(row));
+                if (tr.isMidi()) {
+                    const double b = beatAtX(m.x);
+                    for (const MidiClipInstance& c : tr.midi->instances()) {
+                        if (b >= c.startBeat && b <= c.endBeat()) empty = false;
+                    }
+                } else {
+                    const double f = frameAtX(m.x);
+                    for (const AudioClip& c : tr.track->clips()) {
+                        if (f >= static_cast<double>(c.timelineStartFrame) && f <= static_cast<double>(c.timelineEndFrame())) empty = false;
+                    }
+                }
+            }
+        }
+        if (empty) {
+            s.menuRegion = true;
+            s.menuX = m.x;
+            s.menuY = m.y;
+        }
+    }
+
     // A click away from the track being renamed ends the edit (the click still does its normal job).
     if (m.leftPressed && s.renameTrack >= 0 && headRowAt() != s.renameTrack) s.renameCommit = true;
 
@@ -638,7 +693,18 @@ void TimelineWidget::update(
                 if (m.leftDoubleClicked && s.renameTrack != ti) s.renameRequest = ti;   // double-click on the name: rename
             }
         } else if (pointInRect(g.ruler, m.x, m.y)) {
-            s.drag = Drag::Ruler;
+            const float startX = g.ruler.x + static_cast<float>(s.loopStartBeat * beatPx) - scrollXc;
+            const float endX = g.ruler.x + static_cast<float>(s.loopEndBeat * beatPx) - scrollXc;
+            if (m.ctrlHeld) {
+                s.drag = Drag::Ruler;                       // Ctrl: scrub the playhead
+            } else if (s.hasLoop && std::fabs(m.x - startX) <= kLoopEdgePx && std::fabs(m.x - startX) <= std::fabs(m.x - endX)) {
+                s.drag = Drag::LoopStart;
+            } else if (s.hasLoop && std::fabs(m.x - endX) <= kLoopEdgePx) {
+                s.drag = Drag::LoopEnd;
+            } else {                                        // drag: select a range; click: move the playhead
+                s.drag = Drag::Region;
+                s.regionFromRuler = true;
+            }
         } else if (pointInRect(g.vbar, m.x, m.y)) {
             const Thumb t = thumbFor(g.vbar.y, g.vbar.h, s.scrollY, g.maxScrollY, g.lanes.h, g.totalH);
             const bool onHandle = m.y >= t.start && m.y <= t.start + t.len;
@@ -773,6 +839,18 @@ void TimelineWidget::update(
         }
     }
 
+    // A press on empty lane space (no clip, not a double-click) starts a region drag too.
+    if (m.leftPressed && s.drag == Drag::None && s.selClip < 0 && !m.leftDoubleClicked &&
+        pointInRect(g.lanes, m.x, m.y)) {
+        s.drag = Drag::Region;
+        s.regionFromRuler = false;
+    }
+    if (m.leftPressed && s.drag == Drag::Region) {
+        s.regionAnchor = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
+        s.regionPressX = m.x;
+        s.regionMoved = false;
+    }
+
     // Do what the drag says. (leftPressed is also checked, so a very quick click still counts.)
     const bool held = m.leftDown || m.leftPressed;
     if (held) {
@@ -780,6 +858,24 @@ void TimelineWidget::update(
             const float beat = (m.x - g.ruler.x + s.scrollX) / beatPx;
             const double clamped = std::clamp(static_cast<double>(beat), 0.0, static_cast<double>(kBeats) - 0.01);
             transport.seek(transport.beatsToFrames(clamped, static_cast<double>(sampleRate)));
+        } else if (s.drag == Drag::Region) {
+            if (std::fabs(m.x - s.regionPressX) >= kRegionDragPx) s.regionMoved = true;
+            if (s.regionMoved) {
+                const double b = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
+                double lo = std::min(s.regionAnchor, b);
+                double hi = std::max(s.regionAnchor, b);
+                if (hi - lo < kMinRegionBeats) {   // never shorter than the minimum
+                    if (b >= s.regionAnchor) hi = std::min(lo + kMinRegionBeats, static_cast<double>(kBeats)), lo = hi - kMinRegionBeats;
+                    else lo = std::max(hi - kMinRegionBeats, 0.0), hi = lo + kMinRegionBeats;
+                }
+                s.hasSel = true;
+                s.selStartBeat = lo;
+                s.selEndBeat = hi;
+            }
+        } else if (s.drag == Drag::LoopStart) {
+            s.loopStartBeat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, s.loopEndBeat - kMinRegionBeats);
+        } else if (s.drag == Drag::LoopEnd) {
+            s.loopEndBeat = std::clamp(snapBeat(beatAtX(m.x)), s.loopStartBeat + kMinRegionBeats, static_cast<double>(kBeats));
         } else if (isClipDrag(s.drag) && s.dragSrcTrack >= 0 && s.dragSrcClip >= 0 && mixer != nullptr &&
                    static_cast<std::size_t>(s.dragSrcClip) < s.midiBefore.size() &&
                    static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
@@ -942,6 +1038,16 @@ void TimelineWidget::update(
         s.dragLists.clear();
         s.dragChanged = false;
     }
+    // A press-and-release without moving: in the ruler it moves the playhead, in the lanes it
+    // clears the selected range.
+    if (!m.leftDown && s.drag == Drag::Region && !s.regionMoved) {
+        if (s.regionFromRuler) {
+            const double clamped = std::clamp(beatAtX(s.regionPressX), 0.0, static_cast<double>(kBeats) - 0.01);
+            transport.seek(transport.beatsToFrames(clamped, sr));
+        } else {
+            s.hasSel = false;
+        }
+    }
     if (!m.leftDown) s.drag = Drag::None;
 
     // Which audio clip is under the mouse (the fade handles show on it).
@@ -971,7 +1077,13 @@ void TimelineWidget::update(
     }
 
     // Resize cursor: over a clip's start or end (where a drag trims it), or while trimming.
-    s.trimCursor = (s.drag == Drag::ClipTrimStart || s.drag == Drag::ClipTrimEnd);
+    s.trimCursor = (s.drag == Drag::ClipTrimStart || s.drag == Drag::ClipTrimEnd ||
+                    s.drag == Drag::LoopStart || s.drag == Drag::LoopEnd);
+    if (s.drag == Drag::None && s.hasLoop && pointInRect(g.ruler, m.x, m.y) && !m.ctrlHeld) {
+        const float startX = g.ruler.x + static_cast<float>(s.loopStartBeat * beatPx) - scrollXc;
+        const float endX = g.ruler.x + static_cast<float>(s.loopEndBeat * beatPx) - scrollXc;
+        if (std::fabs(m.x - startX) <= kLoopEdgePx || std::fabs(m.x - endX) <= kLoopEdgePx) s.trimCursor = true;
+    }
     if (s.drag == Drag::None && editTracks > 0 && mixer != nullptr && pointInRect(g.lanes, m.x, m.y)) {
         const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
         const int ti = static_cast<int>(std::floor(row));
@@ -1273,6 +1385,12 @@ void TimelineWidget::render(
                     paint.outline(tb.follow, bounds, theme::kInk);
                     smallWords.centred("FOLLOW", tb.follow, bounds, state.follow ? theme::kPaper : theme::kInk);
                 }
+                if (tb.loop.w > 0.0f) {
+                    const bool on = state.hasLoop && state.loopOn;
+                    if (on) paint.fill(tb.loop, bounds, theme::kInk);
+                    paint.outline(tb.loop, bounds, state.hasLoop ? theme::kInk : theme::kSoft);
+                    smallWords.centred("LOOP", tb.loop, bounds, on ? theme::kPaper : (state.hasLoop ? theme::kInk : theme::kSoft));
+                }
                 if (tb.readout.w > 0.0f) {
                     const std::string zoomText = std::to_string(static_cast<int>(std::lround(beatPx))) + " px/beat";
                     smallWords.centred(zoomText.c_str(), tb.readout, bounds, theme::kSoft);
@@ -1291,6 +1409,21 @@ void TimelineWidget::render(
                     if (beatPx < 8.0f && beat % beatsPerBar != 0) continue;   // too dense: bar lines only
                     const float x = originX + static_cast<float>(beat) * beatPx;
                     fillHairlineV(paint, x, originY, g.totalH, view, (beat % beatsPerBar == 0) ? theme::kSoft : theme::kGrid);
+                }
+
+                // Selected range and loop region: tints behind the clips, edge lines for the loop.
+                const auto beatToX = [&](double b) { return originX + static_cast<float>(b * static_cast<double>(beatPx)); };
+                if (state.hasSel) {
+                    paint.fill(RectPx{beatToX(state.selStartBeat), view.y, static_cast<float>((state.selEndBeat - state.selStartBeat) * static_cast<double>(beatPx)), view.h},
+                               view, ColorRgb{0.91f, 0.91f, 0.89f});
+                }
+                if (state.hasLoop) {
+                    const float lx1 = beatToX(state.loopStartBeat);
+                    const float lx2 = beatToX(state.loopEndBeat);
+                    if (state.loopOn) paint.fill(RectPx{lx1, view.y, lx2 - lx1, view.h}, view, ColorRgb{0.85f, 0.85f, 0.82f});
+                    const ColorRgb edge = state.loopOn ? theme::kInk : theme::kSoft;
+                    paint.fill(RectPx{lx1, view.y, 2.0f, view.h}, view, edge);
+                    paint.fill(RectPx{lx2 - 2.0f, view.y, 2.0f, view.h}, view, edge);
                 }
 
                 for (std::size_t i = 0; i < tracks; ++i) {
@@ -1440,6 +1573,18 @@ void TimelineWidget::render(
             // 4. Ruler: bar lines, bar numbers, playhead marker
             {
                 const RectPx& ruler = g.ruler;
+                const auto rulerX = [&](double b) { return ruler.x + static_cast<float>(b * static_cast<double>(beatPx)) - scrollX; };
+                if (state.hasSel) {
+                    paint.fill(RectPx{rulerX(state.selStartBeat), ruler.y, static_cast<float>((state.selEndBeat - state.selStartBeat) * static_cast<double>(beatPx)), kRulerH},
+                               ruler, ColorRgb{0.91f, 0.91f, 0.89f});
+                }
+                if (state.hasLoop) {   // a band along the bottom of the ruler: solid when on, outlined when off
+                    const RectPx band{rulerX(state.loopStartBeat), ruler.y + kRulerH - 7.0f,
+                                      static_cast<float>((state.loopEndBeat - state.loopStartBeat) * static_cast<double>(beatPx)), 6.0f};
+                    if (state.loopOn) paint.fill(band, ruler, theme::kInk);
+                    else paint.outline(band, ruler, theme::kSoft);
+                }
+
                 // Zoomed out, only every 2nd / 4th / 8th ... bar gets a number.
                 int barStep = 1;
                 while (barStep < 64 && beatPx * static_cast<float>(beatsPerBar * barStep) < 36.0f) barStep *= 2;
@@ -1611,7 +1756,7 @@ double TimelineWidget::snapStepBeats(int index, double beatsPerBar) noexcept {
 TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
     TitleBar t;
     if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return t;
-    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSegW = 34.0f, kGap = 12.0f, kFollowW = 62.0f, kReadoutW = 84.0f;
+    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSegW = 34.0f, kGap = 12.0f, kFollowW = 62.0f, kLoopW = 48.0f, kReadoutW = 84.0f;
     const float y = bounds.y + 3.0f, h = kTitleH - 6.0f;
     const float right = bounds.x + bounds.w - kPad;   // nothing past here
     float x = bounds.x + kHeadW + kPad;
@@ -1626,6 +1771,9 @@ TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
     if (x + kFollowW > right) return t;
     t.follow = RectPx{x, y, kFollowW, h};
     x += kFollowW + kGap;
+    if (x + kLoopW > right) return t;
+    t.loop = RectPx{x, y, kLoopW, h};
+    x += kLoopW + kGap;
     if (x + kReadoutW > right) return t;
     t.readout = RectPx{x, y, kReadoutW, h};
     return t;
