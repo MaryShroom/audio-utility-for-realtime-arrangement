@@ -108,6 +108,10 @@ std::optional<int> getIntField(const JsonValue& obj, std::string_view key) noexc
     return static_cast<int>(*d);
 }
 
+// Beat positions from a file are kept within a sane range (a hand-edited 1e300 must not reach the UI).
+constexpr double kMaxBeatValue = 1.0e6;
+double clampBeats(double v) noexcept { return std::clamp(v, 0.0, kMaxBeatValue); }
+
 std::optional<std::string> getStringField(const JsonValue& obj, std::string_view key) {
     const JsonValue* v = obj.find(key);
     if (v == nullptr || !v->isString()) return std::nullopt;
@@ -210,6 +214,56 @@ JsonValue serializeAutomationLanes(const std::vector<AutomationLane>& lanes) {
     return JsonValue(std::move(arr));
 }
 
+JsonValue serializeMidiInstances(const std::vector<ProjectMidiInstance>& instances) {
+    JsonValue::Array arr;
+    arr.reserve(instances.size());
+    for (const auto& in : instances) {
+        JsonValue::Object obj;
+        obj.emplace("pattern", JsonValue(in.pattern));
+        obj.emplace("startBeat", JsonValue(in.startBeat));
+        obj.emplace("lengthBeats", JsonValue(in.lengthBeats));
+        obj.emplace("offsetBeats", JsonValue(in.offsetBeats));
+        arr.emplace_back(std::move(obj));
+    }
+    return JsonValue(std::move(arr));
+}
+
+JsonValue serializeNotes(const std::vector<ProjectMidiNote>& notes) {
+    JsonValue::Array arr;
+    arr.reserve(notes.size());
+    for (const auto& n : notes) {
+        JsonValue::Object obj;
+        obj.emplace("pitch", JsonValue(n.pitch));
+        obj.emplace("velocity", JsonValue(n.velocity));
+        obj.emplace("channel", JsonValue(n.channel));
+        obj.emplace("startBeat", JsonValue(n.startBeat));
+        obj.emplace("durationBeats", JsonValue(n.durationBeats));
+        arr.emplace_back(std::move(obj));
+    }
+    return JsonValue(std::move(arr));
+}
+
+JsonValue serializePatterns(const std::vector<ProjectMidiPattern>& patterns) {
+    JsonValue::Array arr;
+    arr.reserve(patterns.size());
+    for (const auto& p : patterns) {
+        JsonValue::Object obj;
+        obj.emplace("name", JsonValue(p.name));
+        obj.emplace("notes", serializeNotes(p.notes));
+        arr.emplace_back(std::move(obj));
+    }
+    return JsonValue(std::move(arr));
+}
+
+JsonValue serializeLoop(const ProjectLoopData& l) {
+    JsonValue::Object obj;
+    obj.emplace("has", JsonValue(l.has));
+    obj.emplace("on", JsonValue(l.on));
+    obj.emplace("startBeat", JsonValue(l.startBeat));
+    obj.emplace("endBeat", JsonValue(l.endBeat));
+    return JsonValue(std::move(obj));
+}
+
 JsonValue serializeTracks(const std::vector<ProjectTrack>& tracks) {
     JsonValue::Array arr;
     arr.reserve(tracks.size());
@@ -220,7 +274,10 @@ JsonValue serializeTracks(const std::vector<ProjectTrack>& tracks) {
         obj.emplace("pan", JsonValue(static_cast<double>(tr.pan)));
         obj.emplace("mute", JsonValue(tr.mute));
         obj.emplace("solo", JsonValue(tr.solo));
+        obj.emplace("kind", JsonValue(std::string(tr.isMidi ? "midi" : "audio")));
+        obj.emplace("colour", JsonValue(static_cast<int>(tr.colour)));
         obj.emplace("clips", serializeClips(tr.clips));
+        if (tr.isMidi) obj.emplace("midiInstances", serializeMidiInstances(tr.midiInstances));
         obj.emplace("automationLanes", serializeAutomationLanes(tr.automationLanes));
         obj.emplace("sends", serializeSends(tr.sends));
 
@@ -257,21 +314,25 @@ JsonValue serializeMidiClips(const std::vector<ProjectMidiClip>& midiClips) {
 
 } // namespace
 
-ProjectSaveResult saveProjectToFile(const ProjectSession& session, const std::string& filePath) {
-    if (filePath.empty())
-        return ProjectSaveResult{.ok = false, .error = "Project file path is empty"};
-
+std::string projectToJson(const ProjectSession& session) {
     JsonValue::Object root;
     root.emplace("formatVersion", JsonValue(session.formatVersion));
     root.emplace("projectName", JsonValue(session.projectName));
     root.emplace("transport", serializeTransport(session.transport));
     root.emplace("audioSources", serializeAudioSources(session.audioSources));
     root.emplace("tracks", serializeTracks(session.tracks));
+    root.emplace("patterns", serializePatterns(session.patterns));
+    root.emplace("loop", serializeLoop(session.loop));
     root.emplace("midiClips", serializeMidiClips(session.midiClips));
     root.emplace("returnBuses", serializeReturnBuses(session.returnBuses));
+    return stringifyJson(JsonValue(std::move(root)), 2);
+}
 
-    const std::string jsonText = stringifyJson(JsonValue(std::move(root)), 2);
-    if (!writeAllBytesAtomic(fs::path(filePath), jsonText))
+ProjectSaveResult saveProjectToFile(const ProjectSession& session, const std::string& filePath) {
+    if (filePath.empty())
+        return ProjectSaveResult{.ok = false, .error = "Project file path is empty"};
+
+    if (!writeAllBytesAtomic(fs::path(filePath), projectToJson(session)))
         return ProjectSaveResult{.ok = false, .error = "Failed to write project file atomically"};
 
     return ProjectSaveResult{.ok = true, .error = {}};
@@ -279,7 +340,8 @@ ProjectSaveResult saveProjectToFile(const ProjectSession& session, const std::st
 
 ProjectLoadResult loadProjectFromFile(
     const std::string& filePath,
-    std::optional<unsigned int> overrideSampleRate
+    std::optional<unsigned int> overrideSampleRate,
+    const AudioSourceLoader& loader
 ) {
     const fs::path projectPath(filePath);
     std::string rawJson;
@@ -300,7 +362,7 @@ ProjectLoadResult loadProjectFromFile(
     ProjectSession out;
 
     if (const auto ver = getIntField(root, "formatVersion")) {
-        if (*ver <= 0 || *ver > 1) {
+        if (*ver <= 0 || *ver > ProjectSession::kFormatVersion) {
             return ProjectLoadResult{
                 .session = std::nullopt,
                 .error = "Unsupported project formatVersion: " + std::to_string(*ver)
@@ -345,26 +407,37 @@ ProjectLoadResult loadProjectFromFile(
             }
 
             const fs::path resolved = resolveWavPath(projectPath, *wavPath);
-            AudioClipData decoded;
-            try {
-                decoded = AudioClipData::loadFromWavFile(
-                    resolved.string(),
-                    std::optional<std::uint32_t>{static_cast<std::uint32_t>(targetSampleRate)}
-                );
-            } catch (const std::exception& ex) {
-                return ProjectLoadResult{
-                    .session = std::nullopt,
-                    .error = "Failed to load WAV audio source '" + resolved.string() + "': " + ex.what()
-                };
+            std::shared_ptr<const AudioClipData> sharedData;
+            if (loader) {
+                std::string why;
+                sharedData = loader(resolved.string(), targetSampleRate, why);
+                if (!sharedData) {
+                    return ProjectLoadResult{
+                        .session = std::nullopt,
+                        .error = why.empty() ? "Failed to load WAV audio source: " + resolved.string() : why
+                    };
+                }
+            } else {
+                AudioClipData decoded;
+                try {
+                    decoded = AudioClipData::loadFromWavFile(
+                        resolved.string(),
+                        std::optional<std::uint32_t>{static_cast<std::uint32_t>(targetSampleRate)}
+                    );
+                } catch (const std::exception& ex) {
+                    return ProjectLoadResult{
+                        .session = std::nullopt,
+                        .error = "Failed to load WAV audio source '" + resolved.string() + "': " + ex.what()
+                    };
+                }
+                if (decoded.empty()) {
+                    return ProjectLoadResult{
+                        .session = std::nullopt,
+                        .error = "Failed to load WAV audio source: " + resolved.string()
+                    };
+                }
+                sharedData = std::make_shared<const AudioClipData>(std::move(decoded));
             }
-            if (decoded.empty()) {
-                return ProjectLoadResult{
-                    .session = std::nullopt,
-                    .error = "Failed to load WAV audio source: " + resolved.string()
-                };
-            }
-
-            auto sharedData = std::make_shared<const AudioClipData>(std::move(decoded));
             loadedSources[*id] = sharedData;
             out.audioSources.push_back(ProjectAudioSource{
                 .id = *id,
@@ -386,6 +459,20 @@ ProjectLoadResult loadProjectFromFile(
                 track.pan = std::clamp(static_cast<float>(*pan), -1.0f, 1.0f);
             if (const auto mute = getBoolField(trVal, "mute")) track.mute = *mute;
             if (const auto solo = getBoolField(trVal, "solo")) track.solo = *solo;
+            if (const auto kind = getStringField(trVal, "kind")) track.isMidi = (*kind == "midi");
+            if (const auto col = getIntField(trVal, "colour")) track.colour = static_cast<std::uint8_t>(std::clamp(*col, 0, 255));
+
+            if (const JsonValue* instArr = getField(trVal, "midiInstances"); instArr && instArr->isArray()) {
+                for (const JsonValue& iVal : *instArr->asArray()) {
+                    if (!iVal.isObject()) continue;
+                    ProjectMidiInstance in;
+                    in.pattern = getSizeTField(iVal, "pattern").value_or(0);
+                    in.startBeat = clampBeats(getNumberField(iVal, "startBeat").value_or(0.0));
+                    in.lengthBeats = clampBeats(getNumberField(iVal, "lengthBeats").value_or(4.0));
+                    in.offsetBeats = clampBeats(getNumberField(iVal, "offsetBeats").value_or(0.0));
+                    track.midiInstances.push_back(in);
+                }
+            }
 
             if (const JsonValue* clipsArr = getField(trVal, "clips"); clipsArr && clipsArr->isArray()) {
                 for (const JsonValue& cVal : *clipsArr->asArray()) {
@@ -480,6 +567,36 @@ ProjectLoadResult loadProjectFromFile(
 
             out.midiClips.push_back(std::move(mc));
         }
+    }
+
+    if (const JsonValue* patArr = getField(root, "patterns"); patArr && patArr->isArray()) {
+        for (const JsonValue& pVal : *patArr->asArray()) {
+            if (!pVal.isObject()) continue;
+
+            ProjectMidiPattern pat;
+            pat.name = getStringField(pVal, "name").value_or("Pattern");
+            if (const JsonValue* notesArr = getField(pVal, "notes"); notesArr && notesArr->isArray()) {
+                for (const JsonValue& nVal : *notesArr->asArray()) {
+                    if (!nVal.isObject()) continue;
+
+                    ProjectMidiNote note;
+                    note.pitch = std::clamp(getIntField(nVal, "pitch").value_or(60), 0, 127);
+                    note.velocity = std::clamp(getIntField(nVal, "velocity").value_or(100), 0, 127);
+                    note.channel = std::clamp(getIntField(nVal, "channel").value_or(0), 0, 15);
+                    note.startBeat = clampBeats(getNumberField(nVal, "startBeat").value_or(0.0));
+                    note.durationBeats = clampBeats(getNumberField(nVal, "durationBeats").value_or(1.0));
+                    pat.notes.push_back(note);
+                }
+            }
+            out.patterns.push_back(std::move(pat));
+        }
+    }
+
+    if (const JsonValue* lObj = getField(root, "loop"); lObj && lObj->isObject()) {
+        out.loop.has = getBoolField(*lObj, "has").value_or(false);
+        out.loop.on = getBoolField(*lObj, "on").value_or(false);
+        out.loop.startBeat = clampBeats(getNumberField(*lObj, "startBeat").value_or(0.0));
+        out.loop.endBeat = clampBeats(getNumberField(*lObj, "endBeat").value_or(0.0));
     }
 
     if (const JsonValue* busesArr = getField(root, "returnBuses"); busesArr && busesArr->isArray()) {

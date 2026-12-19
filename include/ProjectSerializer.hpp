@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -49,12 +50,23 @@ struct ProjectAudioClip {
     FadeCurve fadeCurve{FadeCurve::Cosine};
 };
 
+// One MIDI clip on a track. `pattern` is an index into ProjectSession::patterns.
+struct ProjectMidiInstance {
+    std::size_t pattern{0};
+    double startBeat{0.0};
+    double lengthBeats{4.0};
+    double offsetBeats{0.0};
+};
+
 struct ProjectTrack {
     std::string name;
     float gain{1.0f};
     float pan{0.0f};
     bool mute{false};
     bool solo{false};
+    bool isMidi{false};          // format 2
+    std::uint8_t colour{0};      // format 2: palette index, 0 = none
+    std::vector<ProjectMidiInstance> midiInstances;   // format 2, MIDI tracks only
     std::vector<ProjectAudioClip> clips;
     std::vector<AutomationLane> automationLanes;
     std::vector<ProjectSendSlot> sends;
@@ -68,6 +80,20 @@ struct ProjectMidiNote {
     double durationBeats{1.0};
 };
 
+// The notes of one pattern (format 2). Clips on MIDI tracks point at these.
+struct ProjectMidiPattern {
+    std::string name;
+    std::vector<ProjectMidiNote> notes;
+};
+
+// Loop region in beats (format 2).
+struct ProjectLoopData {
+    bool has{false};
+    bool on{false};
+    double startBeat{0.0};
+    double endBeat{0.0};
+};
+
 struct ProjectMidiClip {
     std::string name;
     double startBeat{0.0};
@@ -76,12 +102,15 @@ struct ProjectMidiClip {
 };
 
 struct ProjectSession {
-    int formatVersion{1};
+    static constexpr int kFormatVersion = 2;   // 1 files (no MIDI tracks, colours or loop) still load
+    int formatVersion{kFormatVersion};
     std::string projectName{"Untitled Project"};
     ProjectTransportData transport;
     std::vector<ProjectAudioSource> audioSources;
     std::vector<ProjectTrack> tracks;
-    std::vector<ProjectMidiClip> midiClips;
+    std::vector<ProjectMidiClip> midiClips;       // format 1 only; format 2 uses patterns + track instances
+    std::vector<ProjectMidiPattern> patterns;     // format 2
+    ProjectLoopData loop;                         // format 2
     std::vector<ProjectReturnBus> returnBuses;
 
     [[nodiscard]] std::shared_ptr<const AudioClipData> findAudioSource(const std::string& sourceId) const noexcept {
@@ -106,6 +135,14 @@ struct ProjectLoadResult {
     [[nodiscard]] explicit operator bool() const noexcept { return session.has_value(); }
 };
 
+// Decodes one WAV for the loader. `path` is already resolved against the project folder. On failure
+// return null and put a message for the user in `error`. Lets the app reuse samples it has loaded.
+using AudioSourceLoader = std::function<std::shared_ptr<const AudioClipData>(
+    const std::string& path, unsigned int sampleRate, std::string& error)>;
+
+// The project as JSON text (what saveProjectToFile writes). Also handy to tell if anything changed.
+[[nodiscard]] std::string projectToJson(const ProjectSession& session);
+
 [[nodiscard]] ProjectSaveResult saveProjectToFile(
     const ProjectSession& session,
     const std::string& filePath
@@ -113,5 +150,6 @@ struct ProjectLoadResult {
 
 [[nodiscard]] ProjectLoadResult loadProjectFromFile(
     const std::string& filePath,
-    std::optional<unsigned int> overrideSampleRate = std::nullopt
+    std::optional<unsigned int> overrideSampleRate = std::nullopt,
+    const AudioSourceLoader& loader = {}
 );

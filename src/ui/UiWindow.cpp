@@ -83,6 +83,10 @@ std::string UiWindow::clipboardText() const {
     return out;
 }
 
+void UiWindow::setTitle(const std::string& title) const noexcept {
+    if (window_ != nullptr) SDL_SetWindowTitle(window_, title.c_str());
+}
+
 void UiWindow::setClipboardText(const std::string& text) const noexcept {
     SDL_SetClipboardText(text.c_str());
 }
@@ -110,6 +114,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.toggleBottomPressed = false;
     mouse_.toggleRightPressed = false;
     mouse_.undoPressed = false;
+    mouse_.savePressed = false;
     mouse_.redoPressed = false;
     mouse_.splitPressed = false;
     mouse_.duplicatePressed = false;
@@ -223,6 +228,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                                 else mouse_.undoPressed = true;           // Ctrl+Z
                             }
                             if (ev.key.keysym.sym == SDLK_y) mouse_.redoPressed = true;        // Ctrl+Y
+                            if (ev.key.keysym.sym == SDLK_s && !shift) mouse_.savePressed = true;   // Ctrl+S
                             if (ev.key.keysym.sym == SDLK_d) {
                                 if (shift) mouse_.duplicateSharedPressed = true;   // Ctrl+Shift+D
                                 else mouse_.duplicatePressed = true;               // Ctrl+D

@@ -47,6 +47,9 @@ public:
     [[nodiscard]] std::string clipboardText() const;
     void setClipboardText(const std::string& text) const noexcept;
 
+    // The text in the window's title bar.
+    void setTitle(const std::string& title) const noexcept;
+
     void setTargetFps(std::uint32_t fps) noexcept { if (fps > 0) targetFps_ = fps; }
 
     [[nodiscard]] const MouseInputState& mouseState() const noexcept { return mouse_; }

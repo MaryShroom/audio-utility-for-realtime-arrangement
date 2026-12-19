@@ -46,6 +46,10 @@ struct BrowserState {
     std::string dropPath;
     float dropX{0.0f}, dropY{0.0f};
 
+    // Set for one frame when a project file (.aura) is double-clicked: UiMain opens it.
+    bool openReady{false};
+    std::string openPath;
+
     // A short message under the list ("Not a 48 kHz file", ...).
     std::string status;
     float statusSec{0.0f};

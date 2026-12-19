@@ -183,8 +183,14 @@
 
 - [ ] **Automation lanes**
   - [ ] Show / edit `AutomationLane` breakpoints under a track (volume, pan)
-- [ ] **Project save / load**
-  - [ ] Save / Open / Save As (`Ctrl+S`, `Ctrl+O`) through `ProjectSerializer`
+- [ ] **Project save / load** *(built, not yet tried in the real app: tick after testing)*
+  - [ ] Save with `Ctrl+S`: `untitled.aura` in the browser's folder the first time (never over an existing file), then the same file. Format 2 keeps tracks, audio and MIDI clips, patterns, colours, gain / pan / mute / solo, sends, return buses, tempo, time signature and the loop. Format 1 files still open.
+  - [ ] Open: double-click a `.aura` file in the browser FILES tab. Asks once (same double-click again) when there are unsaved changes. A bad file, a missing WAV or a WAV of another sample rate leaves the current project untouched.
+  - [ ] Save As (needs a text prompt), `Ctrl+O`, open recent, reopen the last project on start
+  - [ ] Warn about unsaved changes on quit; show the unsaved state in the window title
+  - [ ] Open with a missing WAV: offer to skip that clip instead of refusing the whole project
+  - [ ] The pattern store only grows: opening several projects in one run fills the 256 slots (free unused patterns)
+  - [ ] Not saved yet: automation lanes, hosted CLAP plugins, per-track synth settings, zoom / scroll, playhead
 - [ ] **Recording**
   - [ ] Wire the record-arm button and a record transport button to `AudioRecorder`
 - [ ] **Export**

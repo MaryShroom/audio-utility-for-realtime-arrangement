@@ -39,6 +39,12 @@ bool isWav(const fs::path& p) {
     return ext == ".wav";
 }
 
+bool isProject(const fs::path& p) {
+    std::string ext = p.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
+    return ext == ".aura";
+}
+
 bool lessNoCase(const std::string& a, const std::string& b) {
     const std::size_t n = std::min(a.size(), b.size());
     for (std::size_t i = 0; i < n; ++i) {
@@ -63,7 +69,7 @@ void scanDir(const BrowserState& s, const fs::path& dir, int depth, std::vector<
         std::error_code e2;
         if (it->is_directory(e2) && !e2) {
             dirs.push_back(BrowserRow{name, it->path().string(), true, depth, 0});
-        } else if (it->is_regular_file(e2) && !e2 && isWav(it->path())) {
+        } else if (it->is_regular_file(e2) && !e2 && (isWav(it->path()) || isProject(it->path()))) {
             const std::uintmax_t sz = it->file_size(e2);
             files.push_back(BrowserRow{name, it->path().string(), false, depth, e2 ? 0 : sz});
         }
@@ -198,8 +204,15 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
             const int row = static_cast<int>(std::floor(rel / kRowH));
             if (row >= 0 && row < static_cast<int>(s.rows.size())) {
                 const BrowserRow& r = s.rows[static_cast<std::size_t>(row)];
+                const bool wasSelected = (s.selected == row);
                 s.selected = row;
-                if (r.isDir) {
+                if (!r.isDir && isProject(r.path)) {
+                    // A project file: double-click opens it (the second click must be on the same row).
+                    if (wasSelected && mouse.leftDoubleClicked) {
+                        s.openReady = true;
+                        s.openPath = r.path;
+                    }
+                } else if (r.isDir) {
                     const auto it = std::find(s.expanded.begin(), s.expanded.end(), r.path);
                     if (it == s.expanded.end()) s.expanded.push_back(r.path);
                     else s.expanded.erase(it);
@@ -244,7 +257,7 @@ void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAt
 
             const RectPx list = listRect(body);
             if (s.rows.empty()) {
-                drawWrapped(words, font, s.root.empty() ? "No folder." : "No .wav files here.", list, body, theme::kSoft, true, 4);
+                drawWrapped(words, font, s.root.empty() ? "No folder." : "No .wav or .aura files here.", list, body, theme::kSoft, true, 4);
             }
             const float first = std::floor(s.scrollY / kRowH);
             for (int i = std::max(0, static_cast<int>(first)); i < static_cast<int>(s.rows.size()); ++i) {
@@ -283,7 +296,7 @@ void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAt
             std::string line = s.status;
             if (line.empty()) {
                 const std::size_t cut = s.root.find_last_of("/\\");
-                line = s.root.empty() ? "" : (cut == std::string::npos ? s.root : s.root.substr(cut + 1)) + "/  -  drag a file onto a track";
+                line = s.root.empty() ? "" : (cut == std::string::npos ? s.root : s.root.substr(cut + 1)) + "/  -  drag a .wav onto a track, double-click a .aura to open";
             }
             // Up to two lines; a longer message ends in "..". (The single line is centred in the strip.)
             const float lineH2 = lineH * 2.0f;

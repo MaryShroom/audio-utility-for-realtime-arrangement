@@ -8,6 +8,7 @@
 #include "Metronome.hpp"
 #include "UndoStack.hpp"
 #include "ClipCommands.hpp"
+#include "ProjectIO.hpp"
 #include "TrackCommands.hpp"
 
 #include "ui/FloatResize.hpp"
@@ -161,6 +162,9 @@ int main() {
     transport.setBpm(120.0);
     transport.setTimeSignature(4, 4);
 
+    // Every WAV loaded this session (clips point into it, so it must outlive the mixer's use).
+    AudioPool audioPool;
+
     Mixer mixer;
     mixer.prepare(kPeriodFrames, static_cast<double>(engine.sampleRate()));
     MixerTrack& track1 = mixer.addTrack("Here lies the name");
@@ -173,29 +177,24 @@ int main() {
     std::vector<float> scratchL(kPeriodFrames, 0.0f);
     std::vector<float> scratchR(kPeriodFrames, 0.0f);
 
-    const AudioClipData clipDataA = loadClipOrEmpty("test_a.wav");
-    if (clipDataA.empty()) {
-        std::cerr << "Failed to load test_a.wav or file is empty\n";
-    } else {
-        track1.track->addClip(AudioClip{
-            .data = &clipDataA,
+    // The demo clips (kept in the pool so Save can write their path).
+    const auto addDemoClip = [&audioPool](MixerTrack& track, const char* file) {
+        AudioClipData data = loadClipOrEmpty(file);
+        if (data.empty()) {
+            std::cerr << "Failed to load " << file << " or file is empty\n";
+            return;
+        }
+        const auto shared = std::make_shared<const AudioClipData>(std::move(data));
+        audioPool.adopt(file, shared);
+        track.track->addClip(AudioClip{
+            .data = shared.get(),
             .timelineStartFrame = 0,
             .sourceOffsetFrame = 0,
-            .lengthFrames = clipDataA.frameCount()
+            .lengthFrames = shared->frameCount()
         });
-    }
-
-    const AudioClipData clipDataB = loadClipOrEmpty("test_b.wav");
-    if (clipDataB.empty()) {
-        std::cerr << "Failed to load test_b.wav or file is empty\n";
-    } else {
-        track2.track->addClip(AudioClip{
-            .data = &clipDataB,
-            .timelineStartFrame = 0,
-            .sourceOffsetFrame = 0,
-            .lengthFrames = clipDataB.frameCount()
-        });
-    }
+    };
+    addDemoClip(track1, "test_a.wav");
+    addDemoClip(track2, "test_b.wav");
 
     metronome.prepare(static_cast<double>(engine.sampleRate()));
     std::vector<float> clickScratch(kPeriodFrames, 0.0f);
@@ -342,9 +341,29 @@ int main() {
         browserState.root = std::filesystem::current_path(ec).string();
         if (ec) browserState.root.clear();
     }
-    std::vector<std::pair<std::string, std::unique_ptr<AudioClipData>>> browserClips;
-    constexpr std::size_t kMaxBrowserClips = 64;
-    constexpr std::uintmax_t kMaxDropBytes = 256ull * 1024 * 1024;
+
+    // The project file: where Ctrl+S writes (empty = not saved yet), its name, and what the project
+    // looked like at the last save / open (to tell whether opening another one would lose work).
+    std::string projectPath;
+    std::string projectName = "Untitled";
+    std::string savedJson;
+    std::string pendingOpen;     // a project the user asked to open while there were unsaved changes
+    float pendingOpenSec = 0.0f;
+    const auto projectDir = [&]() -> std::string {
+        return projectPath.empty() ? browserState.root : std::filesystem::path(projectPath).parent_path().string();
+    };
+    const auto captureNow = [&](std::size_t* skipped = nullptr) {
+        const ProjectLoopData loop{timelineState.hasLoop, timelineState.loopOn,
+                                   timelineState.loopStartBeat, timelineState.loopEndBeat};
+        return captureProject(mixer, patternStore, transport, audioPool, engine.sampleRate(), loop,
+                              projectName, projectDir(), skipped);
+    };
+    const auto showProjectTitle = [&]() {
+        const std::string label = projectPath.empty() ? "untitled" : std::filesystem::path(projectPath).filename().string();
+        window.setTitle(label + " - AURA v" + std::string(aura::versionString()));
+    };
+    savedJson = projectToJson(captureNow());
+    showProjectTitle();
     aura::ui::SidePanelState rightPanelState;
     aura::ui::PianoRollState rollState;
 
@@ -772,7 +791,7 @@ int main() {
             mouse.deletePressed = mouse.splitPressed = mouse.duplicatePressed = false;
             mouse.copyPressed = mouse.cutPressed = mouse.pastePressed = false;
             mouse.selectAllPressed = mouse.deselectPressed = false;
-            mouse.undoPressed = mouse.redoPressed = false;
+            mouse.undoPressed = mouse.redoPressed = mouse.savePressed = false;
             mouse.toggleLeftPressed = mouse.toggleBottomPressed = mouse.toggleRightPressed = false;
         }
 
@@ -1052,39 +1071,11 @@ int main() {
                     if (t.midi) {
                         browserState.say("Audio files go on audio tracks, not MIDI tracks.");
                     } else {
-                        std::error_code ec;
-                        const std::uintmax_t bytes = std::filesystem::file_size(path, ec);
-                        AudioClipData* data = nullptr;
-                        for (auto& kv : browserClips) {
-                            if (kv.first == path) data = kv.second.get();   // already loaded this session
-                        }
-                        if (data == nullptr) {
-                            if (ec) {
-                                browserState.say("Can't read " + name);
-                            } else if (bytes > kMaxDropBytes) {
-                                browserState.say(name + " is too big (over 256 MB).");
-                            } else if (browserClips.size() >= kMaxBrowserClips) {
-                                browserState.say("Too many files loaded this session.");
-                            } else {
-                                try {   // (reads the whole file here, so a big file pauses the window for a moment)
-                                    auto loaded = std::make_unique<AudioClipData>(
-                                        AudioClipData::loadFromWavFile(path, engine.sampleRate()));
-                                    if (loaded->empty()) {
-                                        browserState.say(name + " has no audio.");
-                                    } else if (loaded->sampleRate() != engine.sampleRate()) {
-                                        browserState.say(name + " is " + std::to_string(loaded->sampleRate()) +
-                                                         " Hz, the project runs at " + std::to_string(engine.sampleRate()) +
-                                                         " Hz.", 6.0f);
-                                    } else {
-                                        data = loaded.get();
-                                        browserClips.emplace_back(path, std::move(loaded));
-                                    }
-                                } catch (const std::exception& e) {
-                                    std::cerr << e.what() << '\n';
-                                    browserState.say("Could not load " + name);
-                                }
-                            }
-                        }
+                        std::string why;
+                        const std::shared_ptr<const AudioClipData> loaded =
+                            audioPool.load(path, engine.sampleRate(), why);   // (a big file pauses the window for a moment)
+                        const AudioClipData* data = loaded.get();
+                        if (data == nullptr) browserState.say(why, 6.0f);
                         if (data != nullptr) {
                             AudioTrack& tr = *mixer.trackAt(t.track).track;
                             std::vector<AudioClip> before = tr.clips();
@@ -1103,6 +1094,79 @@ int main() {
                 }
             }
         }
+        // ---- Save (Ctrl+S) and open (double-click a .aura file in the browser) ----
+        if (mouse.savePressed) {
+            namespace fs = std::filesystem;
+            fs::path target = projectPath;
+            if (target.empty()) {   // first save: untitled.aura in the browser's folder, never over an existing file
+                const fs::path base = browserState.root.empty() ? fs::path(".") : fs::path(browserState.root);
+                target = fs::absolute(base / "untitled.aura");
+                std::error_code ec;
+                for (int n = 2; fs::exists(target, ec) && n < 1000; ++n) {
+                    target = fs::absolute(base / ("untitled " + std::to_string(n) + ".aura"));
+                }
+            }
+            const std::string oldPath = projectPath, oldName = projectName;
+            projectPath = target.string();
+            projectName = target.stem().string();
+            std::size_t skipped = 0;
+            const ProjectSession session = captureNow(&skipped);
+            const ProjectSaveResult saved = saveProjectToFile(session, projectPath);
+            if (saved) {
+                savedJson = projectToJson(session);
+                showProjectTitle();
+                browserState.say("Saved " + target.filename().string() +
+                                 (skipped > 0 ? " (" + std::to_string(skipped) + " clip(s) could not be saved)" : ""),
+                                 skipped > 0 ? 8.0f : 3.0f);
+                aura::ui::BrowserWidget::rescan(browserState);
+            } else {
+                projectPath = oldPath;
+                projectName = oldName;
+                browserState.say("Could not save: " + saved.error, 8.0f);
+            }
+        }
+
+        if (browserState.openReady) {
+            browserState.openReady = false;
+            const std::string path = browserState.openPath;
+            const std::string name = std::filesystem::path(path).filename().string();
+            const bool dirty = projectToJson(captureNow()) != savedJson;
+            if (dirty && pendingOpen != path) {
+                // Opening replaces everything: ask once (the same double-click again confirms).
+                pendingOpen = path;
+                pendingOpenSec = 6.0f;
+                browserState.say("Unsaved changes. Double-click " + name + " again to discard them, or press Ctrl+S first.", 6.0f);
+            } else {
+                pendingOpen.clear();
+                const OpenProjectResult opened = openProject(
+                    path, mixer, patternStore, transport, audioPool, engine.sampleRate(),
+                    [&engine]() { engine.stop(); }, [&engine]() { engine.start(); });
+                if (!opened.ok) {
+                    browserState.say(opened.error, 8.0f);
+                } else {
+                    // Everything the UI remembered about the old tracks is stale.
+                    timelineState.selTrack = -1;
+                    clearTrackEditing();
+                    timelineState.hasSel = false;
+                    timelineState.hasLoop = opened.loop.has;
+                    timelineState.loopOn = opened.loop.on;
+                    timelineState.loopStartBeat = opened.loop.startBeat;
+                    timelineState.loopEndBeat = opened.loop.endBeat;
+                    rollTarget = RollTarget{};
+                    undoStack.clear();
+                    projectPath = path;
+                    projectName = std::filesystem::path(path).stem().string();
+                    savedJson = projectToJson(captureNow());
+                    showProjectTitle();
+                    browserState.say("Opened " + name + (opened.warning.empty() ? "" : ": " + opened.warning), opened.warning.empty() ? 3.0f : 8.0f);
+                }
+            }
+        }
+        if (pendingOpenSec > 0.0f) {
+            pendingOpenSec -= dtSec;
+            if (pendingOpenSec <= 0.0f) pendingOpen.clear();
+        }
+
         if (rightPanelState.floating) {
             SidePanel::updateFloating(rightPanelState, SidePanel::Side::Right,
                                       floatOwner == FloatOwner::Right ? floatMouse : mouse, viewW, viewH);
