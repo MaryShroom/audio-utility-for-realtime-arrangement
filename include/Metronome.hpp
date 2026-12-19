@@ -89,16 +89,13 @@ public:
 
         if (!isEnabled() || !transport.isPlaying() || sampleRate_ <= 0.0) return;
 
+        // A beat belongs to this block when its click frame (beatsToFrames, rounded) lies in
+        // [blockStartFrame, blockStartFrame + count). Deciding by frames, not by beat numbers,
+        // means a beat is never skipped or doubled when a block starts on it, e.g. at a loop start.
         const double startBeat = transport.framesToBeats(blockStartFrame, sampleRate_);
+        const long long firstBeatIdx = (startBeat <= 1.0) ? 0LL : static_cast<long long>(std::floor(startBeat)) - 1;
         const double endBeat = transport.framesToBeats(blockStartFrame + count, sampleRate_);
-
-        // First integer beat index >= startBeat
-        const long long firstBeatIdx = (startBeat <= 0.0)
-            ? 0LL
-            : static_cast<long long>(std::ceil(startBeat - 1e-12));
-        const long long lastBeatIdx = (endBeat <= 0.0)
-            ? -1LL
-            : static_cast<long long>(std::floor(endBeat - 1e-12));
+        const long long lastBeatIdx = static_cast<long long>(std::ceil(endBeat)) + 1;
 
         const double bpb = std::max(0.25, transport.beatsPerBar());
 
@@ -110,22 +107,14 @@ public:
         ClickTrigger triggers[16]{};
         std::size_t triggerCount = 0;
 
-        if (firstBeatIdx <= lastBeatIdx) {
-            for (long long beatIdx = firstBeatIdx; beatIdx <= lastBeatIdx && triggerCount < 16; ++beatIdx) {
-                const double beatPos = static_cast<double>(beatIdx);
-                const std::size_t clickFrame = transport.beatsToFrames(beatPos, sampleRate_);
-                const std::size_t offset = (clickFrame > blockStartFrame)
-                    ? std::min(clickFrame - blockStartFrame, count - 1)
-                    : 0;
+        for (long long beatIdx = firstBeatIdx; beatIdx <= lastBeatIdx && triggerCount < 16; ++beatIdx) {
+            const double beatPos = static_cast<double>(beatIdx);
+            const std::size_t clickFrame = transport.beatsToFrames(beatPos, sampleRate_);
+            if (clickFrame < blockStartFrame || clickFrame >= blockStartFrame + count) continue;
 
-                const double modBar = std::fmod(beatPos, bpb);
-                const bool isAccent = (std::fabs(modBar) < 1e-6) || (std::fabs(modBar - bpb) < 1e-6);
-
-                triggers[triggerCount++] = ClickTrigger{
-                    .offset = offset,
-                    .accented = isAccent
-                };
-            }
+            const double modBar = std::fmod(beatPos, bpb);
+            const bool isAccent = (std::fabs(modBar) < 1e-6) || (std::fabs(modBar - bpb) < 1e-6);
+            triggers[triggerCount++] = ClickTrigger{.offset = clickFrame - blockStartFrame, .accented = isAccent};
         }
 
         std::size_t nextTrig = 0;
