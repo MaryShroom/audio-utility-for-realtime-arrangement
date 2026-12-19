@@ -128,7 +128,7 @@
   - [ ] Add VST3 plugin hosting support
 - [ ] **Timeline track controls (corner under track list)**
   - [x] Add `+ Track` button and menu (Add audio track, Add MIDI track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
-  - [ ] Horizontal zoom slider next to it
+  - [x] Horizontal zoom slider above `+ Track` (log scale, double-click resets; keyboard and wheel zoom work too)
 - [ ] **Loop region**
   - [x] Drag in the ruler or on empty lane space to select a range; right-click there: Add loop / Loop on / Remove loop / Clear selection; LOOP button; drag the loop ends in the ruler
   - [x] `Transport::advanceSegments`: sample-accurate wrap in the audio callback (offline export ignores the loop)
@@ -138,7 +138,7 @@
   - [x] MIDI track type (`MidiTrack`, `MidiPatternStore`), played through individual `PolySynth` (see "Per-track synths")
   - [x] MIDI clips on the timeline: drawn with a note preview, select, move, trim, split (`S`), duplicate (`Ctrl+D`), delete, undo / redo
   - [x] Double-click a MIDI clip opens the piano roll on that clip's pattern (replaces the demo pattern)
-  - [ ] CLIPS browser tab: list, drag onto a lane, "Make unique"
+  - [ ] CLIPS browser tab: list, drag onto a lane, "Make unique" (tab is a placeholder; FILES tab is done, see "Browser panel")
 - [ ] **Per-track synths (MIDI tracks with their own instrument)**
   - [x] Give each MIDI track its own `PolySynth`, created only for MIDI tracks, instead of the one shared `pianoSynth` in `UiMain` (replaces the shared-synth step above)
   - [x] Render each track's synth into that track's buffer inside `Mixer`, so fader, pan, mute, solo and meter work on MIDI tracks
@@ -154,11 +154,26 @@
 - [ ] **Theme**
   - [ ] Runtime `Theme` struct replacing the `AuraTheme.hpp` constants and inline colours
   - [ ] Settings: Paper / Dark / Blueprint
+- [ ] **Timeline title-row toolbar**
+  - [x] Snap selector (OFF / BAR / 1/4 / 1/8 / 1/16), FOLLOW playhead toggle, px/beat readout; hides right-to-left when narrow; saved in settings
+  - [ ] Snap step follows zoom level
+- [ ] **Browser panel (left side panel)**
+  - [x] FILES tab: lists the folder the app was started in (folders first, then `.wav`), expand / collapse, wheel scroll, auto rescan
+  - [x] Drag a `.wav` onto an audio lane to add an undoable clip (refuses MIDI lanes, other sample rates, files over 256 MB)
+  - [ ] Scrollbar dragging
+  - [ ] CLIPS and PLUGINS tabs (placeholders now)
+  - [ ] Resample files with a non-project sample rate instead of refusing them
+  - [ ] Load WAVs off the UI thread (a big file freezes the UI while it loads)
+  - [ ] Free loaded clip data that no clip uses any more (kept until exit now) 
 - [ ] **Window detach**
   - [x] Floating in-app bottom panel (FLOAT / DOCK, drag title bar, resize edges)
+  - [x] Each bottom tab (MIXER, PIANO ROLL) floats on its own
   - [x] Floating side panels (left browser, right inspector)
   - [x] Remember floating state, position and size in settings
-  - [x] Resize cursor on the floating panel's edges
+  - [x] Resize cursor on the floating panel's edges; resize from every edge and corner
+  - [x] Folded side panel is a strip like the folded bottom panel, with a pop-out button
+  - [x] Double-click on the title only docks after a first click on the title
+  - [x] Side panel popup minimum size 240 x 220; browser text wraps when small 
   - [ ] Real OS windows (2nd SDL window + shared GL context)
 
 ---
