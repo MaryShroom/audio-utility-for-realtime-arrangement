@@ -33,6 +33,7 @@ struct BottomPanelState {
     enum class FloatDrag : std::uint8_t { None, Move, Resize };
     struct Floater {
         bool floating{false};
+        bool osWindow{false};   // floating = true, but the tab lives in its own OS window: no in-app frame is drawn or updated
         RectPx rect{};   // where it floats (w == 0: not placed yet)
         FloatDrag drag{FloatDrag::None};
         bool lastPressOnTitle{false};   // the press before this one was on the title bar (a double-click must be two title clicks)
@@ -53,6 +54,8 @@ struct BottomPanelState {
     [[nodiscard]] Floater& floater(Tab t) noexcept { return floaters[index(t)]; }
     [[nodiscard]] const Floater& floater(Tab t) const noexcept { return floaters[index(t)]; }
     [[nodiscard]] bool isFloating(Tab t) const noexcept { return floater(t).floating; }
+    // Floating as an in-app frame (not in an OS window): the ones that are drawn, moved and resized here.
+    [[nodiscard]] bool isFloatingInApp(Tab t) const noexcept { return floater(t).floating && !floater(t).osWindow; }
     [[nodiscard]] bool anyFloating() const noexcept { return floaters[0].floating || floaters[1].floating; }
     [[nodiscard]] bool allFloating() const noexcept { return floaters[0].floating && floaters[1].floating; }
     [[nodiscard]] bool anyFloatDrag() const noexcept {
@@ -68,12 +71,13 @@ struct BottomPanelState {
     }
     void dock(Tab t) noexcept {
         floater(t).floating = false;
+        floater(t).osWindow = false;
         floater(t).drag = FloatDrag::None;
         tab = t;
         collapsed = false;
     }
     void dockAll() noexcept {
-        for (Floater& f : floaters) { f.floating = false; f.drag = FloatDrag::None; }
+        for (Floater& f : floaters) { f.floating = false; f.osWindow = false; f.drag = FloatDrag::None; }
         collapsed = false;
     }
     void popOut(Tab t) noexcept {

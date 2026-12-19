@@ -182,6 +182,7 @@
   - [ ] Real OS windows (2nd SDL window + shared GL context)
     - [x] `OsWindow` (own window, shared-texture GL context, own `QuadBatch`, input from routed SDL events); `UiWindow::setExtraEventHandler` routes other windows' mouse / window events
     - [x] MIXER tab in its own OS window (`DetachedMixer`): F4 pops it out / back, the window's close button re-docks it
+    - [x] While the mixer is in its window it is a floating tab without an in-app frame: gone from the tab strip, and the bottom panel goes away when no tab is left
     - [ ] A button on the MIXER tab and the floating panel title to pop out (F4 only for now)
     - [ ] PIANO ROLL, browser and inspector in OS windows; remember the window position / size in settings and reopen on start
     - [ ] Shortcuts typed in the extra window (Ctrl+Z, Space ...) and text boxes there; Wayland (SDL cannot place windows, test it)

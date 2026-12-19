@@ -299,11 +299,9 @@ int main() {
 
     aura::ui::MixerState mixerState;
 
-    // The mixer in its own OS window (F4). While it is out, the docked bottom panel is folded so the
-    // mixer is not shown twice; mixerWindowBottomWasCollapsed puts the fold back when it returns.
-    // (Declared after `window`: it must be destroyed first.)
+    // The mixer in its own OS window (F4); see the F4 handling below. (Declared after `window`: it
+    // must be destroyed first.)
     aura::ui::DetachedMixer detachedMixer;
-    bool mixerWindowBottomWasCollapsed = false;
     window.setExtraEventHandler(
         [](const SDL_Event& ev, void* user) { static_cast<aura::ui::DetachedMixer*>(user)->handleEvent(ev); },
         &detachedMixer);
@@ -705,7 +703,7 @@ int main() {
         aura::ui::RectPx tabFrame[aura::ui::BottomPanelState::kTabCount]{};   // floating bottom tabs
         for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
             const BTab t = aura::ui::BottomPanelState::tabAt(i);
-            if (panelState.isFloating(t)) tabFrame[i] = aura::ui::BottomPanel::floatingRect(panelState, t, viewW, viewH);
+            if (panelState.isFloatingInApp(t)) tabFrame[i] = aura::ui::BottomPanel::floatingRect(panelState, t, viewW, viewH);
         }
         const aura::ui::RectPx rightFrame = rightPanelState.floating
             ? SidePanel::floatingRect(rightPanelState, SidePanel::Side::Right, viewW, viewH) : aura::ui::RectPx{};
@@ -717,7 +715,7 @@ int main() {
         bool bottomOwns = false;
         for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {   // a drag in progress
             const BTab t = aura::ui::BottomPanelState::tabAt(i);
-            if (panelState.isFloating(t) && panelState.floater(t).drag != aura::ui::BottomPanelState::FloatDrag::None) {
+            if (panelState.isFloatingInApp(t) && panelState.floater(t).drag != aura::ui::BottomPanelState::FloatDrag::None) {
                 bottomOwns = true;
                 ownerTab = t;
             }
@@ -726,7 +724,7 @@ int main() {
             !(leftPanelState.floating && leftPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None)) {
             const BTab frontToBack[2] = {panelState.floatTop, panelState.backTab()};
             for (const BTab t : frontToBack) {   // the mouse over a floating tab: the one in front wins
-                if (panelState.isFloating(t) &&
+                if (panelState.isFloatingInApp(t) &&
                     aura::ui::pointInRect(tabFrame[aura::ui::BottomPanelState::index(t)], mouse.x, mouse.y)) {
                     bottomOwns = true;
                     ownerTab = t;
@@ -795,28 +793,31 @@ int main() {
         if (mouse.toggleBottomPressed && !bottomAutoFolded) toggleBottomPanel();
         if (mouse.toggleRightPressed && !rightAutoFolded) toggleSidePanel(rightPanelState);
 
-        // F4: the mixer in its own OS window, or back into the bottom panel.
+        // F4: the mixer in its own OS window, or back into the bottom panel. While it is out it counts
+        // as a floating tab (gone from the strip; with no tab left the bottom panel goes away and the
+        // timeline gets the height), but no in-app frame is drawn for it.
+        const auto dockMixer = [&]() noexcept {
+            const bool wasCollapsed = panelState.collapsed;
+            detachedMixer.close();
+            panelState.dock(BTab::Mixer);
+            panelState.collapsed = wasCollapsed;   // dock() unfolds; leave the fold as the user had it
+        };
         if (mouse.toggleMixerWindowPressed && timelineState.renameTrack < 0) {
             if (detachedMixer.isOpen()) {
-                detachedMixer.close();
-                panelState.collapsed = mixerWindowBottomWasCollapsed;
+                dockMixer();
             } else {
                 int wx = 0, wy = 0;
                 SDL_GetWindowPosition(SDL_GL_GetCurrentWindow(), &wx, &wy);
                 if (detachedMixer.open(wx + 60, wy + 120, 900, 300)) {
-                    mixerWindowBottomWasCollapsed = panelState.collapsed;
-                    panelState.dock(BTab::Mixer);
-                    panelState.collapsed = true;
+                    panelState.popOut(BTab::Mixer);
+                    panelState.floater(BTab::Mixer).osWindow = true;
                 } else {
                     std::cerr << "Could not open the mixer window\n";
                 }
             }
         }
         // Closing the mixer window with its own close button puts the mixer back.
-        if (detachedMixer.isOpen() && detachedMixer.closeRequested()) {
-            detachedMixer.close();
-            panelState.collapsed = mixerWindowBottomWasCollapsed;
-        }
+        if (detachedMixer.isOpen() && detachedMixer.closeRequested()) dockMixer();
 
         // Renaming a track: the text box owns the keyboard, so shortcuts (Delete, S, Ctrl+Z ...) are
         // switched off while it is open.
@@ -1213,7 +1214,7 @@ int main() {
         aura::ui::MouseInputState tabMouse[aura::ui::BottomPanelState::kTabCount];   // what each tab's widgets get
         for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
             const BTab t = aura::ui::BottomPanelState::tabAt(i);
-            if (!panelState.isFloating(t)) continue;
+            if (!panelState.isFloatingInApp(t)) continue;
             aura::ui::MouseInputState mm = (floatOwner == FloatOwner::Bottom && ownerTab == t) ? floatMouse : mouse;
             const bool owns = aura::ui::BottomPanel::updateFloating(
                 panelState, t, rollState, mm, window.drawableWidth(), window.drawableHeight());
@@ -1247,7 +1248,7 @@ int main() {
             now.bottomHeight = static_cast<int>(std::lround(panelState.customHeightPx));
             now.leftCollapsed = leftPanelState.collapsed;
             now.rightCollapsed = rightPanelState.collapsed;
-            now.bottomCollapsed = detachedMixer.isOpen() ? mixerWindowBottomWasCollapsed : panelState.collapsed;
+            now.bottomCollapsed = panelState.collapsed;
             now.bottomTab = panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll ? 1 : 0;
             now.snapIndex = std::min<int>(rollState.snapIndex, 2);
             now.timelineZoom = static_cast<int>(std::lround(timelineState.pxPerBeat));
@@ -1266,7 +1267,7 @@ int main() {
                 };
                 for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
                     const auto& fl = panelState.floater(aura::ui::BottomPanelState::tabAt(i));
-                    now.floats[AS::kFloatMixer + i] = place(fl.floating, fl.rect);
+                    now.floats[AS::kFloatMixer + i] = place(fl.floating && !fl.osWindow, fl.rect);
                 }
                 now.floats[AS::kFloatLeft] = place(leftPanelState.floating, leftPanelState.floatRect);
                 now.floats[AS::kFloatRight] = place(rightPanelState.floating, rightPanelState.floatRect);
@@ -1310,7 +1311,7 @@ int main() {
         };
         for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
             const BTab t = aura::ui::BottomPanelState::tabAt(i);
-            if (!panelState.isFloating(t)) continue;   // (just docked this frame: from the next frame)
+            if (!panelState.isFloatingInApp(t)) continue;   // (just docked this frame: from the next frame)
             const aura::ui::RectPx frame = aura::ui::BottomPanel::floatingRect(panelState, t, window.drawableWidth(), window.drawableHeight());
             updateTabContent(t, aura::ui::BottomPanel::floatingBodyRect(aura::ui::BottomPanel::floatingInnerRect(frame), t), tabMouse[i]);
         }
@@ -1377,7 +1378,7 @@ int main() {
             namespace fr = aura::ui::floatresize;
             for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
                 const auto& fl = panelState.floater(aura::ui::BottomPanelState::tabAt(i));
-                if (fl.floating && fl.drag == aura::ui::BottomPanelState::FloatDrag::Resize) floatEdges = fl.edges;
+                if (fl.floating && !fl.osWindow && fl.drag == aura::ui::BottomPanelState::FloatDrag::Resize) floatEdges = fl.edges;
             }
             if (leftPanelState.floating && leftPanelState.floatDrag == aura::ui::SidePanelState::FloatDrag::Resize)
                 floatEdges = leftPanelState.floatEdges;

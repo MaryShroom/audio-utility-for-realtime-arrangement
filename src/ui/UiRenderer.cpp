@@ -463,7 +463,7 @@ void UiRenderer::render(
     if (panelState != nullptr && panelState->anyFloating()) {
         const BottomPanelState::Tab order[2] = {panelState->backTab(), panelState->floatTop};
         for (const BottomPanelState::Tab tab : order) {
-            if (!panelState->isFloating(tab)) continue;
+            if (!panelState->isFloatingInApp(tab)) continue;
             const RectPx frame = BottomPanel::floatingRect(*panelState, tab, w, h);
             bottomPanel_.renderFloatingFrame(
                 quadBatch_, *panelState, tab, roll, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
