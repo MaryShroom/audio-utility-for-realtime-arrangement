@@ -151,6 +151,11 @@
   - [x] Raise `kMaxPatterns` (256 or 999, as in FL Studio) once memory per pattern follows its note count; the store itself is only an array of pointers
   - [ ] 4096-note cap is `kMaxSnapshotNotes`, enforced by the piano roll; the truncation in the bridge is only a backstop. Decide whether to lift the cap.
   - [ ] Do this when patterns can be created from the UI (CLIPS browser or "new MIDI clip"), since nothing makes a second pattern yet
+- [ ] **Notification popup (toast)**
+  - [ ] One app-wide message area (a small box in a corner of the window that fades after a few seconds), so Save / Open / drop messages show even when the browser panel is folded. Today they are only the status line in the browser's FILES tab.
+  - [ ] A queue of messages with a level (info / warning / error); errors stay longer and need a click to dismiss
+  - [ ] Move the browser's `say()` messages, save / open results and "could not add track" (now only on `std::cerr`) onto it
+  - [ ] Wrap long text (`wrapText`), keep it inside the window at any size, never block clicks on what is under it
 - [ ] **Theme**
   - [ ] Runtime `Theme` struct replacing the `AuraTheme.hpp` constants and inline colours
   - [ ] Settings: Paper / Dark / Blueprint
