@@ -14,6 +14,7 @@
 #include "ui/FloatResize.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/DetachedMixer.hpp"
+#include "ui/OsWindow.hpp"
 #include "ui/UiRenderer.hpp"
 #include "ui/UiSnapshot.hpp"
 #include "ui/UiWindow.hpp"
@@ -302,6 +303,9 @@ int main() {
     // The mixer in its own OS window (F4); see the F4 handling below. (Declared after `window`: it
     // must be destroyed first.)
     aura::ui::DetachedMixer detachedMixer;
+    aura::ui::AppSettings::FloatPlace mixerWinPlace{};   // the mixer window's last rect (kept after it closes)
+    aura::ui::AppSettings::FloatPlace mixerWinSeen{};    // the rect seen last frame
+    std::uint64_t mixerWinMovedMs = 0;                   // when it last changed: saved once it has been still a moment
     window.setExtraEventHandler(
         [](const SDL_Event& ev, void* user) { static_cast<aura::ui::DetachedMixer*>(user)->handleEvent(ev); },
         &detachedMixer);
@@ -402,6 +406,30 @@ int main() {
         leftPanelState.floating = settings.floats[AS::kFloatLeft].floating;
         rightPanelState.floatRect = toRect(settings.floats[AS::kFloatRight]);
         rightPanelState.floating = settings.floats[AS::kFloatRight].floating;
+
+        // The mixer's OS window: where it was last, and whether it was open (reopened below).
+        mixerWinPlace = settings.floats[AS::kOsMixer];
+    }
+
+    // Opens the mixer's OS window where it was last (or, if that place is no longer on a display,
+    // at a default place) and takes the mixer out of the bottom panel.
+    const auto openMixerWindow = [&]() -> bool {
+        int x = 0, y = 0, w = mixerWinPlace.w, h = mixerWinPlace.h;
+        if (w > 0 && h > 0 && aura::ui::OsWindow::fitsOnADisplay(mixerWinPlace.x, mixerWinPlace.y, w, h)) {
+            x = mixerWinPlace.x;
+            y = mixerWinPlace.y;
+        } else {
+            w = 900;
+            h = 300;
+            aura::ui::OsWindow::defaultPlacement(SDL_GL_GetCurrentWindow(), x, y, w, h);
+        }
+        if (!detachedMixer.open(x, y, w, h)) return false;
+        panelState.popOut(aura::ui::BottomPanelState::Tab::Mixer);
+        panelState.floater(aura::ui::BottomPanelState::Tab::Mixer).osWindow = true;
+        return true;
+    };
+    if (settings.floats[aura::ui::AppSettings::kOsMixer].floating && !openMixerWindow()) {
+        std::cerr << "Could not reopen the mixer window\n";
     }
     rollState.snapIndex = static_cast<std::uint8_t>(settings.snapIndex);
     timelineState.pxPerBeat = static_cast<float>(settings.timelineZoom);
@@ -806,14 +834,7 @@ int main() {
             if (detachedMixer.isOpen()) {
                 dockMixer();
             } else {
-                int wx = 0, wy = 0;
-                SDL_GetWindowPosition(SDL_GL_GetCurrentWindow(), &wx, &wy);
-                if (detachedMixer.open(wx + 60, wy + 120, 900, 300)) {
-                    panelState.popOut(BTab::Mixer);
-                    panelState.floater(BTab::Mixer).osWindow = true;
-                } else {
-                    std::cerr << "Could not open the mixer window\n";
-                }
+                if (!openMixerWindow()) std::cerr << "Could not open the mixer window\n";
             }
         }
         // Closing the mixer window with its own close button puts the mixer back.
@@ -1241,6 +1262,19 @@ int main() {
         const bool floatDragging = panelState.anyFloatDrag() ||
             leftPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None ||
             rightPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None;
+        // The mixer window's rect: remembered once it has stayed put for a moment (a drag across the
+        // screen would otherwise write the file on every step).
+        if (detachedMixer.isOpen()) {
+            aura::ui::AppSettings::FloatPlace cur;
+            detachedMixer.placement(cur.x, cur.y, cur.w, cur.h);
+            const std::uint64_t nowMs = SDL_GetTicks64();
+            if (!(cur == mixerWinSeen)) {
+                mixerWinSeen = cur;
+                mixerWinMovedMs = nowMs;
+            } else if (nowMs - mixerWinMovedMs >= 400) {
+                mixerWinPlace = cur;
+            }
+        }
         if (!panelState.resizing && !leftPanelState.resizing && !rightPanelState.resizing && !floatDragging) {
             aura::ui::AppSettings now = settings;
             now.leftWidth = static_cast<int>(std::lround(leftPanelState.customWidthPx));
@@ -1269,6 +1303,8 @@ int main() {
                     const auto& fl = panelState.floater(aura::ui::BottomPanelState::tabAt(i));
                     now.floats[AS::kFloatMixer + i] = place(fl.floating && !fl.osWindow, fl.rect);
                 }
+                now.floats[AS::kOsMixer] = mixerWinPlace;
+                now.floats[AS::kOsMixer].floating = detachedMixer.isOpen();
                 now.floats[AS::kFloatLeft] = place(leftPanelState.floating, leftPanelState.floatRect);
                 now.floats[AS::kFloatRight] = place(rightPanelState.floating, rightPanelState.floatRect);
             }

@@ -29,7 +29,9 @@ struct AppSettings {
         int x{0}, y{0}, w{0}, h{0};
         bool operator==(const FloatPlace&) const = default;
     };
-    enum FloatSlot { kFloatMixer = 0, kFloatRoll = 1, kFloatLeft = 2, kFloatRight = 3, kFloatSlots = 4 };
+    enum FloatSlot { kFloatMixer = 0, kFloatRoll = 1, kFloatLeft = 2, kFloatRight = 3,
+                     kOsMixer = 4,   // the mixer's OS window: floating = it was open; x, y, w, h = its screen rect
+                     kFloatSlots = 5 };
     FloatPlace floats[kFloatSlots]{};
 
     bool operator==(const AppSettings&) const = default;

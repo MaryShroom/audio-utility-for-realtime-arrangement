@@ -37,6 +37,17 @@ public:
     [[nodiscard]] int drawableWidth() const noexcept { return drawableW_; }
     [[nodiscard]] int drawableHeight() const noexcept { return drawableH_; }
 
+    // Where the window is now (screen position and size, as SDL reports them).
+    void placement(int& x, int& y, int& w, int& h) const noexcept;
+
+    // Is a window at this rect worth restoring? Its top strip (where the title bar is) must be
+    // visible on some display, so a rect saved on a monitor that is gone is not used.
+    [[nodiscard]] static bool fitsOnADisplay(int x, int y, int w, int h) noexcept;
+    // A first-time place for a window of about w x h (w, h are adjusted to fit): with a second
+    // display, centred on the display that does not hold `reference` (the main window);
+    // with one display, centred horizontally near its bottom.
+    static void defaultPlacement(SDL_Window* reference, int& x, int& y, int& w, int& h) noexcept;
+
     // True once the user pressed the window's close button. The owner decides what closing means.
     [[nodiscard]] bool closeRequested() const noexcept { return closeRequested_; }
 

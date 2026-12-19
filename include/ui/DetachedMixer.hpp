@@ -19,6 +19,8 @@ public:
     bool open(int x, int y, int width, int height) noexcept;
     void close() noexcept { window_.close(); state_ = MixerState{}; }
 
+    void placement(int& x, int& y, int& w, int& h) const noexcept { window_.placement(x, y, w, h); }
+
     [[nodiscard]] bool isOpen() const noexcept { return window_.isOpen(); }
     [[nodiscard]] bool closeRequested() const noexcept { return window_.closeRequested(); }
     bool handleEvent(const SDL_Event& ev) noexcept { return window_.handleEvent(ev); }

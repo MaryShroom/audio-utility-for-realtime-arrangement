@@ -70,6 +70,42 @@ void OsWindow::close() noexcept {
     mouse_ = MouseInputState{};
 }
 
+void OsWindow::placement(int& x, int& y, int& w, int& h) const noexcept {
+    x = y = w = h = 0;
+    if (window_ == nullptr) return;
+    SDL_GetWindowPosition(window_, &x, &y);
+    SDL_GetWindowSize(window_, &w, &h);
+}
+
+bool OsWindow::fitsOnADisplay(int x, int y, int w, int h) noexcept {
+    if (w < 1 || h < 1) return false;
+    const int displays = SDL_GetNumVideoDisplays();
+    for (int i = 0; i < displays; ++i) {
+        SDL_Rect b{};
+        if (SDL_GetDisplayBounds(i, &b) != 0) continue;
+        // The top 40 px of the window must overlap the display by at least 120 x 30 px.
+        const int ox = std::min(x + w, b.x + b.w) - std::max(x, b.x);
+        const int oy = std::min(y + 40, b.y + b.h) - std::max(y, b.y);
+        if (ox >= 120 && oy >= 30) return true;
+    }
+    return false;
+}
+
+void OsWindow::defaultPlacement(SDL_Window* reference, int& x, int& y, int& w, int& h) noexcept {
+    const int displays = SDL_GetNumVideoDisplays();
+    int own = reference != nullptr ? SDL_GetWindowDisplayIndex(reference) : 0;
+    if (own < 0) own = 0;
+    int target = own;
+    if (displays > 1) target = (own + 1) % displays;   // the other monitor: that is why a panel gets detached
+
+    SDL_Rect area{0, 0, 1280, 720};
+    if (SDL_GetDisplayUsableBounds(target, &area) != 0) SDL_GetDisplayBounds(target, &area);
+    w = std::clamp(w, 320, std::max(320, area.w - 40));
+    h = std::clamp(h, 160, std::max(160, area.h - 80));
+    x = area.x + (area.w - w) / 2;
+    y = (target != own) ? area.y + (area.h - h) / 2 : area.y + area.h - h - 40;
+}
+
 void OsWindow::refreshDrawableSize() noexcept {
     if (window_ == nullptr) return;
     SDL_GetWindowSize(window_, &logicalW_, &logicalH_);
