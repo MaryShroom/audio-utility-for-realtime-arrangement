@@ -77,7 +77,11 @@ struct BottomPanelState {
         collapsed = false;
     }
     void dockAll() noexcept {
-        for (Floater& f : floaters) { f.floating = false; f.osWindow = false; f.drag = FloatDrag::None; }
+        for (Floater& f : floaters) {
+            if (f.osWindow) continue;   // a tab in its own OS window comes back by closing that window (F4)
+            f.floating = false;
+            f.drag = FloatDrag::None;
+        }
         collapsed = false;
     }
     void popOut(Tab t) noexcept {
