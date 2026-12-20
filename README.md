@@ -162,3 +162,42 @@ cmake -B build-native -G Ninja \
 cmake --build build-native
 ./build-native/aura
 ```
+
+### Real-Time Audio Priority (Linux / Ubuntu)
+
+On distributions where users default to `rtprio 0` (such as Ubuntu 24.04), `aura` will print:
+
+`Audio thread: no real-time priority (Operation not permitted)`
+
+To allow real-time (`SCHED_FIFO`) scheduling for the audio thread:
+
+1. Add your user to the `audio` group:
+
+```bash
+sudo usermod -aG audio "$USER"
+```
+
+2. Create `/etc/security/limits.d/99-realtime.conf`:
+
+```bash
+sudo tee /etc/security/limits.d/99-realtime.conf >/dev/null <<'EOF'
+@audio   -  rtprio     95
+@audio   -  memlock    unlimited
+EOF
+```
+
+3. Log out and log back in (or reboot), then verify:
+
+```bash
+ulimit -r
+```
+
+It should print `95`, and `./build-debug/aura` should no longer print the `no real-time priority` warning.
+
+4. Optional — confirm the audio thread got `SCHED_FIFO` (`FF`) while `aura` is running:
+
+```bash
+ps -eLo pid,tid,cls,rtprio,comm | grep aura
+```
+
+*(Note: Judge real-time glitches with a Debug or Release build, not an ASan build.)*
