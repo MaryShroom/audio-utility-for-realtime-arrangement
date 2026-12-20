@@ -125,6 +125,14 @@ public:
             std::max(0.0f, frame.h - top - inset)};
     }
 
+    // A panel in its own OS window is padded the same as the in-app floating panel (border + gap),
+    // so the mixer and the roll sit off the window edge the same way.
+    [[nodiscard]] static RectPx osWindowInnerRect(int width, int height) noexcept {
+        constexpr float kPad = kFloatBorder + kFloatPad;
+        return RectPx{kPad, kPad, std::max(0.0f, static_cast<float>(width) - 2.0f * kPad),
+                      std::max(0.0f, static_cast<float>(height) - 2.0f * kPad)};
+    }
+
     // What a floating panel shows. The mixer fills the inner area. The piano roll keeps the strip
     // with the SNAP buttons on top, like the docked tab strip, and the notes under it.
     [[nodiscard]] static RectPx floatingBodyRect(RectPx inner, BottomPanelState::Tab tab) noexcept;

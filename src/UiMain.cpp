@@ -1454,8 +1454,8 @@ int main() {
                 rm.selectAllPressed = rollKeys.selectAllPressed;
                 rm.deselectPressed = rollKeys.deselectPressed;
             }
-            const aura::ui::RectPx whole{0.0f, 0.0f, static_cast<float>(rollWindow.drawableWidth()),
-                                         static_cast<float>(rollWindow.drawableHeight())};
+            const aura::ui::RectPx whole =
+                aura::ui::BottomPanel::osWindowInnerRect(rollWindow.drawableWidth(), rollWindow.drawableHeight());
             aura::ui::BottomPanel::updateSnapStrip(rollState, rm, aura::ui::BottomPanel::floatingStripRect(whole));
             updateTabContent(BTab::PianoRoll, aura::ui::BottomPanel::contentRect(whole), rm);
             rollWindow.endInput();

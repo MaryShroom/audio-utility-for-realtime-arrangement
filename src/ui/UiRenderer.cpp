@@ -151,7 +151,7 @@ void UiRenderer::renderRollWindow(OsWindow& win, const UiSnapshot& snapshot, con
     const int w = win.drawableWidth();
     const int h = win.drawableHeight();
     // The SNAP strip on top, the notes under it: the same split as the floating roll panel.
-    const RectPx whole{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+    const RectPx whole = BottomPanel::osWindowInnerRect(w, h);
     const RectPx bounds = BottomPanel::contentRect(whole);
     win.batch().begin();
     bottomPanel_.renderSnapStrip(win.batch(), roll, smallFontAtlas_, win.glyphScratch(),

@@ -1,6 +1,7 @@
 #include "ui/DetachedMixer.hpp"
 
 #include "ui/AuraTheme.hpp"
+#include "ui/BottomPanel.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -39,7 +40,7 @@ bool DetachedMixer::open(int x, int y, int width, int height) noexcept {
 void DetachedMixer::update(float dtSec, Mixer& mixer, AudioEngine& engine) noexcept {
     if (!window_.isOpen()) return;
     window_.pollModifiers();
-    const RectPx bounds{0.0f, 0.0f, static_cast<float>(window_.drawableWidth()), static_cast<float>(window_.drawableHeight())};
+    const RectPx bounds = BottomPanel::osWindowInnerRect(window_.drawableWidth(), window_.drawableHeight());
     MixerWidget::update(state_, window_.mouse(), dtSec, bounds, mixer, engine);
     window_.endInput();
 }
@@ -54,7 +55,7 @@ void DetachedMixer::render(const UiSnapshot& snapshot, const FontAtlas& font) no
     const int h = window_.drawableHeight();
     window_.batch().begin();
     widget_.render(window_.batch(), snapshot, font, window_.glyphScratch(),
-                   RectPx{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)}, w, h,
+                   BottomPanel::osWindowInnerRect(w, h), w, h,
                    procs.enable, procs.disable, procs.scissor, state_.scrollPx,
                    state_.drag == MixerState::Drag::HorizontalScrollbar);
     window_.batch().flush();
