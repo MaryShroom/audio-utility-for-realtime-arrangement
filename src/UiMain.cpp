@@ -887,15 +887,26 @@ int main() {
         static std::uint64_t lastMixerToggleMs = 0;
         const std::uint64_t toggleNowMs = SDL_GetTicks64();
         const bool popOutAllowed = toggleNowMs - lastMixerToggleMs >= 400;
-        const bool popOutAsked = mouse.windowBottomPressed || panelState.windowRequested;
+        // Which tab goes out: the one whose floating title bar button was clicked, or the docked tab
+        // the key / strip button asked for.
+        int outTab = -1;
+        if (panelState.windowTab >= 0) {
+            outTab = panelState.windowTab;
+        } else if ((mouse.windowBottomPressed || panelState.windowRequested) && !panelState.allFloating()) {
+            outTab = aura::ui::BottomPanelState::index(panelState.tab);
+        }
+        panelState.windowTab = -1;
         panelState.windowRequested = false;
-        if (popOutAsked && popOutAllowed && timelineState.renameTrack < 0 && !panelState.allFloating()) {
+        if (outTab >= 0 && popOutAllowed && timelineState.renameTrack < 0) {
             lastMixerToggleMs = toggleNowMs;
-            if (panelState.tab == BTab::Mixer) {
-                if (!openMixerWindow()) std::cerr << "Could not open the mixer window\n";
-            } else if (panelState.tab == BTab::PianoRoll) {
-                if (!openRollWindow()) std::cerr << "Could not open the piano roll window\n";
-                else rollFocusPending = true;   // the window's size is not the panel's: scroll to the notes again
+            const BTab t = aura::ui::BottomPanelState::tabAt(outTab);
+            if (!panelState.floater(t).osWindow) {
+                if (t == BTab::Mixer) {
+                    if (!openMixerWindow()) std::cerr << "Could not open the mixer window\n";
+                } else {
+                    if (!openRollWindow()) std::cerr << "Could not open the piano roll window\n";
+                    else rollFocusPending = true;   // the window's size is not the panel's: scroll to the notes again
+                }
             }
         }
         // Closing the mixer window with its own close button puts the mixer back.

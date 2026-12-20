@@ -43,7 +43,8 @@ struct BottomPanelState {
         RectPx dragStartRect{};
     };
     // Set by the pop-out-to-window button; UiMain takes it (Shift+F2 does the same from the keyboard).
-    bool windowRequested{false};
+    bool windowRequested{false};   // from the strip button: the shown docked tab
+    int windowTab{-1};             // from a floating title bar: that tab (a tabAt() index), -1 = none
     Floater floaters[kTabCount]{};
     Tab floatTop{Tab::PianoRoll};   // which floating panel is drawn on top (the last one clicked)
 

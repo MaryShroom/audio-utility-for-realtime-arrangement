@@ -114,6 +114,12 @@ RectPx dockButton(RectPx frame) noexcept {
     return RectPx{frame.x + frame.w - kFloatBtnW - 3.0f, frame.y + 1.0f, kFloatBtnW, BottomPanel::kFloatTitleH - 2.0f};
 }
 
+// The "own OS window" button on a floating panel's title bar, left of the dock button.
+RectPx osTitleButton(RectPx frame) noexcept {
+    const RectPx d = dockButton(frame);
+    return RectPx{d.x - 3.0f - kOsBtnW, d.y, kOsBtnW, d.h};
+}
+
 const char* snapLabel(int i) noexcept {
     switch (i) {
         case 0: return "1/4";
@@ -346,6 +352,10 @@ bool BottomPanel::updateFloating(
         state.dock(tab);
         return true;
     }
+    if (pointInRect(osTitleButton(r), mouse.x, mouse.y)) {
+        state.windowTab = BottomPanelState::index(tab);   // UiMain opens the window
+        return true;
+    }
 
     const std::uint8_t edges = floatresize::edgesAt(r, kFloatEdge, mouse.x, mouse.y);
     if (edges != 0) {   // an edge or corner, also along the title bar
@@ -425,6 +435,12 @@ void BottomPanel::renderFloatingFrame(
             paint.fill(dock, region, dragging ? theme::kShade : theme::kPaper);
             paint.outline(dock, region, theme::kPaper);
             drawIconIn(b, icons, IconId::DockIn, dock, viewportW, viewportH,
+                       dragging ? theme::kPaper : theme::kInk);
+
+            const RectPx osb = osTitleButton(frame);
+            paint.fill(osb, region, dragging ? theme::kShade : theme::kPaper);
+            paint.outline(osb, region, theme::kPaper);
+            drawIconIn(b, icons, IconId::PopOut, osb, viewportW, viewportH,
                        dragging ? theme::kPaper : theme::kInk);
 
             // The piano roll's SNAP buttons, in a strip under the title bar.
