@@ -1,4 +1,5 @@
 #include "ui/UiRenderer.hpp"
+#include "ui/OsWindow.hpp"
 #include "ui/UiWindow.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/FontAtlas.hpp"
@@ -137,6 +138,37 @@ void formatBarBeat(char* out, std::size_t n, int bar, double beatInBarQuarters, 
 }
 
 } // namespace
+
+void UiRenderer::renderRollWindow(OsWindow& win, const UiSnapshot& snapshot, const PianoRollState& roll,
+                                  const MidiPattern* pattern, const MidiClipInstance* instance) noexcept {
+    if (!win.isOpen()) return;
+    const bool hasScissor = ensureScissorProcs(scissorProcs_);   // the same function pointers in every context
+    const auto enableFn = hasScissor ? scissorProcs_.glEnable : nullptr;
+    const auto disableFn = hasScissor ? scissorProcs_.glDisable : nullptr;
+    const auto scissorFn = hasScissor ? scissorProcs_.glScissor : nullptr;
+
+    win.beginFrame(theme::kPaper);
+    const int w = win.drawableWidth();
+    const int h = win.drawableHeight();
+    // The SNAP strip on top, the notes under it: the same split as the floating roll panel.
+    const RectPx whole = BottomPanel::osWindowInnerRect(w, h);
+    const RectPx bounds = BottomPanel::contentRect(whole);
+    win.batch().begin();
+    bottomPanel_.renderSnapStrip(win.batch(), roll, smallFontAtlas_, win.glyphScratch(),
+                                 BottomPanel::floatingStripRect(whole), w, h, enableFn, disableFn, scissorFn);
+    if (pattern == nullptr || instance == nullptr) {
+        pianoRollWidget_.renderEmpty(win.batch(), fontAtlas_, win.glyphScratch(), bounds, w, h,
+                                     enableFn, disableFn, scissorFn);
+    } else {
+        const double playheadBeats = snapshot.songPosBeats - instance->startBeat + instance->offsetBeats;
+        pianoRollWidget_.render(win.batch(), roll, *pattern, playheadBeats,
+                                instance->offsetBeats, instance->offsetBeats + instance->lengthBeats,
+                                snapshot.beatsPerBar, fontAtlas_, win.glyphScratch(), bounds, w, h,
+                                enableFn, disableFn, scissorFn);
+    }
+    win.batch().flush();
+    win.endFrame();
+}
 
 void UiRenderer::render(
     const UiWindow& window,
@@ -464,7 +496,7 @@ void UiRenderer::render(
     if (panelState != nullptr && panelState->anyFloating()) {
         const BottomPanelState::Tab order[2] = {panelState->backTab(), panelState->floatTop};
         for (const BottomPanelState::Tab tab : order) {
-            if (!panelState->isFloating(tab)) continue;
+            if (!panelState->isFloatingInApp(tab)) continue;
             const RectPx frame = BottomPanel::floatingRect(*panelState, tab, w, h);
             bottomPanel_.renderFloatingFrame(
                 quadBatch_, *panelState, tab, roll, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,

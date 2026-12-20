@@ -22,7 +22,7 @@ std::filesystem::path AppSettings::defaultPath() {
 }
 
 namespace {
-const char* const kFloatNames[AppSettings::kFloatSlots] = {"mixer", "roll", "left", "right"};
+const char* const kFloatNames[AppSettings::kFloatSlots] = {"mixer", "roll", "left", "right", "osmixer", "osroll"};
 }
 
 AppSettings AppSettings::load(const std::filesystem::path& path) {

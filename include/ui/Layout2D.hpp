@@ -826,6 +826,9 @@ struct MouseInputState {
     bool toggleLeftPressed{false};    // F1
     bool toggleBottomPressed{false};  // F2
     bool toggleRightPressed{false};   // F3
+    bool windowLeftPressed{false};    // Shift+F1 (side panels have no OS window yet)
+    bool windowBottomPressed{false};  // Shift+F2: the shown bottom tab in its own OS window
+    bool windowRightPressed{false};   // Shift+F3
     bool undoPressed{false};       // Ctrl+Z
     bool savePressed{false};       // Ctrl+S
     bool redoPressed{false};       // Ctrl+Shift+Z or Ctrl+Y

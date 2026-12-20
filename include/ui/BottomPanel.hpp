@@ -33,6 +33,7 @@ struct BottomPanelState {
     enum class FloatDrag : std::uint8_t { None, Move, Resize };
     struct Floater {
         bool floating{false};
+        bool osWindow{false};   // floating = true, but the tab lives in its own OS window: no in-app frame is drawn or updated
         RectPx rect{};   // where it floats (w == 0: not placed yet)
         FloatDrag drag{FloatDrag::None};
         bool lastPressOnTitle{false};   // the press before this one was on the title bar (a double-click must be two title clicks)
@@ -41,6 +42,9 @@ struct BottomPanelState {
         float dragStartY{0.0f};
         RectPx dragStartRect{};
     };
+    // Set by the pop-out-to-window button; UiMain takes it (Shift+F2 does the same from the keyboard).
+    bool windowRequested{false};   // from the strip button: the shown docked tab
+    int windowTab{-1};             // from a floating title bar: that tab (a tabAt() index), -1 = none
     Floater floaters[kTabCount]{};
     Tab floatTop{Tab::PianoRoll};   // which floating panel is drawn on top (the last one clicked)
 
@@ -53,6 +57,8 @@ struct BottomPanelState {
     [[nodiscard]] Floater& floater(Tab t) noexcept { return floaters[index(t)]; }
     [[nodiscard]] const Floater& floater(Tab t) const noexcept { return floaters[index(t)]; }
     [[nodiscard]] bool isFloating(Tab t) const noexcept { return floater(t).floating; }
+    // Floating as an in-app frame (not in an OS window): the ones that are drawn, moved and resized here.
+    [[nodiscard]] bool isFloatingInApp(Tab t) const noexcept { return floater(t).floating && !floater(t).osWindow; }
     [[nodiscard]] bool anyFloating() const noexcept { return floaters[0].floating || floaters[1].floating; }
     [[nodiscard]] bool allFloating() const noexcept { return floaters[0].floating && floaters[1].floating; }
     [[nodiscard]] bool anyFloatDrag() const noexcept {
@@ -68,12 +74,17 @@ struct BottomPanelState {
     }
     void dock(Tab t) noexcept {
         floater(t).floating = false;
+        floater(t).osWindow = false;
         floater(t).drag = FloatDrag::None;
         tab = t;
         collapsed = false;
     }
     void dockAll() noexcept {
-        for (Floater& f : floaters) { f.floating = false; f.drag = FloatDrag::None; }
+        for (Floater& f : floaters) {
+            if (f.osWindow) continue;   // a tab in its own OS window comes back by closing that window (F4)
+            f.floating = false;
+            f.drag = FloatDrag::None;
+        }
         collapsed = false;
     }
     void popOut(Tab t) noexcept {
@@ -113,6 +124,14 @@ public:
             frame.y + top,
             std::max(0.0f, frame.w - 2.0f * inset),
             std::max(0.0f, frame.h - top - inset)};
+    }
+
+    // A panel in its own OS window is padded the same as the in-app floating panel (border + gap),
+    // so the mixer and the roll sit off the window edge the same way.
+    [[nodiscard]] static RectPx osWindowInnerRect(int width, int height) noexcept {
+        constexpr float kPad = kFloatBorder + kFloatPad;
+        return RectPx{kPad, kPad, std::max(0.0f, static_cast<float>(width) - 2.0f * kPad),
+                      std::max(0.0f, static_cast<float>(height) - 2.0f * kPad)};
     }
 
     // What a floating panel shows. The mixer fills the inner area. The piano roll keeps the strip
@@ -167,6 +186,22 @@ public:
         float minPanelH = 0.0f,
         float maxPanelH = 0.0f
     ) noexcept;
+
+    // The SNAP buttons alone, in a strip of their own: the piano roll in an OS window has no tabs.
+    // The notes go in contentRect(window bounds), under the strip.
+    static void updateSnapStrip(PianoRollState& roll, const MouseInputState& mouse, RectPx strip) noexcept;
+    void renderSnapStrip(
+        QuadBatch& batch,
+        const PianoRollState& roll,
+        const FontAtlas& font,
+        std::vector<GlyphQuadPx>& glyphScratch,
+        RectPx strip,
+        int viewportW,
+        int viewportH,
+        ScissorGuard::GlEnableFn glEnableFn,
+        ScissorGuard::GlDisableFn glDisableFn,
+        ScissorGuard::GlScissorFn glScissorFn
+    ) const noexcept;
 
     void renderTabBar(
         QuadBatch& batch,

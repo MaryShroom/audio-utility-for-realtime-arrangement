@@ -27,6 +27,7 @@ struct MidiClipInstance;
 namespace aura::ui {
 
 class UiWindow;
+class OsWindow;
 struct MouseInputState;
 struct MixerState;
 
@@ -43,6 +44,10 @@ class UiRenderer {
 public:
     // The UI font, for the OS popup menu (it shares the texture with its own GL context).
     [[nodiscard]] const FontAtlas& font() const noexcept { return fontAtlas_; }
+    // The piano roll filling an OS window (the empty hint when no clip is open). Call after the main
+    // window's frame was swapped; it leaves the main context current.
+    void renderRollWindow(OsWindow& win, const UiSnapshot& snapshot, const PianoRollState& roll,
+                          const MidiPattern* pattern, const MidiClipInstance* instance) noexcept;
     struct CachedScissorProcs {
         ScissorGuard::GlEnableFn glEnable{nullptr};
         ScissorGuard::GlDisableFn glDisable{nullptr};

@@ -115,6 +115,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.toggleRightPressed = false;
     mouse_.undoPressed = false;
     mouse_.savePressed = false;
+    mouse_.windowLeftPressed = mouse_.windowBottomPressed = mouse_.windowRightPressed = false;
     mouse_.redoPressed = false;
     mouse_.splitPressed = false;
     mouse_.duplicatePressed = false;
@@ -136,6 +137,22 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     SDL_Event ev{};
     if (SDL_WaitEventTimeout(&ev, std::max(0, timeoutMs)) != 0) {
         do {
+            // Another OS window's mouse / wheel / window events are not ours.
+            if (extraEvent_ != nullptr) {
+                Uint32 target = 0;
+                switch (ev.type) {
+                    case SDL_WINDOWEVENT:      target = ev.window.windowID; break;
+                    case SDL_MOUSEMOTION:      target = ev.motion.windowID; break;
+                    case SDL_MOUSEBUTTONDOWN:
+                    case SDL_MOUSEBUTTONUP:    target = ev.button.windowID; break;
+                    case SDL_MOUSEWHEEL:       target = ev.wheel.windowID; break;
+                    default: break;
+                }
+                if (target != 0 && target != SDL_GetWindowID(window_)) {
+                    extraEvent_(ev, extraEventUser_);
+                    continue;   // (in a do-while this jumps to the loop condition)
+                }
+            }
             switch (ev.type) {
                 case SDL_QUIT:
                     shouldClose_ = true;
@@ -145,6 +162,8 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                         ev.window.event == SDL_WINDOWEVENT_RESIZED) {
                         refreshDrawableSize();
                     }
+                    // With a second window open SDL no longer sends SDL_QUIT for this one.
+                    if (ev.window.event == SDL_WINDOWEVENT_CLOSE) shouldClose_ = true;
                     break;
                 case SDL_MOUSEMOTION:
                     updateMousePos(ev.motion.x, ev.motion.y);
@@ -196,9 +215,12 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                         }
                     }
                     if (ev.key.repeat == 0) {
-                        if (ev.key.keysym.sym == SDLK_F1) mouse_.toggleLeftPressed = true;
-                        if (ev.key.keysym.sym == SDLK_F2) mouse_.toggleBottomPressed = true;
-                        if (ev.key.keysym.sym == SDLK_F3) mouse_.toggleRightPressed = true;
+                        // F1/F2/F3 fold the panels; with Shift the same key sends that panel to its own window.
+                        const bool shift = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
+                        const SDL_Keycode k = ev.key.keysym.sym;
+                        if (k == SDLK_F1) (shift ? mouse_.windowLeftPressed : mouse_.toggleLeftPressed) = true;
+                        if (k == SDLK_F2) (shift ? mouse_.windowBottomPressed : mouse_.toggleBottomPressed) = true;
+                        if (k == SDLK_F3) (shift ? mouse_.windowRightPressed : mouse_.toggleRightPressed) = true;
                     }
                     if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_ESCAPE) {
                         mouse_.deselectPressed = true;

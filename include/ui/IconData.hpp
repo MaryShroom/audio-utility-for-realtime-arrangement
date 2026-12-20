@@ -15,6 +15,7 @@ enum class IconId : std::uint16_t {
     Metronome,
     FloatOut,   // pop a panel out of the layout
     DockIn,     // put a floating panel back
+    PopOut,     // send a panel to its own OS window (same drawing as FloatOut until the designer picks one)
     Count
 };
 
@@ -190,6 +191,7 @@ inline constexpr PathCmd kDockIn[] = {
         case IconId::Metronome: return {icon_paths::kMetronome, FillRule::EvenOdd};
         case IconId::FloatOut:  return {icon_paths::kFloatOut, FillRule::NonZero};
         case IconId::DockIn:    return {icon_paths::kDockIn, FillRule::EvenOdd};
+        case IconId::PopOut:    return {icon_paths::kFloatOut, FillRule::NonZero};
         case IconId::Count:     break;
     }
     return {};

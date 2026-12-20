@@ -15,6 +15,7 @@ constexpr float kTabGap = 4.0f;
 constexpr float kToggleBtnW = 24.0f;
 constexpr float kSnapBtnW = 40.0f;
 constexpr float kSnapGap = 4.0f;
+constexpr float kOsBtnW = 24.0f;      // the "own OS window" button, left of the pop-out button
 constexpr float kFloatBtnW = 24.0f;   // the pop-out button in the docked tab strip, the dock button in the title bar
 constexpr float kIconPx = 16.0f;      // the icons are baked at this size: draw them 1:1
 constexpr float kRightPad = 6.0f;
@@ -51,7 +52,7 @@ RectPx tabRect(RectPx panel, const BottomPanelState& state, Tab tab) noexcept {
 
 // The collapse arrow and the pop-out button sit at the right end of the docked strip.
 bool toggleFits(RectPx panel, const BottomPanelState& state) noexcept {
-    return panel.w >= (tabsWidth(state) + kToggleBtnW + kSnapGap + kFloatBtnW + kRightPad + 16.0f);
+    return panel.w >= (tabsWidth(state) + kToggleBtnW + kSnapGap + kFloatBtnW + kSnapGap + kOsBtnW + kRightPad + 16.0f);
 }
 
 RectPx toggleButton(RectPx panel) noexcept {
@@ -68,8 +69,13 @@ RectPx floatButton(RectPx panel) noexcept {
     return RectPx{t.x - kSnapGap - kFloatBtnW, panel.y, kFloatBtnW, BottomPanel::kTabH};
 }
 
+RectPx osButton(RectPx panel) noexcept {
+    const RectPx f = floatButton(panel);
+    return RectPx{f.x - kSnapGap - kOsBtnW, panel.y, kOsBtnW, BottomPanel::kTabH};
+}
+
 float reservedRight(RectPx panel, const BottomPanelState& state) noexcept {
-    return toggleFits(panel, state) ? (kToggleBtnW + kSnapGap + kFloatBtnW + kSnapGap) : 0.0f;
+    return toggleFits(panel, state) ? (kToggleBtnW + kSnapGap + kFloatBtnW + kSnapGap + kOsBtnW + kSnapGap) : 0.0f;
 }
 
 // Snap buttons exist only if the strip is wide enough for tabs, toggle, and buttons.
@@ -94,6 +100,12 @@ bool floatSnapFits(RectPx strip) noexcept {
 
 RectPx dockButton(RectPx frame) noexcept {
     return RectPx{frame.x + frame.w - kFloatBtnW - 3.0f, frame.y + 1.0f, kFloatBtnW, BottomPanel::kFloatTitleH - 2.0f};
+}
+
+// The "own OS window" button on a floating panel's title bar, left of the dock button.
+RectPx osTitleButton(RectPx frame) noexcept {
+    const RectPx d = dockButton(frame);
+    return RectPx{d.x - 3.0f - kOsBtnW, d.y, kOsBtnW, d.h};
 }
 
 const char* snapLabel(int i) noexcept {
@@ -192,6 +204,11 @@ void BottomPanel::update(
         return;
     }
 
+    if (toggleFits(panel, state) && pointInRect(osButton(panel), mouse.x, mouse.y)) {
+        state.windowRequested = true;   // UiMain decides what the shown tab can do
+        return;
+    }
+
     for (int i = 0; i < BottomPanelState::kTabCount; ++i) {
         const Tab t = BottomPanelState::tabAt(i);
         if (state.isFloating(t) || !pointInRect(tabRect(panel, state, t), mouse.x, mouse.y)) continue;
@@ -236,6 +253,50 @@ RectPx BottomPanel::floatingBodyRect(RectPx inner, Tab tab) noexcept {
     return tab == Tab::PianoRoll ? contentRect(inner) : inner;
 }
 
+void BottomPanel::updateSnapStrip(PianoRollState& roll, const MouseInputState& mouse, RectPx strip) noexcept {
+    if (!mouse.leftPressed || !floatSnapFits(strip)) return;
+    for (int i = 0; i < 3; ++i) {
+        if (pointInRect(snapButton(strip, i, 0.0f), mouse.x, mouse.y)) {
+            roll.snapIndex = static_cast<std::uint8_t>(i);
+            return;
+        }
+    }
+}
+
+void BottomPanel::renderSnapStrip(
+    QuadBatch& batch,
+    const PianoRollState& roll,
+    const FontAtlas& font,
+    std::vector<GlyphQuadPx>& glyphScratch,
+    RectPx strip,
+    int viewportW,
+    int viewportH,
+    ScissorGuard::GlEnableFn glEnableFn,
+    ScissorGuard::GlDisableFn glDisableFn,
+    ScissorGuard::GlScissorFn glScissorFn
+) const noexcept {
+    if (viewportW <= 0 || viewportH <= 0 || strip.w <= 0.0f || !floatSnapFits(strip)) return;
+    drawClippedRegion(
+        batch, strip, viewportW, viewportH, glEnableFn, glDisableFn, glScissorFn,
+        [&](QuadBatch& b) noexcept {
+            const Painter paint{b, viewportW, viewportH};
+            const TextPainter words{paint, font, glyphScratch};
+            const RectPx first = snapButton(strip, 0, 0.0f);
+            const float labelW = font.measureTextWidth("SNAP");
+            words.text(
+                "SNAP", std::floor(first.x - kSnapLabelGap - labelW),
+                std::floor(strip.y + (kTabH - (font.ascent() - font.descent())) / 2.0f),
+                strip, theme::kInk);
+            for (int i = 0; i < 3; ++i) {
+                const RectPx r = snapButton(strip, i, 0.0f);
+                const bool on = (roll.snapIndex == i);
+                paint.fill(r, strip, on ? theme::kInk : theme::kPaper);
+                paint.outline(r, strip, theme::kInk);
+                words.centred(snapLabel(i), r, strip, on ? theme::kPaper : theme::kInk);
+            }
+        });
+}
+
 bool BottomPanel::updateFloating(
     BottomPanelState& state,
     Tab tab,
@@ -277,6 +338,10 @@ bool BottomPanel::updateFloating(
 
     if (pointInRect(dockButton(r), mouse.x, mouse.y)) {
         state.dock(tab);
+        return true;
+    }
+    if (pointInRect(osTitleButton(r), mouse.x, mouse.y)) {
+        state.windowTab = BottomPanelState::index(tab);   // UiMain opens the window
         return true;
     }
 
@@ -359,6 +424,12 @@ void BottomPanel::renderFloatingFrame(
             paint.outline(dock, region, theme::kPaper);
             icons.drawInSlot(b, IconId::DockIn, dock, viewportW, viewportH,
                                dragging ? theme::kPaper : theme::kInk);
+
+            const RectPx osb = osTitleButton(frame);
+            paint.fill(osb, region, dragging ? theme::kShade : theme::kPaper);
+            paint.outline(osb, region, theme::kPaper);
+            drawIconIn(b, icons, IconId::PopOut, osb, viewportW, viewportH,
+                       dragging ? theme::kPaper : theme::kInk);
 
             // The piano roll's SNAP buttons, in a strip under the title bar.
             if (tab == Tab::PianoRoll) {
@@ -446,6 +517,11 @@ void BottomPanel::renderTabBar(
 
 
             if (toggleFits(panel, state)) {
+                const RectPx orr = osButton(panel);
+                paint.fill(orr, strip, theme::kPaper);
+                paint.outline(orr, strip, theme::kInk);
+                drawIconIn(b, icons, IconId::PopOut, orr, viewportW, viewportH, theme::kInk);
+
                 const RectPx fr = floatButton(panel);
                 paint.fill(fr, strip, theme::kPaper);
                 paint.outline(fr, strip, theme::kInk);
