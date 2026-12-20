@@ -92,18 +92,6 @@ bool floatSnapFits(RectPx strip) noexcept {
     return strip.w >= 3.0f * kSnapBtnW + 2.0f * kSnapGap + kRightPad + 70.0f;
 }
 
-// An icon from the atlas, centred in `slot` at its baked size (whole pixels, so it stays sharp).
-void drawIconIn(QuadBatch& batch, const IconAtlas& icons, IconId id, RectPx slot,
-                int viewportW, int viewportH, ColorRgb colour) noexcept {
-    const float size = static_cast<float>(icons.iconPixelSize() > 0 ? icons.iconPixelSize() : static_cast<int>(kIconPx));
-    const RectPx r{
-        std::floor(slot.x + (slot.w - size) * 0.5f),
-        std::floor(slot.y + (slot.h - size) * 0.5f),
-        size, size};
-    const RectNdc ndc = toNdc(r, viewportW, viewportH);
-    icons.drawIcon(batch, id, ndc.left, ndc.bottom, ndc.right, ndc.top, colour.r, colour.g, colour.b);
-}
-
 RectPx dockButton(RectPx frame) noexcept {
     return RectPx{frame.x + frame.w - kFloatBtnW - 3.0f, frame.y + 1.0f, kFloatBtnW, BottomPanel::kFloatTitleH - 2.0f};
 }
@@ -369,8 +357,8 @@ void BottomPanel::renderFloatingFrame(
             const RectPx dock = dockButton(frame);
             paint.fill(dock, region, dragging ? theme::kShade : theme::kPaper);
             paint.outline(dock, region, theme::kPaper);
-            drawIconIn(b, icons, IconId::DockIn, dock, viewportW, viewportH,
-                       dragging ? theme::kPaper : theme::kInk);
+            icons.drawInSlot(b, IconId::DockIn, dock, viewportW, viewportH,
+                               dragging ? theme::kPaper : theme::kInk);
 
             // The piano roll's SNAP buttons, in a strip under the title bar.
             if (tab == Tab::PianoRoll) {
@@ -461,7 +449,7 @@ void BottomPanel::renderTabBar(
                 const RectPx fr = floatButton(panel);
                 paint.fill(fr, strip, theme::kPaper);
                 paint.outline(fr, strip, theme::kInk);
-                drawIconIn(b, icons, IconId::FloatOut, fr, viewportW, viewportH, theme::kInk);
+                icons.drawInSlot(b, IconId::FloatOut, fr, viewportW, viewportH, theme::kInk);
 
                 const RectPx tr = toggleButton(panel);
                 paint.fill(tr, strip, theme::kPaper);

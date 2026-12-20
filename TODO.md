@@ -156,6 +156,13 @@
   - [ ] A queue of messages with a level (info / warning / error); errors stay longer and need a click to dismiss
   - [ ] Move the browser's `say()` messages, save / open results and "could not add track" (now only on `std::cerr`) onto it
   - [ ] Wrap long text (`wrapText`), keep it inside the window at any size, never block clicks on what is under it
+- [ ] **Icons (`IconAtlas`)**
+  - [x] FloatOut / DockIn come from the atlas; `IconAtlas::drawInSlot` is the one place that centres an icon on whole pixels
+  - [x] Loop icon redrawn on the 16 px grid with 2 px strokes (the first one was grey and uneven)
+  - [ ] Record icon: use it for the track record-arm (now stacked rows in `drawRecordDot`) and for a transport record button
+  - [ ] Metronome icon in the atlas is only a triangle (no pendulum); the transport uses `Icons.cpp`. Redraw or delete it. Play / Stop / Pause in the atlas are unused (the transport draws its own): use one system, not two
+  - [ ] Icons needed soon: folder, wav file, save, close (x), plus, window (OS window pop-out)
+  - [ ] Bake at the UI scale (the atlas is built once at 16 px)
 - [ ] **Theme**
   - [ ] Runtime `Theme` struct replacing the `AuraTheme.hpp` constants and inline colours
   - [ ] Settings: Paper / Dark / Blueprint

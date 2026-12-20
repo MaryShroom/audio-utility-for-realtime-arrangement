@@ -1,6 +1,8 @@
 #pragma once
 
+#include "ui/AuraTheme.hpp"
 #include "ui/IconData.hpp"
+#include "ui/Layout2D.hpp"
 #include "ui/QuadBatch.hpp"
 
 #include <SDL2/SDL_opengl.h>
@@ -46,6 +48,11 @@ public:
         float b,
         float coverage = 1.0f
     ) const noexcept;
+
+    // Draws icon `id` in one colour, centred in `slot`, at its baked size on whole pixels (so it stays
+    // sharp). Pixel coordinates; this is what the buttons use.
+    void drawInSlot(QuadBatch& batch, IconId id, RectPx slot, int viewportW, int viewportH,
+                    ColorRgb colour) const noexcept;
 
 private:
     static constexpr std::size_t kIconCount = static_cast<std::size_t>(IconId::Count);

@@ -84,26 +84,41 @@ inline constexpr PathCmd kPause[] = {
     {PathOp::Close},
 };
 
+// Two arrows chasing each other. Drawn on a 16 px grid (1 unit = 1 px at the baked size of 16) with
+// 2 px strokes, so the lines are solid, not grey. Every piece runs the same way round, so the
+// pieces add up under the non-zero rule where they touch.
 inline constexpr PathCmd kLoop[] = {
-    {PathOp::MoveTo, 17.0f / 24.0f, 2.0f / 24.0f},
-    {PathOp::LineTo, 21.0f / 24.0f, 6.0f / 24.0f},
-    {PathOp::LineTo, 17.0f / 24.0f, 10.0f / 24.0f},
-    {PathOp::LineTo, 17.0f / 24.0f, 7.0f / 24.0f},
-    {PathOp::LineTo, 7.0f / 24.0f,  7.0f / 24.0f},
-    {PathOp::LineTo, 7.0f / 24.0f,  13.0f / 24.0f},
-    {PathOp::LineTo, 5.0f / 24.0f,  13.0f / 24.0f},
-    {PathOp::LineTo, 5.0f / 24.0f,  5.0f / 24.0f},
-    {PathOp::LineTo, 17.0f / 24.0f, 5.0f / 24.0f},
+    // top bar, then its arrow head (pointing right)
+    {PathOp::MoveTo,  3.0f / 16.0f,  3.0f / 16.0f},
+    {PathOp::LineTo, 11.0f / 16.0f,  3.0f / 16.0f},
+    {PathOp::LineTo, 11.0f / 16.0f,  5.0f / 16.0f},
+    {PathOp::LineTo,  3.0f / 16.0f,  5.0f / 16.0f},
     {PathOp::Close},
-    {PathOp::MoveTo, 7.0f / 24.0f,  22.0f / 24.0f},
-    {PathOp::LineTo, 3.0f / 24.0f,  18.0f / 24.0f},
-    {PathOp::LineTo, 7.0f / 24.0f,  14.0f / 24.0f},
-    {PathOp::LineTo, 7.0f / 24.0f,  17.0f / 24.0f},
-    {PathOp::LineTo, 17.0f / 24.0f, 17.0f / 24.0f},
-    {PathOp::LineTo, 17.0f / 24.0f, 11.0f / 24.0f},
-    {PathOp::LineTo, 19.0f / 24.0f, 11.0f / 24.0f},
-    {PathOp::LineTo, 19.0f / 24.0f, 19.0f / 24.0f},
-    {PathOp::LineTo, 7.0f / 24.0f,  19.0f / 24.0f},
+    {PathOp::MoveTo, 10.0f / 16.0f,  1.0f / 16.0f},
+    {PathOp::LineTo, 14.0f / 16.0f,  4.0f / 16.0f},
+    {PathOp::LineTo, 10.0f / 16.0f,  7.0f / 16.0f},
+    {PathOp::Close},
+    // left side going up to the top bar
+    {PathOp::MoveTo,  2.0f / 16.0f,  3.0f / 16.0f},
+    {PathOp::LineTo,  4.0f / 16.0f,  3.0f / 16.0f},
+    {PathOp::LineTo,  4.0f / 16.0f,  9.0f / 16.0f},
+    {PathOp::LineTo,  2.0f / 16.0f,  9.0f / 16.0f},
+    {PathOp::Close},
+    // bottom bar, then its arrow head (pointing left)
+    {PathOp::MoveTo,  5.0f / 16.0f, 11.0f / 16.0f},
+    {PathOp::LineTo, 13.0f / 16.0f, 11.0f / 16.0f},
+    {PathOp::LineTo, 13.0f / 16.0f, 13.0f / 16.0f},
+    {PathOp::LineTo,  5.0f / 16.0f, 13.0f / 16.0f},
+    {PathOp::Close},
+    {PathOp::MoveTo,  6.0f / 16.0f,  9.0f / 16.0f},
+    {PathOp::LineTo,  6.0f / 16.0f, 15.0f / 16.0f},
+    {PathOp::LineTo,  2.0f / 16.0f, 12.0f / 16.0f},
+    {PathOp::Close},
+    // right side coming down from the top arrow
+    {PathOp::MoveTo, 12.0f / 16.0f,  7.0f / 16.0f},
+    {PathOp::LineTo, 14.0f / 16.0f,  7.0f / 16.0f},
+    {PathOp::LineTo, 14.0f / 16.0f, 13.0f / 16.0f},
+    {PathOp::LineTo, 12.0f / 16.0f, 13.0f / 16.0f},
     {PathOp::Close},
 };
 

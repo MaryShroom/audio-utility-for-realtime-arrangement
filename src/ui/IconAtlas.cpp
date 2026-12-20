@@ -307,4 +307,16 @@ void IconAtlas::drawIcon(
     );
 }
 
+void IconAtlas::drawInSlot(QuadBatch& batch, IconId id, RectPx slot, int viewportW, int viewportH,
+                           ColorRgb colour) const noexcept {
+    const float size = static_cast<float>(iconPixelSize_);
+    if (textureId_ == 0 || size <= 0.0f) return;
+    const RectPx r{
+        std::floor(slot.x + (slot.w - size) * 0.5f),
+        std::floor(slot.y + (slot.h - size) * 0.5f),
+        size, size};
+    const RectNdc ndc = toNdc(r, viewportW, viewportH);
+    drawIcon(batch, id, ndc.left, ndc.bottom, ndc.right, ndc.top, colour.r, colour.g, colour.b);
+}
+
 } // namespace aura::ui

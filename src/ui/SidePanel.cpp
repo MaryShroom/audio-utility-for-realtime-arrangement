@@ -61,17 +61,6 @@ bool stripFloatFits(RectPx panel) noexcept {
     return panel.w >= kToggleBtnW + 2.0f * kStripPad && panel.h >= 2.0f * (kStripBtnH + kStripPad) + kStripPad;
 }
 
-void drawIconIn(QuadBatch& batch, const IconAtlas& icons, IconId id, RectPx slot,
-                int viewportW, int viewportH, ColorRgb colour) noexcept {
-    const float size = static_cast<float>(icons.iconPixelSize() > 0 ? icons.iconPixelSize() : static_cast<int>(kIconPx));
-    const RectPx r{
-        std::floor(slot.x + (slot.w - size) * 0.5f),
-        std::floor(slot.y + (slot.h - size) * 0.5f),
-        size, size};
-    const RectNdc ndc = toNdc(r, viewportW, viewportH);
-    icons.drawIcon(batch, id, ndc.left, ndc.bottom, ndc.right, ndc.top, colour.r, colour.g, colour.b);
-}
-
 constexpr float kFloatBtnW = 24.0f;
 
 RectPx dockButton(RectPx frame) noexcept {
@@ -266,8 +255,8 @@ void SidePanel::renderFloating(
             const RectPx dock = dockButton(frame);
             paint.fill(dock, region, dragging ? theme::kShade : theme::kPaper);
             paint.outline(dock, region, theme::kPaper);
-            drawIconIn(b, icons, IconId::DockIn, dock, viewportW, viewportH,
-                       dragging ? theme::kPaper : theme::kInk);
+            icons.drawInSlot(b, IconId::DockIn, dock, viewportW, viewportH,
+                               dragging ? theme::kPaper : theme::kInk);
 
             // Three small steps in the bottom right corner: the edges resize.
             for (int i = 0; i < 3; ++i) {
@@ -311,7 +300,7 @@ void SidePanel::render(
                 const RectPx fr = stripFloat(panel);
                 paint.fill(fr, panel, theme::kPaper);
                 paint.outline(fr, panel, theme::kInk);
-                drawIconIn(b, icons, IconId::FloatOut, fr, viewportW, viewportH, theme::kInk);
+                icons.drawInSlot(b, IconId::FloatOut, fr, viewportW, viewportH, theme::kInk);
             }
             return;
         }
@@ -335,7 +324,7 @@ void SidePanel::render(
             const RectPx fr = floatButton(panel);
             paint.fill(fr, header, theme::kPaper);
             paint.outline(fr, header, theme::kInk);
-            drawIconIn(b, icons, IconId::FloatOut, fr, viewportW, viewportH, theme::kInk);
+            icons.drawInSlot(b, IconId::FloatOut, fr, viewportW, viewportH, theme::kInk);
         }
 
         const float titleRightLimit = showFloat ? (floatButton(panel).x - 4.0f)
