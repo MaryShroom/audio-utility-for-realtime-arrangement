@@ -306,9 +306,22 @@ int main() {
     aura::ui::AppSettings::FloatPlace mixerWinPlace{};   // the mixer window's last rect (kept after it closes)
     aura::ui::AppSettings::FloatPlace mixerWinSeen{};    // the rect seen last frame
     std::uint64_t mixerWinMovedMs = 0;                   // when it last changed: saved once it has been still a moment
+    // The piano roll in its own OS window (Shift+F2 / the strip button): the same PianoRollWidget
+    // and PianoRollState as the docked tab, so the edit and undo code below serves both.
+    aura::ui::OsWindow rollWindow;
+    aura::ui::AppSettings::FloatPlace rollWinPlace{};
+    aura::ui::AppSettings::FloatPlace rollWinSeen{};
+    std::uint64_t rollWinMovedMs = 0;
+    struct ExtraWindows {
+        aura::ui::DetachedMixer* mixer;
+        aura::ui::OsWindow* roll;
+    } extraWindows{&detachedMixer, &rollWindow};
     window.setExtraEventHandler(
-        [](const SDL_Event& ev, void* user) { static_cast<aura::ui::DetachedMixer*>(user)->handleEvent(ev); },
-        &detachedMixer);
+        [](const SDL_Event& ev, void* user) {
+            auto* w = static_cast<ExtraWindows*>(user);
+            if (!w->mixer->handleEvent(ev)) w->roll->handleEvent(ev);
+        },
+        &extraWindows);
     aura::ui::TimelineState timelineState;
     UndoStack undoStack;
 
@@ -409,12 +422,15 @@ int main() {
 
         // The mixer's OS window: where it was last, and whether it was open (reopened below).
         mixerWinPlace = settings.floats[AS::kOsMixer];
+        rollWinPlace = settings.floats[AS::kOsRoll];
     }
 
-    // Opens the mixer's OS window where it was last (or, if that place is no longer on a display,
-    // at a default place) and takes the mixer out of the bottom panel.
-    const auto openMixerWindow = [&]() -> bool {
-        int x = mixerWinPlace.x, y = mixerWinPlace.y, w = mixerWinPlace.w, h = mixerWinPlace.h;
+    // Opens an OS window where it was last (or, if that place is no longer on a display, at a default
+    // place) and takes its tab out of the bottom panel. `open` is the window's own open().
+    const auto openTabWindow = [&](const char* label, aura::ui::AppSettings::FloatPlace& place,
+                                   aura::ui::AppSettings::FloatPlace& seen, std::uint64_t& movedMs,
+                                   aura::ui::BottomPanelState::Tab tab, int defaultW, int defaultH, auto&& open) -> bool {
+        int x = place.x, y = place.y, w = place.w, h = place.h;
         // A saved 0, 0 is "unknown" (native Wayland cannot report positions): the size is still used.
         const bool knowsPosition = aura::ui::OsWindow::positionIsReliable() && !(x == 0 && y == 0);
         bool placed = false;
@@ -427,24 +443,35 @@ int main() {
             }
         }
         if (!placed) {
-            w = 900;
-            h = 300;
+            w = defaultW;
+            h = defaultH;
             aura::ui::OsWindow::defaultPlacement(SDL_GL_GetCurrentWindow(), x, y, w, h);
         }
-        std::cerr << "Mixer window: " << (placed ? "restored" : "default") << " " << w << "x" << h << " at " << x << ',' << y
+        std::cerr << label << " window: " << (placed ? "restored" : "default") << " " << w << "x" << h << " at " << x << ',' << y
                   << " (video driver " << (SDL_GetCurrentVideoDriver() != nullptr ? SDL_GetCurrentVideoDriver() : "?") << ")\n";
-        if (!detachedMixer.open(x, y, w, h)) return false;
+        if (!open(x, y, w, h)) return false;
         // The new window's rect only counts once it has stayed the same for a moment. Without this a
         // quick close and reopen compared the first frame's values (before the window manager has
         // placed and sized it) with the old window's timer and saved them at once.
-        mixerWinSeen = aura::ui::AppSettings::FloatPlace{};
-        mixerWinMovedMs = SDL_GetTicks64();
-        panelState.popOut(aura::ui::BottomPanelState::Tab::Mixer);
-        panelState.floater(aura::ui::BottomPanelState::Tab::Mixer).osWindow = true;
+        seen = aura::ui::AppSettings::FloatPlace{};
+        movedMs = SDL_GetTicks64();
+        panelState.popOut(tab);
+        panelState.floater(tab).osWindow = true;
         return true;
+    };
+    const auto openMixerWindow = [&]() -> bool {
+        return openTabWindow("Mixer", mixerWinPlace, mixerWinSeen, mixerWinMovedMs, aura::ui::BottomPanelState::Tab::Mixer, 900, 300,
+                             [&](int x, int y, int w, int h) { return detachedMixer.open(x, y, w, h); });
+    };
+    const auto openRollWindow = [&]() -> bool {
+        return openTabWindow("Piano roll", rollWinPlace, rollWinSeen, rollWinMovedMs, aura::ui::BottomPanelState::Tab::PianoRoll, 900, 400,
+                             [&](int x, int y, int w, int h) { return rollWindow.open("AURA - Piano Roll", x, y, w, h); });
     };
     if (settings.floats[aura::ui::AppSettings::kOsMixer].floating && !openMixerWindow()) {
         std::cerr << "Could not reopen the mixer window\n";
+    }
+    if (settings.floats[aura::ui::AppSettings::kOsRoll].floating && !openRollWindow()) {
+        std::cerr << "Could not reopen the piano roll window\n";
     }
     rollState.snapIndex = static_cast<std::uint8_t>(settings.snapIndex);
     timelineState.pxPerBeat = static_cast<float>(settings.timelineZoom);
@@ -845,9 +872,16 @@ int main() {
             panelState.dock(BTab::Mixer);
             panelState.collapsed = wasCollapsed;   // dock() unfolds; leave the fold as the user had it
         };
+        const auto dockRoll = [&]() noexcept {
+            const bool wasCollapsed = panelState.collapsed;
+            rollWindow.close();
+            panelState.dock(BTab::PianoRoll);
+            panelState.collapsed = wasCollapsed;
+            rollState.drag = aura::ui::PianoRollState::Drag::None;
+        };
         // Shift+F2 or the strip button: the shown bottom tab goes to its own OS window. With the mixer
-        // shown, the mixer goes and the roll becomes the shown tab; the roll has no window yet, so a
-        // second press does nothing for now. Closing the window docks the mixer again.
+        // shown, the mixer goes and the roll becomes the shown tab; a second press sends the roll out.
+        // Closing a window docks its tab again.
         // A held key sends a stream of presses (the window that opens takes the focus, which also
         // restarts the repeat), so ignore presses that come right after one.
         static std::uint64_t lastMixerToggleMs = 0;
@@ -855,14 +889,18 @@ int main() {
         const bool popOutAllowed = toggleNowMs - lastMixerToggleMs >= 400;
         const bool popOutAsked = mouse.windowBottomPressed || panelState.windowRequested;
         panelState.windowRequested = false;
-        if (popOutAsked && popOutAllowed && timelineState.renameTrack < 0) {
+        if (popOutAsked && popOutAllowed && timelineState.renameTrack < 0 && !panelState.allFloating()) {
             lastMixerToggleMs = toggleNowMs;
-            if (panelState.tab == BTab::Mixer && !panelState.isFloating(BTab::Mixer)) {
+            if (panelState.tab == BTab::Mixer) {
                 if (!openMixerWindow()) std::cerr << "Could not open the mixer window\n";
+            } else if (panelState.tab == BTab::PianoRoll) {
+                if (!openRollWindow()) std::cerr << "Could not open the piano roll window\n";
+                else rollFocusPending = true;   // the window's size is not the panel's: scroll to the notes again
             }
         }
         // Closing the mixer window with its own close button puts the mixer back.
         if (detachedMixer.isOpen() && detachedMixer.closeRequested()) dockMixer();
+        if (rollWindow.isOpen() && rollWindow.closeRequested()) dockRoll();
 
         // Renaming a track: the text box owns the keyboard, so shortcuts (Delete, S, Ctrl+Z ...) are
         // switched off while it is open.
@@ -872,6 +910,16 @@ int main() {
             mouse.selectAllPressed = mouse.deselectPressed = false;
             mouse.undoPressed = mouse.redoPressed = mouse.savePressed = false;
             mouse.toggleLeftPressed = mouse.toggleBottomPressed = mouse.toggleRightPressed = false;
+        }
+
+        // While the piano roll's own window has the keyboard focus, the editing keys are for it alone
+        // (the pointer position in the main window means nothing then).
+        const aura::ui::MouseInputState rollKeys = mouse;
+        if (rollWindow.isOpen() && rollWindow.hasKeyboardFocus()) {
+            mouse.deletePressed = mouse.splitPressed = mouse.duplicatePressed = false;
+            mouse.duplicateSharedPressed = mouse.makeUniquePressed = false;
+            mouse.copyPressed = mouse.cutPressed = mouse.pastePressed = false;
+            mouse.selectAllPressed = mouse.deselectPressed = false;
         }
 
         // Clip editing keys go to whatever is under the mouse: the timeline, or the piano roll.
@@ -933,6 +981,7 @@ int main() {
                 if (patternStore.valid(pid)) {
                     rollTarget = {true, timelineState.openRollTrack, timelineState.openRollClip, pid};
                     if (panelState.isFloating(aura::ui::BottomPanelState::Tab::PianoRoll)) {
+                        rollWindow.raise();   // (no-op unless the roll is in its own window)
                         panelState.floatTop = aura::ui::BottomPanelState::Tab::PianoRoll;   // already out: bring it to the front
                     } else {
                         panelState.tab = aura::ui::BottomPanelState::Tab::PianoRoll;
@@ -1288,21 +1337,27 @@ int main() {
             rightPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None;
         // The mixer window's rect: remembered once it has stayed put for a moment (a drag across the
         // screen would otherwise write the file on every step).
-        if (detachedMixer.isOpen()) {
+        const auto trackWindowRect = [&](bool isOpen, auto&& placementOf, aura::ui::AppSettings::FloatPlace& place,
+                                         aura::ui::AppSettings::FloatPlace& seen, std::uint64_t& movedMs) {
+            if (!isOpen) return;
             aura::ui::AppSettings::FloatPlace cur;
-            detachedMixer.placement(cur.x, cur.y, cur.w, cur.h);
+            placementOf(cur.x, cur.y, cur.w, cur.h);
             if (!aura::ui::OsWindow::positionIsReliable()) {   // native Wayland: keep the old position, save the size
-                cur.x = mixerWinPlace.x;
-                cur.y = mixerWinPlace.y;
+                cur.x = place.x;
+                cur.y = place.y;
             }
             const std::uint64_t nowMs = SDL_GetTicks64();
-            if (!(cur == mixerWinSeen)) {
-                mixerWinSeen = cur;
-                mixerWinMovedMs = nowMs;
-            } else if (nowMs - mixerWinMovedMs >= 400) {
-                mixerWinPlace = cur;
+            if (!(cur == seen)) {
+                seen = cur;
+                movedMs = nowMs;
+            } else if (nowMs - movedMs >= 400) {
+                place = cur;
             }
-        }
+        };
+        trackWindowRect(detachedMixer.isOpen(), [&](int& x, int& y, int& w, int& h) { detachedMixer.placement(x, y, w, h); },
+                        mixerWinPlace, mixerWinSeen, mixerWinMovedMs);
+        trackWindowRect(rollWindow.isOpen(), [&](int& x, int& y, int& w, int& h) { rollWindow.placement(x, y, w, h); },
+                        rollWinPlace, rollWinSeen, rollWinMovedMs);
         if (!panelState.resizing && !leftPanelState.resizing && !rightPanelState.resizing && !floatDragging) {
             aura::ui::AppSettings now = settings;
             now.leftWidth = static_cast<int>(std::lround(leftPanelState.customWidthPx));
@@ -1333,6 +1388,8 @@ int main() {
                 }
                 now.floats[AS::kOsMixer] = mixerWinPlace;
                 now.floats[AS::kOsMixer].floating = detachedMixer.isOpen();
+                now.floats[AS::kOsRoll] = rollWinPlace;
+                now.floats[AS::kOsRoll].floating = rollWindow.isOpen();
                 now.floats[AS::kFloatLeft] = place(leftPanelState.floating, leftPanelState.floatRect);
                 now.floats[AS::kFloatRight] = place(rightPanelState.floating, rightPanelState.floatRect);
             }
@@ -1384,6 +1441,24 @@ int main() {
         }
 
         detachedMixer.update(dtSec, mixer, engine);
+        if (rollWindow.isOpen()) {
+            // The window's own mouse, plus the editing keys when this window has the keyboard focus
+            // (keys always arrive in the main event loop).
+            rollWindow.pollModifiers();
+            aura::ui::MouseInputState rm = rollWindow.mouse();
+            if (rollWindow.hasKeyboardFocus()) {
+                rm.deletePressed = rollKeys.deletePressed;
+                rm.copyPressed = rollKeys.copyPressed;
+                rm.cutPressed = rollKeys.cutPressed;
+                rm.pastePressed = rollKeys.pastePressed;
+                rm.selectAllPressed = rollKeys.selectAllPressed;
+                rm.deselectPressed = rollKeys.deselectPressed;
+            }
+            updateTabContent(BTab::PianoRoll,
+                             aura::ui::RectPx{0.0f, 0.0f, static_cast<float>(rollWindow.drawableWidth()),
+                                              static_cast<float>(rollWindow.drawableHeight())}, rm);
+            rollWindow.endInput();
+        }
 
         mouse.scrubbingTimeline = (timelineState.drag == aura::ui::TimelineState::Drag::Ruler);
 
@@ -1423,6 +1498,10 @@ int main() {
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
                         &trackMenuState, trackMenuItems, &browserState);
         window.endFrame();
+        if (rollWindow.isOpen()) {
+            renderer.renderRollWindow(rollWindow, snapshot, rollState, rollPattern,
+                                      rollPattern != nullptr ? &rollInstance : nullptr);
+        }
         detachedMixer.render(snapshot, renderer.font());   // after the main swap; leaves the main context current
 
         const bool overVertHandle =

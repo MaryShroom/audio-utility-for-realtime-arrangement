@@ -53,6 +53,11 @@ public:
     // with one display, centred horizontally near its bottom.
     static void defaultPlacement(SDL_Window* reference, int& x, int& y, int& w, int& h) noexcept;
 
+    // Keys go to the main window's event loop whichever window has the focus; this tells which one it was,
+    // so the widgets in this window can take the editing keys (Delete, Ctrl+C ...).
+    [[nodiscard]] bool hasKeyboardFocus() const noexcept { return window_ != nullptr && SDL_GetKeyboardFocus() == window_; }
+    void raise() noexcept { if (window_ != nullptr) SDL_RaiseWindow(window_); }
+
     // True once the user pressed the window's close button. The owner decides what closing means.
     [[nodiscard]] bool closeRequested() const noexcept { return closeRequested_; }
 

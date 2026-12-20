@@ -187,7 +187,8 @@
     - [ ] Pop-out button on the floating panel title bar; Shift+F1/F3 once the side panels can be windows
     - [x] The mixer window's position and size are saved (once it has been still for 0.4 s) and it reopens on start if it was open; a saved place that is no longer on a display falls back to a default (centred on the other monitor, or near the bottom of the only one)
     - [x] Restoring clamps the rect into the display's usable area (title bar always reachable); native Wayland: only the size is restored, the compositor places the window
-    - [ ] PIANO ROLL, browser and inspector in OS windows
+    - [x] PIANO ROLL in its own OS window (Shift+F2 on the roll tab, strip button, double-click a clip raises it); same state and undo as the docked roll
+    - [ ] Browser and inspector in OS windows (Shift+F1 / Shift+F3)
     - [ ] Shortcuts typed in the extra window (Ctrl+Z, Space ...) and text boxes there; Wayland (SDL cannot place windows, test it)
 
 ---

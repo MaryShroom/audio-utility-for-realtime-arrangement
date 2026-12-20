@@ -1,4 +1,5 @@
 #include "ui/UiRenderer.hpp"
+#include "ui/OsWindow.hpp"
 #include "ui/UiWindow.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/FontAtlas.hpp"
@@ -137,6 +138,33 @@ void formatBarBeat(char* out, std::size_t n, int bar, double beatInBarQuarters, 
 }
 
 } // namespace
+
+void UiRenderer::renderRollWindow(OsWindow& win, const UiSnapshot& snapshot, const PianoRollState& roll,
+                                  const MidiPattern* pattern, const MidiClipInstance* instance) noexcept {
+    if (!win.isOpen()) return;
+    const bool hasScissor = ensureScissorProcs(scissorProcs_);   // the same function pointers in every context
+    const auto enableFn = hasScissor ? scissorProcs_.glEnable : nullptr;
+    const auto disableFn = hasScissor ? scissorProcs_.glDisable : nullptr;
+    const auto scissorFn = hasScissor ? scissorProcs_.glScissor : nullptr;
+
+    win.beginFrame(theme::kPaper);
+    const int w = win.drawableWidth();
+    const int h = win.drawableHeight();
+    const RectPx bounds{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+    win.batch().begin();
+    if (pattern == nullptr || instance == nullptr) {
+        pianoRollWidget_.renderEmpty(win.batch(), fontAtlas_, win.glyphScratch(), bounds, w, h,
+                                     enableFn, disableFn, scissorFn);
+    } else {
+        const double playheadBeats = snapshot.songPosBeats - instance->startBeat + instance->offsetBeats;
+        pianoRollWidget_.render(win.batch(), roll, *pattern, playheadBeats,
+                                instance->offsetBeats, instance->offsetBeats + instance->lengthBeats,
+                                snapshot.beatsPerBar, fontAtlas_, win.glyphScratch(), bounds, w, h,
+                                enableFn, disableFn, scissorFn);
+    }
+    win.batch().flush();
+    win.endFrame();
+}
 
 void UiRenderer::render(
     const UiWindow& window,

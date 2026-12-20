@@ -31,7 +31,8 @@ struct AppSettings {
     };
     enum FloatSlot { kFloatMixer = 0, kFloatRoll = 1, kFloatLeft = 2, kFloatRight = 3,
                      kOsMixer = 4,   // the mixer's OS window: floating = it was open; x, y, w, h = its screen rect
-                     kFloatSlots = 5 };
+                     kOsRoll = 5,    // the piano roll's OS window, same meaning
+                     kFloatSlots = 6 };
     FloatPlace floats[kFloatSlots]{};
 
     bool operator==(const AppSettings&) const = default;
