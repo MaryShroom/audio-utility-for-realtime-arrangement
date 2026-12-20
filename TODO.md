@@ -190,14 +190,13 @@
     - [x] `OsWindow` (own window, shared-texture GL context, own `QuadBatch`, input from routed SDL events); `UiWindow::setExtraEventHandler` routes other windows' mouse / window events
     - [x] MIXER tab in its own OS window (`DetachedMixer`): Shift+F2 or the strip button pops it out, the window's close button re-docks it
     - [x] While the mixer is in its window it is a floating tab without an in-app frame: gone from the tab strip, and the bottom panel goes away when no tab is left
-    - [x] Pop-out button in the bottom strip (atlas icon `PopOut`, same drawing as `FloatOut` until the designer picks one), Shift+F1/F2/F3 = panel in its own window (only the mixer so far)
+    - [x] Pop-out button in the bottom strip (atlas icon `PopOut`, same drawing as `FloatOut` until the designer picks one), Shift+F1/F2/F3 = the shown bottom tab in its own window (Shift+F1/F3 not wired yet)
     - [x] Pop-out button on the floating panel title bar (left of DOCK)
-    - [ ] Shift+F1/F3 once the side panels can be windows
     - [x] The mixer window's position and size are saved (once it has been still for 0.4 s) and it reopens on start if it was open; a saved place that is no longer on a display falls back to a default (centred on the other monitor, or near the bottom of the only one)
     - [x] Restoring clamps the rect into the display's usable area (title bar always reachable); native Wayland: only the size is restored, the compositor places the window
-    - [x] PIANO ROLL in its own OS window (Shift+F2 on the roll tab, strip button, double-click a clip raises it); same state and undo as the docked roll
-    - [ ] Browser and inspector in OS windows (Shift+F1 / Shift+F3)
-    - [ ] Shortcuts typed in the extra window (Ctrl+Z, Space ...) and text boxes there; Wayland (SDL cannot place windows, test it)
+    - [x] PIANO ROLL in its own OS window (Shift+F2 on the roll tab, strip button, double-click a clip raises it); same state and undo as the docked roll; SNAP buttons in a strip on top; both windows padded like the in-app floating panel; its place is saved like the mixer's
+    - [ ] Browser and inspector in OS windows (Shift+F1 / Shift+F3). Needs a plan for dragging a file from the browser window onto a timeline lane (the mouse is captured by the browser window)
+    - [ ] Shortcuts typed in the extra window (Ctrl+Z, Space ...) and text boxes there; native Wayland: size works, placement is the compositor's (tested on KDE Wayland / weston); still untested: Delete and Ctrl+C/V keys in the roll window
 
 ---
 
