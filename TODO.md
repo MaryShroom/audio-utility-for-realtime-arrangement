@@ -185,6 +185,7 @@
     - [x] While the mixer is in its window it is a floating tab without an in-app frame: gone from the tab strip, and the bottom panel goes away when no tab is left
     - [ ] A button on the MIXER tab and the floating panel title to pop out (F4 only for now)
     - [x] The mixer window's position and size are saved (once it has been still for 0.4 s) and it reopens on start if it was open; a saved place that is no longer on a display falls back to a default (centred on the other monitor, or near the bottom of the only one)
+    - [x] Restoring clamps the rect into the display's usable area (title bar always reachable); native Wayland: only the size is restored, the compositor places the window
     - [ ] PIANO ROLL, browser and inspector in OS windows
     - [ ] Shortcuts typed in the extra window (Ctrl+Z, Space ...) and text boxes there; Wayland (SDL cannot place windows, test it)
 

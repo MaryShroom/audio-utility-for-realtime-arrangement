@@ -218,7 +218,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                         if (ev.key.keysym.sym == SDLK_F1) mouse_.toggleLeftPressed = true;
                         if (ev.key.keysym.sym == SDLK_F2) mouse_.toggleBottomPressed = true;
                         if (ev.key.keysym.sym == SDLK_F3) mouse_.toggleRightPressed = true;
-                        if (ev.key.keysym.sym == SDLK_F4) mouse_.toggleMixerWindowPressed = true;
+                        if (ev.key.keysym.sym == SDLK_F4 && ev.key.repeat == 0) mouse_.toggleMixerWindowPressed = true;   // holding the key must not flip it on and off
                     }
                     if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_ESCAPE) {
                         mouse_.deselectPressed = true;

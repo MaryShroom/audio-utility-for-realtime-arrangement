@@ -3,6 +3,7 @@
 #include <SDL2/SDL_opengl.h>
 
 #include <algorithm>
+#include <string_view>
 
 namespace aura::ui {
 
@@ -77,18 +78,37 @@ void OsWindow::placement(int& x, int& y, int& w, int& h) const noexcept {
     SDL_GetWindowSize(window_, &w, &h);
 }
 
-bool OsWindow::fitsOnADisplay(int x, int y, int w, int h) noexcept {
+bool OsWindow::positionIsReliable() noexcept {
+    const char* driver = SDL_GetCurrentVideoDriver();
+    return driver == nullptr || std::string_view(driver) != "wayland";
+}
+
+bool OsWindow::restoreRect(int& x, int& y, int& w, int& h) noexcept {
     if (w < 1 || h < 1) return false;
+    constexpr int kTitleAllowance = 32;   // the decoration above the client area, which SDL's y does not include
     const int displays = SDL_GetNumVideoDisplays();
+    int best = -1;
+    long long bestArea = 0;
     for (int i = 0; i < displays; ++i) {
         SDL_Rect b{};
         if (SDL_GetDisplayBounds(i, &b) != 0) continue;
-        // The top 40 px of the window must overlap the display by at least 120 x 30 px.
         const int ox = std::min(x + w, b.x + b.w) - std::max(x, b.x);
-        const int oy = std::min(y + 40, b.y + b.h) - std::max(y, b.y);
-        if (ox >= 120 && oy >= 30) return true;
+        const int oy = std::min(y + h, b.y + b.h) - std::max(y, b.y);
+        if (ox < 120 || oy < 40) continue;
+        if (static_cast<long long>(ox) * oy > bestArea) {
+            bestArea = static_cast<long long>(ox) * oy;
+            best = i;
+        }
     }
-    return false;
+    if (best < 0) return false;
+
+    SDL_Rect area{};
+    if (SDL_GetDisplayUsableBounds(best, &area) != 0) SDL_GetDisplayBounds(best, &area);
+    w = std::clamp(w, 320, std::max(320, area.w));
+    h = std::clamp(h, 160, std::max(160, area.h - kTitleAllowance));
+    x = std::clamp(x, area.x, std::max(area.x, area.x + area.w - w));
+    y = std::clamp(y, area.y + kTitleAllowance, std::max(area.y + kTitleAllowance, area.y + area.h - h));
+    return true;
 }
 
 void OsWindow::defaultPlacement(SDL_Window* reference, int& x, int& y, int& w, int& h) noexcept {

@@ -414,16 +414,31 @@ int main() {
     // Opens the mixer's OS window where it was last (or, if that place is no longer on a display,
     // at a default place) and takes the mixer out of the bottom panel.
     const auto openMixerWindow = [&]() -> bool {
-        int x = 0, y = 0, w = mixerWinPlace.w, h = mixerWinPlace.h;
-        if (w > 0 && h > 0 && aura::ui::OsWindow::fitsOnADisplay(mixerWinPlace.x, mixerWinPlace.y, w, h)) {
-            x = mixerWinPlace.x;
-            y = mixerWinPlace.y;
-        } else {
+        int x = mixerWinPlace.x, y = mixerWinPlace.y, w = mixerWinPlace.w, h = mixerWinPlace.h;
+        // A saved 0, 0 is "unknown" (native Wayland cannot report positions): the size is still used.
+        const bool knowsPosition = aura::ui::OsWindow::positionIsReliable() && !(x == 0 && y == 0);
+        bool placed = false;
+        if (w > 0 && h > 0) {
+            if (knowsPosition) {
+                placed = aura::ui::OsWindow::restoreRect(x, y, w, h);
+            } else {
+                aura::ui::OsWindow::defaultPlacement(SDL_GL_GetCurrentWindow(), x, y, w, h);
+                placed = true;
+            }
+        }
+        if (!placed) {
             w = 900;
             h = 300;
             aura::ui::OsWindow::defaultPlacement(SDL_GL_GetCurrentWindow(), x, y, w, h);
         }
+        std::cerr << "Mixer window: " << (placed ? "restored" : "default") << " " << w << "x" << h << " at " << x << ',' << y
+                  << " (video driver " << (SDL_GetCurrentVideoDriver() != nullptr ? SDL_GetCurrentVideoDriver() : "?") << ")\n";
         if (!detachedMixer.open(x, y, w, h)) return false;
+        // The new window's rect only counts once it has stayed the same for a moment. Without this a
+        // quick close and reopen compared the first frame's values (before the window manager has
+        // placed and sized it) with the old window's timer and saved them at once.
+        mixerWinSeen = aura::ui::AppSettings::FloatPlace{};
+        mixerWinMovedMs = SDL_GetTicks64();
         panelState.popOut(aura::ui::BottomPanelState::Tab::Mixer);
         panelState.floater(aura::ui::BottomPanelState::Tab::Mixer).osWindow = true;
         return true;
@@ -830,7 +845,13 @@ int main() {
             panelState.dock(BTab::Mixer);
             panelState.collapsed = wasCollapsed;   // dock() unfolds; leave the fold as the user had it
         };
-        if (mouse.toggleMixerWindowPressed && timelineState.renameTrack < 0) {
+        // A held key sends a stream of presses (the window that opens takes the focus, which also
+        // restarts the repeat), so ignore presses that come right after a toggle.
+        static std::uint64_t lastMixerToggleMs = 0;
+        const std::uint64_t toggleNowMs = SDL_GetTicks64();
+        const bool mixerToggleAllowed = toggleNowMs - lastMixerToggleMs >= 400;
+        if (mouse.toggleMixerWindowPressed && mixerToggleAllowed && timelineState.renameTrack < 0) {
+            lastMixerToggleMs = toggleNowMs;
             if (detachedMixer.isOpen()) {
                 dockMixer();
             } else {
@@ -1267,6 +1288,10 @@ int main() {
         if (detachedMixer.isOpen()) {
             aura::ui::AppSettings::FloatPlace cur;
             detachedMixer.placement(cur.x, cur.y, cur.w, cur.h);
+            if (!aura::ui::OsWindow::positionIsReliable()) {   // native Wayland: keep the old position, save the size
+                cur.x = mixerWinPlace.x;
+                cur.y = mixerWinPlace.y;
+            }
             const std::uint64_t nowMs = SDL_GetTicks64();
             if (!(cur == mixerWinSeen)) {
                 mixerWinSeen = cur;

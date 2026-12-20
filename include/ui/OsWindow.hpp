@@ -40,9 +40,14 @@ public:
     // Where the window is now (screen position and size, as SDL reports them).
     void placement(int& x, int& y, int& w, int& h) const noexcept;
 
-    // Is a window at this rect worth restoring? Its top strip (where the title bar is) must be
-    // visible on some display, so a rect saved on a monitor that is gone is not used.
-    [[nodiscard]] static bool fitsOnADisplay(int x, int y, int w, int h) noexcept;
+    // Can SDL place windows and tell where they are? No on native Wayland (the compositor
+    // decides, and the position reads as 0, 0), yes on X11 and XWayland.
+    [[nodiscard]] static bool positionIsReliable() noexcept;
+
+    // Turns a saved rect into one that is safe to open at: moved and shrunk to lie inside the usable
+    // area of the display it mostly overlaps, with room above for the title bar so the window can
+    // always be grabbed. False when it overlaps no display (a monitor that is gone): use a default.
+    [[nodiscard]] static bool restoreRect(int& x, int& y, int& w, int& h) noexcept;
     // A first-time place for a window of about w x h (w, h are adjusted to fit): with a second
     // display, centred on the display that does not hold `reference` (the main window);
     // with one display, centred horizontally near its bottom.
