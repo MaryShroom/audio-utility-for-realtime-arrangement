@@ -164,6 +164,12 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     }
                     // With a second window open SDL no longer sends SDL_QUIT for this one.
                     if (ev.window.event == SDL_WINDOWEVENT_CLOSE) shouldClose_ = true;
+
+                    // The pointer went to another window or the desktop: nothing here is hovered any more
+                    // (a drag keeps its position: the button is still down).
+                    if (ev.window.event == SDL_WINDOWEVENT_LEAVE && !mouse_.leftDown) {
+                        mouse_.x = mouse_.y = -1.0f;
+                    }
                     break;
                 case SDL_MOUSEMOTION:
                     updateMousePos(ev.motion.x, ev.motion.y);

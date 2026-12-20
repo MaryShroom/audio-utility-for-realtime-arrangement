@@ -69,6 +69,7 @@ void OsWindow::close() noexcept {
     drawableW_ = drawableH_ = logicalW_ = logicalH_ = 0;
     closeRequested_ = false;
     mouse_ = MouseInputState{};
+    hadInput_ = false;
 }
 
 void OsWindow::placement(int& x, int& y, int& w, int& h) const noexcept {
@@ -157,10 +158,12 @@ bool OsWindow::handleEvent(const SDL_Event& ev) noexcept {
             return true;
         case SDL_MOUSEMOTION:
             if (ev.motion.windowID != id) return false;
+            hadInput_ = true;
             setMouse(ev.motion.x, ev.motion.y);
             return true;
         case SDL_MOUSEWHEEL:
             if (ev.wheel.windowID != id) return false;
+            hadInput_ = true;
             if ((SDL_GetModState() & KMOD_SHIFT) != 0) {
                 mouse_.wheelX -= static_cast<float>(ev.wheel.y);   // Shift + wheel scrolls sideways, as in the main window
             } else {
@@ -170,6 +173,7 @@ bool OsWindow::handleEvent(const SDL_Event& ev) noexcept {
             return true;
         case SDL_MOUSEBUTTONDOWN:
             if (ev.button.windowID != id) return false;
+            hadInput_ = true;
             setMouse(ev.button.x, ev.button.y);
             if (ev.button.button == SDL_BUTTON_RIGHT) mouse_.rightPressed = true;
             if (ev.button.button == SDL_BUTTON_LEFT) {
@@ -181,6 +185,7 @@ bool OsWindow::handleEvent(const SDL_Event& ev) noexcept {
             return true;
         case SDL_MOUSEBUTTONUP:
             if (ev.button.windowID != id) return false;
+            hadInput_ = true;
             setMouse(ev.button.x, ev.button.y);
             if (ev.button.button == SDL_BUTTON_LEFT) {
                 if (mouse_.leftDown) mouse_.leftReleased = true;
@@ -200,6 +205,7 @@ void OsWindow::endInput() noexcept {
     mouse_.leftDoubleClicked = false;
     mouse_.wheelX = 0.0f;
     mouse_.wheelY = 0.0f;
+    hadInput_ = false;
 }
 
 void OsWindow::beginFrame(ColorRgb clear) noexcept {

@@ -507,7 +507,7 @@ int main() {
             mouse.rightKey || mouse.homeKey || mouse.endKey || mouse.enterKey ||
             hadMouseDelta;
 
-        if (anyInputEvent) activeHoldUntilMs = frameStartMs + kInputHoldMs;
+        if (anyInputEvent || detachedMixer.hadInput() || rollWindow.hadInput()) activeHoldUntilMs = frameStartMs + kInputHoldMs;
 
         const aura::ui::MainLayout layout = aura::ui::computeMainLayout(
             std::max(1, window.drawableWidth()),
@@ -923,10 +923,10 @@ int main() {
             mouse.toggleLeftPressed = mouse.toggleBottomPressed = mouse.toggleRightPressed = false;
         }
 
-        // While the piano roll's own window has the keyboard focus, the editing keys are for it alone
-        // (the pointer position in the main window means nothing then).
+        // The mixer window has no editing keys, but they must not reach the main window either: its
+        // last pointer position can still be over a clip (Delete would remove it).
         const aura::ui::MouseInputState rollKeys = mouse;
-        if (rollWindow.isOpen() && rollWindow.hasKeyboardFocus()) {
+        if ((rollWindow.isOpen() && rollWindow.hasKeyboardFocus()) || detachedMixer.hasKeyboardFocus()) {
             mouse.deletePressed = mouse.splitPressed = mouse.duplicatePressed = false;
             mouse.duplicateSharedPressed = mouse.makeUniquePressed = false;
             mouse.copyPressed = mouse.cutPressed = mouse.pastePressed = false;

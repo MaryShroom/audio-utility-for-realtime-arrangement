@@ -76,6 +76,8 @@ public:
     [[nodiscard]] QuadBatch& batch() noexcept { return batch_; }
     [[nodiscard]] std::vector<GlyphQuadPx>& glyphScratch() noexcept { return glyphScratch_; }
 
+    [[nodiscard]] bool hadInput() const noexcept { return hadInput_; }
+
 private:
     void refreshDrawableSize() noexcept;
     void setMouse(int logicalX, int logicalY) noexcept;
@@ -89,6 +91,7 @@ private:
     int drawableW_{0};
     int drawableH_{0};
     bool closeRequested_{false};
+    bool hadInput_{false};
 
     MouseInputState mouse_{};
     QuadBatch batch_{};

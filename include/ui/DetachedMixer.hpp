@@ -30,6 +30,9 @@ public:
     // Once per frame, after the main window's frame was swapped.
     void render(const UiSnapshot& snapshot, const FontAtlas& font) noexcept;
 
+    [[nodiscard]] bool hadInput() const noexcept { return window_.hadInput(); }
+    [[nodiscard]] bool hasKeyboardFocus() const noexcept { return window_.isOpen() && window_.hasKeyboardFocus(); }
+
 private:
     OsWindow window_{};
     MixerState state_{};
