@@ -54,6 +54,10 @@ public:
     void drawInSlot(QuadBatch& batch, IconId id, RectPx slot, int viewportW, int viewportH,
                     ColorRgb colour) const noexcept;
 
+    // Same, but only the part inside `clip` is drawn (a list row that is half scrolled out of view).
+    void drawInSlot(QuadBatch& batch, IconId id, RectPx slot, RectPx clip, int viewportW, int viewportH,
+                    ColorRgb colour) const noexcept;
+
 private:
     static constexpr std::size_t kIconCount = static_cast<std::size_t>(IconId::Count);
 

@@ -428,8 +428,8 @@ void BottomPanel::renderFloatingFrame(
             const RectPx osb = osTitleButton(frame);
             paint.fill(osb, region, dragging ? theme::kShade : theme::kPaper);
             paint.outline(osb, region, theme::kPaper);
-            drawIconIn(b, icons, IconId::PopOut, osb, viewportW, viewportH,
-                       dragging ? theme::kPaper : theme::kInk);
+            icons.drawInSlot(b, IconId::PopOut, osb, viewportW, viewportH,
+                             dragging ? theme::kPaper : theme::kInk);
 
             // The piano roll's SNAP buttons, in a strip under the title bar.
             if (tab == Tab::PianoRoll) {
@@ -520,7 +520,7 @@ void BottomPanel::renderTabBar(
                 const RectPx orr = osButton(panel);
                 paint.fill(orr, strip, theme::kPaper);
                 paint.outline(orr, strip, theme::kInk);
-                drawIconIn(b, icons, IconId::PopOut, orr, viewportW, viewportH, theme::kInk);
+                icons.drawInSlot(b, IconId::PopOut, orr, viewportW, viewportH, theme::kInk);
 
                 const RectPx fr = floatButton(panel);
                 paint.fill(fr, strip, theme::kPaper);

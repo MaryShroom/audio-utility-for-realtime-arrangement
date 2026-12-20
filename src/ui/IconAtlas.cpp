@@ -319,4 +319,31 @@ void IconAtlas::drawInSlot(QuadBatch& batch, IconId id, RectPx slot, int viewpor
     drawIcon(batch, id, ndc.left, ndc.bottom, ndc.right, ndc.top, colour.r, colour.g, colour.b);
 }
 
+void IconAtlas::drawInSlot(QuadBatch& batch, IconId id, RectPx slot, RectPx clip, int viewportW,
+                           int viewportH, ColorRgb colour) const noexcept {
+    const float size = static_cast<float>(iconPixelSize_);
+    if (textureId_ == 0 || size <= 0.0f) return;
+    const float x = std::floor(slot.x + (slot.w - size) * 0.5f);
+    const float y = std::floor(slot.y + (slot.h - size) * 0.5f);
+
+    // The part of the icon that is inside the clip rectangle.
+    const float x0 = std::max(x, clip.x);
+    const float y0 = std::max(y, clip.y);
+    const float x1 = std::min(x + size, clip.x + clip.w);
+    const float y1 = std::min(y + size, clip.y + clip.h);
+    if (x1 <= x0 || y1 <= y0) return;
+
+    // Cut the same fraction off the texture coordinates (v0 is the top of the icon, as in drawIcon).
+    const IconUv t = uv(id);
+    const float du = (t.u1 - t.u0) / size;
+    const float dv = (t.v1 - t.v0) / size;
+    const RectNdc ndc = toNdc(RectPx{x0, y0, x1 - x0, y1 - y0}, viewportW, viewportH);
+    batch.addTexturedQuad(
+        ndc.left, ndc.bottom, ndc.right, ndc.top,
+        t.u0 + (x0 - x) * du, t.v0 + (y0 - y) * dv,
+        t.u0 + (x1 - x) * du, t.v0 + (y1 - y) * dv,
+        colour.r, colour.g, colour.b,
+        textureId_);
+}
+
 } // namespace aura::ui

@@ -1386,7 +1386,13 @@ void TimelineWidget::render(
                     const bool on = state.hasLoop && state.loopOn;
                     if (on) paint.fill(tb.loop, bounds, theme::kInk);
                     paint.outline(tb.loop, bounds, state.hasLoop ? theme::kInk : theme::kSoft);
-                    smallWords.centred("LOOP", tb.loop, bounds, on ? theme::kPaper : (state.hasLoop ? theme::kInk : theme::kSoft));
+                    const ColorRgb loopCol = on ? theme::kPaper : (state.hasLoop ? theme::kInk : theme::kSoft);
+                    // The icon on the left, the label centred in what is left.
+                    constexpr float kLoopIconSlotW = 22.0f;
+                    icons.drawInSlot(paint.batch, IconId::Loop, RectPx{tb.loop.x, tb.loop.y, kLoopIconSlotW, tb.loop.h},
+                                     paint.vw, paint.vh, loopCol);
+                    smallWords.centred("LOOP", RectPx{tb.loop.x + kLoopIconSlotW, tb.loop.y, tb.loop.w - kLoopIconSlotW, tb.loop.h},
+                                       bounds, loopCol);
                 }
                 if (tb.readout.w > 0.0f) {
                     const std::string zoomText = std::to_string(static_cast<int>(std::lround(beatPx))) + " px/beat";
@@ -1753,7 +1759,7 @@ double TimelineWidget::snapStepBeats(int index, double beatsPerBar) noexcept {
 TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
     TitleBar t;
     if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return t;
-    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSegW = 34.0f, kGap = 12.0f, kFollowW = 62.0f, kLoopW = 48.0f, kReadoutW = 84.0f;
+    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSegW = 34.0f, kGap = 12.0f, kFollowW = 62.0f, kLoopW = 68.0f, kReadoutW = 84.0f;
     const float y = bounds.y + 3.0f, h = kTitleH - 6.0f;
     const float right = bounds.x + bounds.w - kPad;   // nothing past here
     float x = bounds.x + kHeadW + kPad;

@@ -2,6 +2,7 @@
 
 #include "ui/Layout2D.hpp"
 #include "ui/FontAtlas.hpp"
+#include "ui/IconAtlas.hpp"
 #include "ui/TextDraw.hpp"
 
 #include <cstdint>
@@ -67,6 +68,8 @@ public:
     static constexpr float kTabH = 20.0f;
     static constexpr float kRowH = 20.0f;
     static constexpr float kIndentPx = 12.0f;
+    static constexpr float kTriSlotW = 10.0f;    // the open / closed triangle in front of a folder
+    static constexpr float kTypeSlotW = 16.0f;   // the folder / file icon (files have no triangle but keep its space)
     static constexpr float kStatusH = 32.0f;   // two lines: long messages wrap
     static constexpr float kScrollbarW = 5.0f;
     static constexpr float kDragStartPx = 6.0f;
@@ -88,7 +91,7 @@ public:
     [[nodiscard]] static RectPx listRect(RectPx body) noexcept;
     [[nodiscard]] static float maxScroll(const BrowserState& s, RectPx body) noexcept;
 
-    void render(QuadBatch& batch, const BrowserState& s, const FontAtlas& font,
+    void render(QuadBatch& batch, const BrowserState& s, const FontAtlas& font, const IconAtlas& icons,
                 std::vector<GlyphQuadPx>& glyphScratch, RectPx body, int viewportW, int viewportH,
                 ScissorGuard::GlEnableFn glEnableFn, ScissorGuard::GlDisableFn glDisableFn,
                 ScissorGuard::GlScissorFn glScissorFn) const noexcept;

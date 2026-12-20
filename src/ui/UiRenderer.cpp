@@ -377,7 +377,7 @@ void UiRenderer::render(
             layout.leftPanel, w, h, enableFn, disableFn, scissorFn);
         if (browser != nullptr && !leftState.collapsed) {
             browserWidget_.render(
-                quadBatch_, *browser, smallFontAtlas_, glyphScratch_,
+                quadBatch_, *browser, smallFontAtlas_, iconAtlas_, glyphScratch_,
                 SidePanel::contentRect(layout.leftPanel, false), w, h, enableFn, disableFn, scissorFn);
         }
     }
@@ -482,7 +482,7 @@ void UiRenderer::render(
             enableFn, disableFn, scissorFn);
         if (withBrowser && browser != nullptr) {
             browserWidget_.render(
-                quadBatch_, *browser, smallFontAtlas_, glyphScratch_,
+                quadBatch_, *browser, smallFontAtlas_, iconAtlas_, glyphScratch_,
                 SidePanel::floatingBodyRect(frame), w, h, enableFn, disableFn, scissorFn);
         }
         panelObj.renderFloating(   // the border last, so nothing drawn in the body can cover it

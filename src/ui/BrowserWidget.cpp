@@ -227,7 +227,7 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
     }
 }
 
-void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAtlas& font,
+void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAtlas& font, const IconAtlas& icons,
                            std::vector<GlyphQuadPx>& glyphScratch, RectPx body, int viewportW, int viewportH,
                            ScissorGuard::GlEnableFn glEnableFn, ScissorGuard::GlDisableFn glDisableFn,
                            ScissorGuard::GlScissorFn glScissorFn) const noexcept {
@@ -268,13 +268,19 @@ void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAt
                 if (i == s.selected) paint.fill(rr, list, theme::kGrid);
                 const float x = list.x + 6.0f + static_cast<float>(r.depth) * kIndentPx;
                 const float ty = y + (kRowH - lineH) * 0.5f;
+                // [triangle][icon] name. Files have no triangle but keep its space, so names line up.
+                const RectPx triSlot{x, y, kTriSlotW, kRowH};
+                const RectPx typeSlot{x + kTriSlotW, y, kTypeSlotW, kRowH};
+                const float nameX = x + kTriSlotW + kTypeSlotW + 3.0f;
                 if (r.isDir) {
-                    words.text(isOpen(s, r.path) ? "-" : "+", x, ty, list, theme::kInk);
-                    words.text((r.name + "/").c_str(), x + 12.0f, ty, list, theme::kInk);
+                    const bool open = isOpen(s, r.path);
+                    icons.drawInSlot(b, open ? IconId::TriDown : IconId::TriRight, triSlot, list, viewportW, viewportH, theme::kInk);
+                    icons.drawInSlot(b, open ? IconId::FolderOpen : IconId::Folder, typeSlot, list, viewportW, viewportH, theme::kInk);
+                    words.text((r.name + "/").c_str(), nameX, ty, list, theme::kInk);
                 } else {
+                    icons.drawInSlot(b, isProject(r.path) ? IconId::Aura : IconId::Wav, typeSlot, list, viewportW, viewportH, theme::kInk);
                     const std::string size = sizeText(r.bytes);
                     const float sw = font.measureTextWidth(size.c_str());
-                    const float nameX = x + 12.0f;
                     const bool showSize = list.w > 190.0f;
                     // The name is cut off at the size column, not drawn over it.
                     const RectPx nameClip{list.x, list.y, std::max(0.0f, (showSize ? list.x + list.w - sw - 14.0f : list.x + list.w) - list.x), list.h};

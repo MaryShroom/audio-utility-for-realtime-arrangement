@@ -159,9 +159,12 @@
 - [ ] **Icons (`IconAtlas`)**
   - [x] FloatOut / DockIn come from the atlas; `IconAtlas::drawInSlot` is the one place that centres an icon on whole pixels
   - [x] Loop icon redrawn on the 16 px grid with 2 px strokes (the first one was grey and uneven)
-  - [ ] Record icon: use it for the track record-arm (now stacked rows in `drawRecordDot`) and for a transport record button
-  - [ ] Metronome icon in the atlas is only a triangle (no pendulum); the transport uses `Icons.cpp`. Redraw or delete it. Play / Stop / Pause in the atlas are unused (the transport draws its own): use one system, not two
-  - [ ] Icons needed soon: folder, wav file, save, close (x), plus, window (OS window pop-out)
+  - [ ] Record icon on the track record-arm dot (`drawRecordDot`, applied, not yet looked at in the app) and a transport record button
+  - [x] One rule: simple geometric icons (play / pause / stop / metronome / settings / panel toggles / chevrons) stay in `Icons.cpp`; anything with detail goes in the atlas. The unused atlas Play / Stop / Pause / Metronome are deleted
+  - [ ] Built, not yet seen in the real app: Folder, FolderOpen, Wav, Aura (project file), TriRight / TriDown, Close, Plus, Save, Delete, PopOut (two windows, replaces the `FloatOut` copy)
+  - [ ] Browser rows use them: triangle + folder / wav / .aura icon (`IconAtlas::drawInSlot` with a clip rect, so a half-scrolled row does not draw over the tabs); LOOP button shows the Loop icon (button widened 48 -> 68 px)
+  - [ ] Draw Close / Plus / Save / Delete where they belong (`+ Track`, panel close, save button, delete track / clip); they are baked but unused
+  - [ ] Maybe: a Metronome with a pendulum in the atlas, only if the `Icons.cpp` one stops being enough
   - [ ] Bake at the UI scale (the atlas is built once at 16 px)
 - [ ] **Theme**
   - [ ] Runtime `Theme` struct replacing the `AuraTheme.hpp` constants and inline colours
