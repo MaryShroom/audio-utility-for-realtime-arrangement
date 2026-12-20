@@ -845,16 +845,19 @@ int main() {
             panelState.dock(BTab::Mixer);
             panelState.collapsed = wasCollapsed;   // dock() unfolds; leave the fold as the user had it
         };
+        // Shift+F2 or the strip button: the shown bottom tab goes to its own OS window. With the mixer
+        // shown, the mixer goes and the roll becomes the shown tab; the roll has no window yet, so a
+        // second press does nothing for now. Closing the window docks the mixer again.
         // A held key sends a stream of presses (the window that opens takes the focus, which also
-        // restarts the repeat), so ignore presses that come right after a toggle.
+        // restarts the repeat), so ignore presses that come right after one.
         static std::uint64_t lastMixerToggleMs = 0;
         const std::uint64_t toggleNowMs = SDL_GetTicks64();
-        const bool mixerToggleAllowed = toggleNowMs - lastMixerToggleMs >= 400;
-        if (mouse.toggleMixerWindowPressed && mixerToggleAllowed && timelineState.renameTrack < 0) {
+        const bool popOutAllowed = toggleNowMs - lastMixerToggleMs >= 400;
+        const bool popOutAsked = mouse.windowBottomPressed || panelState.windowRequested;
+        panelState.windowRequested = false;
+        if (popOutAsked && popOutAllowed && timelineState.renameTrack < 0) {
             lastMixerToggleMs = toggleNowMs;
-            if (detachedMixer.isOpen()) {
-                dockMixer();
-            } else {
+            if (panelState.tab == BTab::Mixer && !panelState.isFloating(BTab::Mixer)) {
                 if (!openMixerWindow()) std::cerr << "Could not open the mixer window\n";
             }
         }

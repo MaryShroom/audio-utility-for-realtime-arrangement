@@ -15,6 +15,7 @@ constexpr float kTabGap = 4.0f;
 constexpr float kToggleBtnW = 24.0f;
 constexpr float kSnapBtnW = 40.0f;
 constexpr float kSnapGap = 4.0f;
+constexpr float kOsBtnW = 24.0f;      // the "own OS window" button, left of the pop-out button
 constexpr float kFloatBtnW = 24.0f;   // the pop-out button in the docked tab strip, the dock button in the title bar
 constexpr float kIconPx = 16.0f;      // the icons are baked at this size: draw them 1:1
 constexpr float kRightPad = 6.0f;
@@ -51,7 +52,7 @@ RectPx tabRect(RectPx panel, const BottomPanelState& state, Tab tab) noexcept {
 
 // The collapse arrow and the pop-out button sit at the right end of the docked strip.
 bool toggleFits(RectPx panel, const BottomPanelState& state) noexcept {
-    return panel.w >= (tabsWidth(state) + kToggleBtnW + kSnapGap + kFloatBtnW + kRightPad + 16.0f);
+    return panel.w >= (tabsWidth(state) + kToggleBtnW + kSnapGap + kFloatBtnW + kSnapGap + kOsBtnW + kRightPad + 16.0f);
 }
 
 RectPx toggleButton(RectPx panel) noexcept {
@@ -68,8 +69,13 @@ RectPx floatButton(RectPx panel) noexcept {
     return RectPx{t.x - kSnapGap - kFloatBtnW, panel.y, kFloatBtnW, BottomPanel::kTabH};
 }
 
+RectPx osButton(RectPx panel) noexcept {
+    const RectPx f = floatButton(panel);
+    return RectPx{f.x - kSnapGap - kOsBtnW, panel.y, kOsBtnW, BottomPanel::kTabH};
+}
+
 float reservedRight(RectPx panel, const BottomPanelState& state) noexcept {
-    return toggleFits(panel, state) ? (kToggleBtnW + kSnapGap + kFloatBtnW + kSnapGap) : 0.0f;
+    return toggleFits(panel, state) ? (kToggleBtnW + kSnapGap + kFloatBtnW + kSnapGap + kOsBtnW + kSnapGap) : 0.0f;
 }
 
 // Snap buttons exist only if the strip is wide enough for tabs, toggle, and buttons.
@@ -201,6 +207,11 @@ void BottomPanel::update(
 
     if (toggleFits(panel, state) && pointInRect(floatButton(panel), mouse.x, mouse.y)) {
         state.popOut(state.tab);   // pops out where it was last, or near the bottom the first time
+        return;
+    }
+
+    if (toggleFits(panel, state) && pointInRect(osButton(panel), mouse.x, mouse.y)) {
+        state.windowRequested = true;   // UiMain decides what the shown tab can do
         return;
     }
 
@@ -458,6 +469,11 @@ void BottomPanel::renderTabBar(
 
 
             if (toggleFits(panel, state)) {
+                const RectPx orr = osButton(panel);
+                paint.fill(orr, strip, theme::kPaper);
+                paint.outline(orr, strip, theme::kInk);
+                drawIconIn(b, icons, IconId::PopOut, orr, viewportW, viewportH, theme::kInk);
+
                 const RectPx fr = floatButton(panel);
                 paint.fill(fr, strip, theme::kPaper);
                 paint.outline(fr, strip, theme::kInk);

@@ -42,6 +42,8 @@ struct BottomPanelState {
         float dragStartY{0.0f};
         RectPx dragStartRect{};
     };
+    // Set by the pop-out-to-window button; UiMain takes it (Shift+F2 does the same from the keyboard).
+    bool windowRequested{false};
     Floater floaters[kTabCount]{};
     Tab floatTop{Tab::PianoRoll};   // which floating panel is drawn on top (the last one clicked)
 

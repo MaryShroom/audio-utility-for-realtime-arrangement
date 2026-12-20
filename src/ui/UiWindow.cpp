@@ -115,7 +115,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.toggleRightPressed = false;
     mouse_.undoPressed = false;
     mouse_.savePressed = false;
-    mouse_.toggleMixerWindowPressed = false;
+    mouse_.windowLeftPressed = mouse_.windowBottomPressed = mouse_.windowRightPressed = false;
     mouse_.redoPressed = false;
     mouse_.splitPressed = false;
     mouse_.duplicatePressed = false;
@@ -215,10 +215,12 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                         }
                     }
                     if (ev.key.repeat == 0) {
-                        if (ev.key.keysym.sym == SDLK_F1) mouse_.toggleLeftPressed = true;
-                        if (ev.key.keysym.sym == SDLK_F2) mouse_.toggleBottomPressed = true;
-                        if (ev.key.keysym.sym == SDLK_F3) mouse_.toggleRightPressed = true;
-                        if (ev.key.keysym.sym == SDLK_F4 && ev.key.repeat == 0) mouse_.toggleMixerWindowPressed = true;   // holding the key must not flip it on and off
+                        // F1/F2/F3 fold the panels; with Shift the same key sends that panel to its own window.
+                        const bool shift = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
+                        const SDL_Keycode k = ev.key.keysym.sym;
+                        if (k == SDLK_F1) (shift ? mouse_.windowLeftPressed : mouse_.toggleLeftPressed) = true;
+                        if (k == SDLK_F2) (shift ? mouse_.windowBottomPressed : mouse_.toggleBottomPressed) = true;
+                        if (k == SDLK_F3) (shift ? mouse_.windowRightPressed : mouse_.toggleRightPressed) = true;
                     }
                     if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_ESCAPE) {
                         mouse_.deselectPressed = true;
