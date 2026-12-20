@@ -310,6 +310,7 @@ void UiRenderer::render(
         patterns,
         fontAtlas_,
         smallFontAtlas_,
+        iconAtlas_,
         glyphScratch_,
         layout.timeline,
         w,

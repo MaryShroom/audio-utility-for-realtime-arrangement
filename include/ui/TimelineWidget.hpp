@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/FontAtlas.hpp"
+#include "ui/IconAtlas.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/UiSnapshot.hpp"
 #include "ui/TimelineState.hpp"
@@ -96,6 +97,7 @@ public:
         const MidiPatternStore* patterns,
         const FontAtlas& font,
         const FontAtlas& smallFont,
+        const IconAtlas& icons,
         std::vector<GlyphQuadPx>& glyphScratch,
         RectPx bounds,
         int viewportW,

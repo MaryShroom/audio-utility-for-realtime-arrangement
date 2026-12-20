@@ -374,20 +374,11 @@ void drawHeaderButton(const Painter& paint, const TextPainter& words, RectPx r, 
     if (label != nullptr) words.centred(label, r, clip, on ? theme::kPaper : theme::kInk);
 }
 
-// Record-arm: a round dot drawn with stacked rows (no circle helper needed). Not clickable yet.
-void drawRecordDot(const Painter& paint, RectPx r, const RectPx& clip) noexcept {
+// Record-arm button: a round dot from the icon atlas. Not clickable yet.
+void drawRecordDot(const Painter& paint, const IconAtlas& icons, RectPx r, const RectPx& clip) noexcept {
     paint.fill(r, clip, theme::kPaper);
     paint.outline(r, clip, theme::kSoft);   // soft outline = "inactive / coming later"
-    const float cx = r.x + r.w * 0.5f;
-    const float cy = r.y + r.h * 0.5f;
-    constexpr float kR = 4.0f;
-    for (int dy = -4; dy <= 3; ++dy) {
-        const float yc = static_cast<float>(dy) + 0.5f;
-        const float half = std::floor(std::sqrt(std::max(0.0f, kR * kR - yc * yc)) + 0.5f);
-        if (half <= 0.0f) continue;
-        paint.fill(RectPx{std::floor(cx) - half, std::floor(cy) + static_cast<float>(dy), half * 2.0f, 1.0f},
-                   clip, theme::kLoud);
-    }
+    icons.drawInSlot(paint.batch, IconId::Record, r, paint.vw, paint.vh, theme::kLoud);
 }
 
 // Track header button geometry, shared by render() and update() so clicks match the drawing.
@@ -1326,6 +1317,7 @@ void TimelineWidget::render(
     const MidiPatternStore* patterns,
     const FontAtlas& font,
     const FontAtlas& smallFont,
+    const IconAtlas& icons,
     std::vector<GlyphQuadPx>& glyphScratch,
     RectPx bounds,
     int viewportW,
@@ -1694,7 +1686,7 @@ void TimelineWidget::render(
                 const RectPx soloRect = headButtonRect(g.heads.x, top, 2);
                 const float rowY = recRect.y;
                 float bx = recRect.x;
-                drawRecordDot(paint, recRect, g.heads);
+                drawRecordDot(paint, icons, recRect, g.heads);
                 bx += kBtnS + kBtnGap;
                 const bool muted = (i < snapshot.tracks.size()) && snapshot.tracks[i].muted;
                 const bool solo  = (i < snapshot.tracks.size()) && snapshot.tracks[i].solo;
