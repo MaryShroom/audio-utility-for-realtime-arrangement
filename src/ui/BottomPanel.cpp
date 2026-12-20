@@ -259,6 +259,50 @@ RectPx BottomPanel::floatingBodyRect(RectPx inner, Tab tab) noexcept {
     return tab == Tab::PianoRoll ? contentRect(inner) : inner;
 }
 
+void BottomPanel::updateSnapStrip(PianoRollState& roll, const MouseInputState& mouse, RectPx strip) noexcept {
+    if (!mouse.leftPressed || !floatSnapFits(strip)) return;
+    for (int i = 0; i < 3; ++i) {
+        if (pointInRect(snapButton(strip, i, 0.0f), mouse.x, mouse.y)) {
+            roll.snapIndex = static_cast<std::uint8_t>(i);
+            return;
+        }
+    }
+}
+
+void BottomPanel::renderSnapStrip(
+    QuadBatch& batch,
+    const PianoRollState& roll,
+    const FontAtlas& font,
+    std::vector<GlyphQuadPx>& glyphScratch,
+    RectPx strip,
+    int viewportW,
+    int viewportH,
+    ScissorGuard::GlEnableFn glEnableFn,
+    ScissorGuard::GlDisableFn glDisableFn,
+    ScissorGuard::GlScissorFn glScissorFn
+) const noexcept {
+    if (viewportW <= 0 || viewportH <= 0 || strip.w <= 0.0f || !floatSnapFits(strip)) return;
+    drawClippedRegion(
+        batch, strip, viewportW, viewportH, glEnableFn, glDisableFn, glScissorFn,
+        [&](QuadBatch& b) noexcept {
+            const Painter paint{b, viewportW, viewportH};
+            const TextPainter words{paint, font, glyphScratch};
+            const RectPx first = snapButton(strip, 0, 0.0f);
+            const float labelW = font.measureTextWidth("SNAP");
+            words.text(
+                "SNAP", std::floor(first.x - kSnapLabelGap - labelW),
+                std::floor(strip.y + (kTabH - (font.ascent() - font.descent())) / 2.0f),
+                strip, theme::kInk);
+            for (int i = 0; i < 3; ++i) {
+                const RectPx r = snapButton(strip, i, 0.0f);
+                const bool on = (roll.snapIndex == i);
+                paint.fill(r, strip, on ? theme::kInk : theme::kPaper);
+                paint.outline(r, strip, theme::kInk);
+                words.centred(snapLabel(i), r, strip, on ? theme::kPaper : theme::kInk);
+            }
+        });
+}
+
 bool BottomPanel::updateFloating(
     BottomPanelState& state,
     Tab tab,

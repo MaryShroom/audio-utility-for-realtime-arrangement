@@ -150,8 +150,12 @@ void UiRenderer::renderRollWindow(OsWindow& win, const UiSnapshot& snapshot, con
     win.beginFrame(theme::kPaper);
     const int w = win.drawableWidth();
     const int h = win.drawableHeight();
-    const RectPx bounds{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+    // The SNAP strip on top, the notes under it: the same split as the floating roll panel.
+    const RectPx whole{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+    const RectPx bounds = BottomPanel::contentRect(whole);
     win.batch().begin();
+    bottomPanel_.renderSnapStrip(win.batch(), roll, smallFontAtlas_, win.glyphScratch(),
+                                 BottomPanel::floatingStripRect(whole), w, h, enableFn, disableFn, scissorFn);
     if (pattern == nullptr || instance == nullptr) {
         pianoRollWidget_.renderEmpty(win.batch(), fontAtlas_, win.glyphScratch(), bounds, w, h,
                                      enableFn, disableFn, scissorFn);

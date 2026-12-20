@@ -178,6 +178,22 @@ public:
         float maxPanelH = 0.0f
     ) noexcept;
 
+    // The SNAP buttons alone, in a strip of their own: the piano roll in an OS window has no tabs.
+    // The notes go in contentRect(window bounds), under the strip.
+    static void updateSnapStrip(PianoRollState& roll, const MouseInputState& mouse, RectPx strip) noexcept;
+    void renderSnapStrip(
+        QuadBatch& batch,
+        const PianoRollState& roll,
+        const FontAtlas& font,
+        std::vector<GlyphQuadPx>& glyphScratch,
+        RectPx strip,
+        int viewportW,
+        int viewportH,
+        ScissorGuard::GlEnableFn glEnableFn,
+        ScissorGuard::GlDisableFn glDisableFn,
+        ScissorGuard::GlScissorFn glScissorFn
+    ) const noexcept;
+
     void renderTabBar(
         QuadBatch& batch,
         const BottomPanelState& state,
