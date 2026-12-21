@@ -207,6 +207,7 @@
     - [ ] Keys and menu for the windows: "dock all windows" key, window titles with the project name, F11 fullscreen for the roll window
     - [ ] OS windows render after the main window's vsync swap and swap with interval 0: they trail the main window by about a frame and can tear without a compositor. Try rendering them before the main swap (check on a real display first)
     - [ ] Typing in the track rename box while an OS window has the focus: text input still goes to the main window
+    - [ ] Video driver: X11 (XWayland) by default, falls back to SDL's default if X11 fails; `SDL_VIDEODRIVER=wayland` still forces native Wayland. Built, not yet tried. Still to look at: soft picture at fractional display scale under XWayland
 
 ---
 

@@ -5,15 +5,33 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
+#include <iostream>
 
 namespace aura::ui {
+
+// Starts SDL's video system, on X11 when there is one (XWayland on a Wayland desktop). On native
+// Wayland SDL cannot keep a window on top, restore a window position or read the global pointer
+// position, and the OS windows need all three. A SDL_VIDEODRIVER in the environment always wins
+// (SDL_VIDEODRIVER=wayland to try native Wayland). No X11 (or it fails): whatever SDL picks.
+bool initVideo() noexcept {
+    const char* chosen = std::getenv("SDL_VIDEODRIVER");
+    const bool userChose = chosen != nullptr && chosen[0] != '\0';
+    if (!userChose && std::getenv("DISPLAY") != nullptr) {
+        SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11");
+        if (SDL_InitSubSystem(SDL_INIT_VIDEO) == 0) return true;
+        std::cerr << "AURA: X11 video driver not available, using SDL's default\n";
+        SDL_SetHint(SDL_HINT_VIDEODRIVER, "");   // empty = let SDL choose
+    }
+    return SDL_InitSubSystem(SDL_INIT_VIDEO) == 0;
+}
 
 UiWindow::UiWindow(const UiConfig& cfg)
     : width_(cfg.width),
       height_(cfg.height),
       targetFps_(cfg.targetFps > 0 ? cfg.targetFps : 30u) {
     if (SDL_WasInit(SDL_INIT_VIDEO) == 0) {
-        if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
+        if (!initVideo()) {
             shutdown();
             return;
         }

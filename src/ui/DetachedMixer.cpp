@@ -17,6 +17,12 @@ struct ScissorProcs {
     bool tried{false};
 };
 
+// Where the mixer goes: under the pin strip, or in the whole window where there is no pin button
+// (native Wayland), so no empty strip takes 22 px away.
+RectPx mixerBody(int w, int h) noexcept {
+    return OsWindow::alwaysOnTopWorks() ? BottomPanel::osWindowBodyRect(w, h) : BottomPanel::osWindowInnerRect(w, h);
+}
+
 void loadScissor(ScissorProcs& p) noexcept {
     if (p.tried) return;
     p.tried = true;
@@ -47,7 +53,7 @@ void DetachedMixer::update(float dtSec, Mixer& mixer, AudioEngine& engine) noexc
         BottomPanel::osPinClicked(window_.mouse(), BottomPanel::osWindowStripRect(w, h))) {
         window_.setAlwaysOnTop(!window_.alwaysOnTop());
     }
-    MixerWidget::update(state_, window_.mouse(), dtSec, BottomPanel::osWindowBodyRect(w, h), mixer, engine);
+    MixerWidget::update(state_, window_.mouse(), dtSec, mixerBody(w, h), mixer, engine);
     window_.endInput();
 }
 
@@ -61,7 +67,7 @@ void DetachedMixer::render(const UiSnapshot& snapshot, const FontAtlas& font, co
     const int h = window_.drawableHeight();
     window_.batch().begin();
     widget_.render(window_.batch(), snapshot, font, window_.glyphScratch(),
-                   BottomPanel::osWindowBodyRect(w, h), w, h,
+                   mixerBody(w, h), w, h,
                    procs.enable, procs.disable, procs.scissor, state_.scrollPx,
                    state_.drag == MixerState::Drag::HorizontalScrollbar);
     if (OsWindow::alwaysOnTopWorks()) {
