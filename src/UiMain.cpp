@@ -14,6 +14,7 @@
 #include "ui/FloatResize.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/DetachedMixer.hpp"
+#include "ui/OsPopupMenu.hpp"
 #include "ui/OsWindow.hpp"
 #include "ui/UiRenderer.hpp"
 #include "ui/UiSnapshot.hpp"
@@ -269,6 +270,7 @@ int main() {
     constexpr int kRemoveCancel = 201;
     // The region menu (right-click on the ruler or empty lane space) replaces the main list too.
     bool trackMenuRegion = false;
+    bool trackMenuInOs = false;   // trackMenuState is shown by osPopup, not drawn in the main window
     constexpr int kAddLoop = 300, kLoopToggle = 301, kRemoveLoop = 302, kClearSel = 303;
 
 
@@ -313,14 +315,17 @@ int main() {
     aura::ui::AppSettings::FloatPlace rollWinPlace{};
     aura::ui::AppSettings::FloatPlace rollWinSeen{};
     std::uint64_t rollWinMovedMs = 0;
+    // The track menu as its own OS window, when it was opened from the mixer window (see trackMenuInOs).
+    aura::ui::OsPopupMenu osPopup;
     struct ExtraWindows {
         aura::ui::DetachedMixer* mixer;
         aura::ui::OsWindow* roll;
-    } extraWindows{&detachedMixer, &rollWindow};
+        aura::ui::OsPopupMenu* popup;
+    } extraWindows{&detachedMixer, &rollWindow, &osPopup};
     window.setExtraEventHandler(
         [](const SDL_Event& ev, void* user) {
             auto* w = static_cast<ExtraWindows*>(user);
-            if (!w->mixer->handleEvent(ev)) w->roll->handleEvent(ev);
+            if (!w->popup->handleEvent(ev) && !w->mixer->handleEvent(ev)) w->roll->handleEvent(ev);
         },
         &extraWindows);
     aura::ui::TimelineState timelineState;
@@ -548,7 +553,7 @@ int main() {
             mouse.rightKey || mouse.homeKey || mouse.endKey || mouse.enterKey ||
             hadMouseDelta;
 
-        if (anyInputEvent || detachedMixer.hadInput() || rollWindow.hadInput()) activeHoldUntilMs = frameStartMs + kInputHoldMs;
+        if (anyInputEvent || detachedMixer.hadInput() || rollWindow.hadInput() || osPopup.hadInput()) activeHoldUntilMs = frameStartMs + kInputHoldMs;
 
         const aura::ui::MainLayout layout = aura::ui::computeMainLayout(
             std::max(1, window.drawableWidth()),
@@ -602,15 +607,41 @@ int main() {
             if (!settingsState.open) {
                 trackMenuRegion = false;
                 trackMenuConfirm = false;
+                trackMenuInOs = false;
                 aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
             }
             timelineState.menuTrack = -1;
+        }
+        // A right-click on a strip of the docked mixer: the same menu, in the main window.
+        if (mixerState.menuTrack >= 0) {
+            if (!settingsState.open && static_cast<std::size_t>(mixerState.menuTrack) < mixer.trackCount()) {
+                timelineState.selTrack = mixerState.menuTrack;
+                trackMenuRegion = false;
+                trackMenuConfirm = false;
+                trackMenuInOs = false;
+                aura::ui::PopupMenu::openAt(trackMenuState, mixerState.menuX, mixerState.menuY);
+            }
+            mixerState.menuTrack = -1;
+        }
+        // ... and on a strip of the mixer's own window: the menu gets a window of its own, because
+        // the main window cannot draw outside itself. No screen position (native Wayland): no menu.
+        {
+            int osTrack = -1, osX = 0, osY = 0;
+            if (detachedMixer.takeMenuRequest(osTrack, osX, osY) && !settingsState.open &&
+                static_cast<std::size_t>(osTrack) < mixer.trackCount() && osPopup.open(osX, osY)) {
+                timelineState.selTrack = osTrack;
+                trackMenuRegion = false;
+                trackMenuConfirm = false;
+                trackMenuInOs = true;
+                aura::ui::PopupMenu::openAt(trackMenuState, osPopup.anchorX(), osPopup.anchorY());
+            }
         }
         // A right-click on the ruler or empty lane space opens the region menu.
         if (timelineState.menuRegion) {
             if (!settingsState.open) {
                 trackMenuRegion = true;
                 trackMenuConfirm = false;
+                trackMenuInOs = false;
                 aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
             }
             timelineState.menuRegion = false;
@@ -619,6 +650,7 @@ int main() {
         // "+ Track" menu. Same rule as the settings box: while it is open, and until the click
         // that closed it is released, nothing else sees the mouse.
         if (settingsState.open) trackMenuState.open = false;
+        if (!trackMenuInOs && osPopup.isOpen()) osPopup.close();   // another menu took over
         const bool trackMenuFull = mixer.trackCount() >= kMaxTracks;
         const bool haveSelTrack = timelineState.selTrack >= 0 &&
             static_cast<std::size_t>(timelineState.selTrack) < mixer.trackCount() &&
@@ -672,10 +704,17 @@ int main() {
         const std::span<const aura::ui::PopupMenuItem> trackMenuItems(menuItems.data(), menuCount);
         const bool trackMenuWasOpen = trackMenuState.open;
         const bool trackMenuWasAtCursor = trackMenuState.atCursor;
+        // In its own window the menu works in display coordinates, with that window's mouse.
+        const bool menuInOs = trackMenuInOs && osPopup.isOpen();
+        const aura::ui::MouseInputState popupMouse = menuInOs ? osPopup.mouse(rawMouse) : aura::ui::MouseInputState{};
         int trackChoice = aura::ui::PopupMenu::update(
-            trackMenuState, mouse,
+            trackMenuState, menuInOs ? popupMouse : mouse,
             aura::ui::TimelineWidget::addButtonRect(layout.timeline),
-            trackMenuItems, window.drawableWidth(), window.drawableHeight(), renderer.font());
+            trackMenuItems,
+            menuInOs ? osPopup.displayW() : window.drawableWidth(),
+            menuInOs ? osPopup.displayH() : window.drawableHeight(),
+            renderer.font());
+        if (menuInOs) osPopup.endInput();
 
         // "Track N" / "MIDI N" with the lowest N no track uses yet.
         const auto freeTrackName = [&](const char* prefix) {
@@ -813,7 +852,11 @@ int main() {
             // Undo commands point at tracks that may be gone.
             undoStack.clear();
         }
-        if (!trackMenuState.open) trackMenuConfirm = trackMenuRegion = false;   // picked, cancelled or clicked away
+        if (!trackMenuState.open) {   // picked, cancelled or clicked away
+            trackMenuConfirm = trackMenuRegion = false;
+            trackMenuInOs = false;
+            osPopup.close();
+        }
         const bool menuBlocks = trackMenuWasOpen || trackMenuState.open ||
             (trackMenuHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
         trackMenuHoldsMouse = menuBlocks && rawMouse.leftDown;
@@ -1499,12 +1542,16 @@ int main() {
             updateTabContent(panelState.tab, aura::ui::BottomPanel::contentRect(layout.mixer, false), mouse);
         }
 
-        detachedMixer.update(dtSec, mixer, engine);
+        detachedMixer.update(dtSec, mixer, engine, osPopup.isOpen());
         if (rollWindow.isOpen()) {
             // The window's own mouse, plus the editing keys when this window has the keyboard focus
             // (keys always arrive in the main event loop).
             rollWindow.pollModifiers();
             aura::ui::MouseInputState rm = rollWindow.mouse();
+            if (osPopup.isOpen()) {   // a menu is open: this window sees no mouse
+                rm = aura::ui::MouseInputState{};
+                rm.x = rm.y = -10000.0f;
+            }
             if (rollWindow.hasKeyboardFocus()) {
                 rm.deletePressed = rollKeys.deletePressed;
                 rm.copyPressed = rollKeys.copyPressed;
@@ -1567,6 +1614,7 @@ int main() {
                                       rollPattern != nullptr ? &rollInstance : nullptr);
         }
         detachedMixer.render(snapshot, renderer.font(), renderer.icons());   // after the main swap; leaves the main context current
+        if (osPopup.isOpen() && trackMenuState.open) osPopup.render(trackMenuState, trackMenuItems, renderer.font());
 
         const bool overVertHandle =
             (layout.resizeHandle.w > 0.0f) &&

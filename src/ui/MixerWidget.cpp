@@ -778,6 +778,16 @@ void MixerWidget::update(
         return pointInRect(ctrlRect, mouse.x, mouse.y) && pointInRect(tracksClip, mouse.x, mouse.y);
     };
 
+    // Right-click on a strip asks for its track menu.
+    if (mouse.rightPressed && state.drag == MixerState::Drag::None && pointInRect(tracksClip, mouse.x, mouse.y)) {
+        const auto i = static_cast<std::size_t>((mouse.x - bounds.x + state.scrollPx) / theme::kStripW);
+        if (i < visibleTracks && !mixer.trackAt(i).isRemoved()) {
+            state.menuTrack = static_cast<int>(i);
+            state.menuX = mouse.x;
+            state.menuY = mouse.y;
+        }
+    }
+
     const float top = bounds.y + 28.0f;
     const float bottom = stripBottomLimit - 10.0f;
     const bool hasFader = (bottom > top + 22.0f);

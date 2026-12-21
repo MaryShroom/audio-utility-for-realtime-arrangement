@@ -30,6 +30,11 @@ public:
     OsWindow& operator=(const OsWindow&) = delete;
 
     bool open(const char* title, int x, int y, int width, int height) noexcept;
+    // A borderless menu window (hidden until show()). False if it cannot be made, or if the display
+    // scales it (drawable size != window size): the caller then uses its in-app menu.
+    bool openPopup(int x, int y, int width, int height) noexcept;
+    void setRect(int x, int y, int w, int h) noexcept;   // screen position and size, as SDL reports them
+    void show() noexcept;
     void close() noexcept;
 
     [[nodiscard]] bool isOpen() const noexcept { return window_ != nullptr && glContext_ != nullptr; }
@@ -78,6 +83,8 @@ public:
     // Draw with this window's context: clears to `clear`, sets the viewport. endFrame() swaps and
     // makes the main window's context current again.
     void beginFrame(ColorRgb clear) noexcept;
+    // Same, with the GL viewport given: a popup draws a big virtual screen of which it shows a part.
+    void beginFrameViewport(ColorRgb clear, int vx, int vy, int vw, int vh) noexcept;
     void endFrame() noexcept;
 
     [[nodiscard]] QuadBatch& batch() noexcept { return batch_; }
@@ -86,6 +93,7 @@ public:
     [[nodiscard]] bool hadInput() const noexcept { return hadInput_; }
 
 private:
+    bool create(const char* title, int x, int y, int width, int height, Uint32 flags, bool minSize) noexcept;
     void refreshDrawableSize() noexcept;
     void setMouse(int logicalX, int logicalY) noexcept;
 

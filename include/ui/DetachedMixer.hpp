@@ -18,7 +18,7 @@ namespace aura::ui {
 class DetachedMixer {
 public:
     bool open(int x, int y, int width, int height) noexcept;
-    void close() noexcept { window_.close(); state_ = MixerState{}; }
+    void close() noexcept { window_.close(); state_ = MixerState{}; menuTrack_ = -1; }
 
     void placement(int& x, int& y, int& w, int& h) const noexcept { window_.placement(x, y, w, h); }
 
@@ -27,7 +27,10 @@ public:
     bool handleEvent(const SDL_Event& ev) noexcept { return window_.handleEvent(ev); }
 
     // Once per frame, before the main window draws: faders, pans, M / S, scrolling.
-    void update(float dtSec, Mixer& mixer, AudioEngine& engine) noexcept;
+    // inputBlocked: a menu is open, so the window sees no mouse.
+    void update(float dtSec, Mixer& mixer, AudioEngine& engine, bool inputBlocked = false) noexcept;
+    // A right-click on a strip, once: the track and the SCREEN position of the click.
+    bool takeMenuRequest(int& track, int& screenX, int& screenY) noexcept;
     // Once per frame, after the main window's frame was swapped.
     void render(const UiSnapshot& snapshot, const FontAtlas& font, const IconAtlas& icons) noexcept;
 
@@ -40,6 +43,9 @@ private:
     OsWindow window_{};
     MixerState state_{};
     MixerWidget widget_{};
+    int menuTrack_{-1};
+    int menuScreenX_{0};
+    int menuScreenY_{0};
 };
 
 } // namespace aura::ui

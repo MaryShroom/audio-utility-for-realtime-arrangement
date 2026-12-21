@@ -43,18 +43,43 @@ bool DetachedMixer::open(int x, int y, int width, int height) noexcept {
     return window_.open("AURA - Mixer", x, y, width, height);
 }
 
-void DetachedMixer::update(float dtSec, Mixer& mixer, AudioEngine& engine) noexcept {
+void DetachedMixer::update(float dtSec, Mixer& mixer, AudioEngine& engine, bool inputBlocked) noexcept {
     if (!window_.isOpen()) return;
     window_.pollModifiers();
     const int w = window_.drawableWidth();
     const int h = window_.drawableHeight();
+    MouseInputState m = window_.mouse();
+    if (inputBlocked) {
+        m = MouseInputState{};
+        m.x = m.y = -10000.0f;
+    }
     // The strip on top holds the pin button; the mixer fills what is under it.
-    if (OsWindow::alwaysOnTopWorks() &&
-        BottomPanel::osPinClicked(window_.mouse(), BottomPanel::osWindowStripRect(w, h))) {
+    if (OsWindow::alwaysOnTopWorks() && BottomPanel::osPinClicked(m, BottomPanel::osWindowStripRect(w, h))) {
         window_.setAlwaysOnTop(!window_.alwaysOnTop());
     }
-    MixerWidget::update(state_, window_.mouse(), dtSec, mixerBody(w, h), mixer, engine);
+    MixerWidget::update(state_, m, dtSec, mixerBody(w, h), mixer, engine);
     window_.endInput();
+
+    if (state_.menuTrack >= 0) {
+        // Window pixels to screen position: the window's own origin, and its pixel scale.
+        int wx = 0, wy = 0, ww = 0, wh = 0;
+        window_.placement(wx, wy, ww, wh);
+        const float sx = w > 0 ? static_cast<float>(ww) / static_cast<float>(w) : 1.0f;
+        const float sy = h > 0 ? static_cast<float>(wh) / static_cast<float>(h) : 1.0f;
+        menuTrack_ = state_.menuTrack;
+        menuScreenX_ = wx + static_cast<int>(state_.menuX * sx);
+        menuScreenY_ = wy + static_cast<int>(state_.menuY * sy);
+        state_.menuTrack = -1;
+    }
+}
+
+bool DetachedMixer::takeMenuRequest(int& track, int& screenX, int& screenY) noexcept {
+    if (menuTrack_ < 0) return false;
+    track = menuTrack_;
+    screenX = menuScreenX_;
+    screenY = menuScreenY_;
+    menuTrack_ = -1;
+    return true;
 }
 
 void DetachedMixer::render(const UiSnapshot& snapshot, const FontAtlas& font, const IconAtlas& icons) noexcept {

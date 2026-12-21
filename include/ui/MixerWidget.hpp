@@ -33,6 +33,11 @@ struct MixerState {
     float targetScrollPx{0.0f};
     float scrollGrabOffset{0.0f};
     bool prevLeftDown{false};
+    // A right-click on a strip: the owner opens the track menu there and sets menuTrack back to -1.
+    // menuX / menuY are in this widget's window (pixels).
+    int menuTrack{-1};
+    float menuX{0.0f};
+    float menuY{0.0f};
 };
 
 class MixerWidget {

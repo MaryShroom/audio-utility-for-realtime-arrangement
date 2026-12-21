@@ -8,6 +8,42 @@
 namespace aura::ui {
 
 bool OsWindow::open(const char* title, int x, int y, int width, int height) noexcept {
+    return create(title, x, y, width, height,
+                  SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI, true);
+}
+
+bool OsWindow::openPopup(int x, int y, int width, int height) noexcept {
+    // No title bar, not in the task bar, above other windows, hidden until the owner places it.
+    // No ALLOW_HIGHDPI: one drawable pixel is one screen pixel, which the popup menu relies on.
+    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_BORDERLESS | SDL_WINDOW_SKIP_TASKBAR | SDL_WINDOW_HIDDEN;
+#if SDL_VERSION_ATLEAST(2, 0, 9)
+    flags |= SDL_WINDOW_POPUP_MENU;
+#endif
+#if SDL_VERSION_ATLEAST(2, 0, 16)
+    flags |= SDL_WINDOW_ALWAYS_ON_TOP;
+#endif
+    if (!create("AURA menu", x, y, width, height, flags, false)) return false;
+    if (drawableW_ != logicalW_ || drawableH_ != logicalH_) {   // scaled anyway: the owner uses the in-app menu
+        close();
+        return false;
+    }
+    return true;
+}
+
+void OsWindow::setRect(int x, int y, int w, int h) noexcept {
+    if (window_ == nullptr) return;
+    int cx = 0, cy = 0, cw = 0, ch = 0;
+    SDL_GetWindowPosition(window_, &cx, &cy);
+    SDL_GetWindowSize(window_, &cw, &ch);
+    if (cw != w || ch != h) SDL_SetWindowSize(window_, w, h);
+    if (cx != x || cy != y) SDL_SetWindowPosition(window_, x, y);
+}
+
+void OsWindow::show() noexcept {
+    if (window_ != nullptr) SDL_ShowWindow(window_);
+}
+
+bool OsWindow::create(const char* title, int x, int y, int width, int height, Uint32 flags, bool minSize) noexcept {
     close();
 
     // Whatever is current now is the main window: it is made current again after every frame.
@@ -20,13 +56,12 @@ bool OsWindow::open(const char* title, int x, int y, int width, int height) noex
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
-    window_ = SDL_CreateWindow(title, x, y, width, height,
-                               SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    window_ = SDL_CreateWindow(title, x, y, width, height, flags);
     if (window_ == nullptr) {
         close();
         return false;
     }
-    SDL_SetWindowMinimumSize(window_, 320, 160);
+    if (minSize) SDL_SetWindowMinimumSize(window_, 320, 160);
 
     // Share textures and buffers with the main context (only the new context gets the flag).
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
@@ -231,6 +266,15 @@ void OsWindow::beginFrame(ColorRgb clear) noexcept {
     SDL_GL_MakeCurrent(window_, glContext_);
     refreshDrawableSize();
     glViewport(0, 0, drawableW_, drawableH_);
+    glClearColor(clear.r, clear.g, clear.b, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+}
+
+void OsWindow::beginFrameViewport(ColorRgb clear, int vx, int vy, int vw, int vh) noexcept {
+    if (!isOpen()) return;
+    SDL_GL_MakeCurrent(window_, glContext_);
+    refreshDrawableSize();
+    glViewport(vx, vy, vw, vh);
     glClearColor(clear.r, clear.g, clear.b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 }

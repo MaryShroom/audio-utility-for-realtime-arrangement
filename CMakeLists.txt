@@ -151,6 +151,7 @@ if(AURA_ENABLE_UI)
         src/ui/AppSettings.cpp
         src/ui/SettingsDropdown.cpp
         src/ui/PopupMenu.cpp
+        src/ui/OsPopupMenu.cpp
     )
     target_link_libraries(aura PRIVATE SDL2::SDL2 OpenGL::GL)
     target_compile_definitions(aura PRIVATE AURA_HAS_UI=1)
