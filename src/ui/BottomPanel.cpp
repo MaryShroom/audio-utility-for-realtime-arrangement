@@ -94,8 +94,8 @@ RectPx snapButton(RectPx panel, int i, float reserved) noexcept {
 }
 
 // A floating piano roll has the SNAP buttons in a strip of its own (it has no tab strip).
-bool floatSnapFits(RectPx strip) noexcept {
-    return strip.w >= 3.0f * kSnapBtnW + 2.0f * kSnapGap + kRightPad + 70.0f;
+bool floatSnapFits(RectPx strip, float reserved = 0.0f) noexcept {
+    return strip.w >= 3.0f * kSnapBtnW + 2.0f * kSnapGap + kRightPad + 70.0f + reserved;
 }
 
 RectPx dockButton(RectPx frame) noexcept {
@@ -253,10 +253,11 @@ RectPx BottomPanel::floatingBodyRect(RectPx inner, Tab tab) noexcept {
     return tab == Tab::PianoRoll ? contentRect(inner) : inner;
 }
 
-void BottomPanel::updateSnapStrip(PianoRollState& roll, const MouseInputState& mouse, RectPx strip) noexcept {
-    if (!mouse.leftPressed || !floatSnapFits(strip)) return;
+void BottomPanel::updateSnapStrip(PianoRollState& roll, const MouseInputState& mouse, RectPx strip,
+                                  float reserved) noexcept {
+    if (!mouse.leftPressed || !floatSnapFits(strip, reserved)) return;
     for (int i = 0; i < 3; ++i) {
-        if (pointInRect(snapButton(strip, i, 0.0f), mouse.x, mouse.y)) {
+        if (pointInRect(snapButton(strip, i, reserved), mouse.x, mouse.y)) {
             roll.snapIndex = static_cast<std::uint8_t>(i);
             return;
         }
@@ -273,28 +274,53 @@ void BottomPanel::renderSnapStrip(
     int viewportH,
     ScissorGuard::GlEnableFn glEnableFn,
     ScissorGuard::GlDisableFn glDisableFn,
-    ScissorGuard::GlScissorFn glScissorFn
+    ScissorGuard::GlScissorFn glScissorFn,
+    float reserved
 ) const noexcept {
-    if (viewportW <= 0 || viewportH <= 0 || strip.w <= 0.0f || !floatSnapFits(strip)) return;
+    if (viewportW <= 0 || viewportH <= 0 || strip.w <= 0.0f || !floatSnapFits(strip, reserved)) return;
     drawClippedRegion(
         batch, strip, viewportW, viewportH, glEnableFn, glDisableFn, glScissorFn,
         [&](QuadBatch& b) noexcept {
             const Painter paint{b, viewportW, viewportH};
             const TextPainter words{paint, font, glyphScratch};
-            const RectPx first = snapButton(strip, 0, 0.0f);
+            const RectPx first = snapButton(strip, 0, reserved);
             const float labelW = font.measureTextWidth("SNAP");
             words.text(
                 "SNAP", std::floor(first.x - kSnapLabelGap - labelW),
                 std::floor(strip.y + (kTabH - (font.ascent() - font.descent())) / 2.0f),
                 strip, theme::kInk);
             for (int i = 0; i < 3; ++i) {
-                const RectPx r = snapButton(strip, i, 0.0f);
+                const RectPx r = snapButton(strip, i, reserved);
                 const bool on = (roll.snapIndex == i);
                 paint.fill(r, strip, on ? theme::kInk : theme::kPaper);
                 paint.outline(r, strip, theme::kInk);
                 words.centred(snapLabel(i), r, strip, on ? theme::kPaper : theme::kInk);
             }
         });
+}
+
+RectPx BottomPanel::osPinButton(RectPx strip) noexcept {
+    return RectPx{strip.x + strip.w - kRightPad - kOsPinW, strip.y, kOsPinW, kTabH};
+}
+
+float BottomPanel::osPinReserved() noexcept {
+    return kOsPinW + kSnapGap;
+}
+
+bool BottomPanel::osPinClicked(const MouseInputState& mouse, RectPx strip) noexcept {
+    return mouse.leftPressed && strip.w >= kOsPinW + 2.0f * kRightPad &&
+           pointInRect(osPinButton(strip), mouse.x, mouse.y);
+}
+
+// Filled when the window is pinned, like the SNAP buttons.
+void BottomPanel::renderOsPin(QuadBatch& batch, const IconAtlas& icons, RectPx strip, bool pinned,
+                              int viewportW, int viewportH) noexcept {
+    if (viewportW <= 0 || viewportH <= 0 || strip.w < kOsPinW + 2.0f * kRightPad) return;
+    const Painter paint{batch, viewportW, viewportH};
+    const RectPx r = osPinButton(strip);
+    paint.fill(r, strip, pinned ? theme::kInk : theme::kPaper);
+    paint.outline(r, strip, theme::kInk);
+    icons.drawInSlot(batch, IconId::Pin, r, viewportW, viewportH, pinned ? theme::kPaper : theme::kInk);
 }
 
 bool BottomPanel::updateFloating(

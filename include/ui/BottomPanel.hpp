@@ -140,6 +140,13 @@ public:
     [[nodiscard]] static RectPx floatingStripRect(RectPx inner) noexcept {
         return RectPx{inner.x, inner.y, inner.w, kTabH};
     }
+    // An OS window: the strip across its top (SNAP buttons, pin) and the panel's body under it.
+    [[nodiscard]] static RectPx osWindowStripRect(int width, int height) noexcept {
+        return floatingStripRect(osWindowInnerRect(width, height));
+    }
+    [[nodiscard]] static RectPx osWindowBodyRect(int width, int height) noexcept {
+        return contentRect(osWindowInnerRect(width, height));
+    }
 
     // Title bar drag, edge resize, the DOCK button and (piano roll) the SNAP buttons. Returns true
     // while this floating panel owns the mouse (a press on its title bar or edge, a drag in
@@ -189,7 +196,17 @@ public:
 
     // The SNAP buttons alone, in a strip of their own: the piano roll in an OS window has no tabs.
     // The notes go in contentRect(window bounds), under the strip.
-    static void updateSnapStrip(PianoRollState& roll, const MouseInputState& mouse, RectPx strip) noexcept;
+    // `reserved`: width at the right end of the strip taken by other buttons (the pin).
+    static void updateSnapStrip(PianoRollState& roll, const MouseInputState& mouse, RectPx strip,
+                                float reserved = 0.0f) noexcept;
+
+    // The "keep this window on top" button at the right end of an OS window's strip.
+    static constexpr float kOsPinW = 24.0f;
+    [[nodiscard]] static RectPx osPinButton(RectPx strip) noexcept;
+    [[nodiscard]] static float osPinReserved() noexcept;   // pass as `reserved` to the SNAP strip
+    [[nodiscard]] static bool osPinClicked(const MouseInputState& mouse, RectPx strip) noexcept;
+    static void renderOsPin(QuadBatch& batch, const IconAtlas& icons, RectPx strip, bool pinned,
+                            int viewportW, int viewportH) noexcept;
     void renderSnapStrip(
         QuadBatch& batch,
         const PianoRollState& roll,
@@ -200,7 +217,8 @@ public:
         int viewportH,
         ScissorGuard::GlEnableFn glEnableFn,
         ScissorGuard::GlDisableFn glDisableFn,
-        ScissorGuard::GlScissorFn glScissorFn
+        ScissorGuard::GlScissorFn glScissorFn,
+        float reserved = 0.0f
     ) const noexcept;
 
     void renderTabBar(

@@ -44,6 +44,7 @@ class UiRenderer {
 public:
     // The UI font, for the OS popup menu (it shares the texture with its own GL context).
     [[nodiscard]] const FontAtlas& font() const noexcept { return fontAtlas_; }
+    [[nodiscard]] const IconAtlas& icons() const noexcept { return iconAtlas_; }
     // The piano roll filling an OS window (the empty hint when no clip is open). Call after the main
     // window's frame was swapped; it leaves the main context current.
     void renderRollWindow(OsWindow& win, const UiSnapshot& snapshot, const PianoRollState& roll,

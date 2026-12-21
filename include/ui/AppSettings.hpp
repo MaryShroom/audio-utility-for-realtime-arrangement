@@ -27,6 +27,7 @@ struct AppSettings {
     struct FloatPlace {
         bool floating{false};
         int x{0}, y{0}, w{0}, h{0};
+        bool pinned{false};   // OS windows: kept above the main window
         bool operator==(const FloatPlace&) const = default;
     };
     enum FloatSlot { kFloatMixer = 0, kFloatRoll = 1, kFloatLeft = 2, kFloatRight = 3,

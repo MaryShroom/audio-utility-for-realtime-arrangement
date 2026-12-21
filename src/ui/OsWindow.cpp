@@ -70,6 +70,7 @@ void OsWindow::close() noexcept {
     closeRequested_ = false;
     mouse_ = MouseInputState{};
     hadInput_ = false;
+    alwaysOnTop_ = false;
 }
 
 void OsWindow::placement(int& x, int& y, int& w, int& h) const noexcept {
@@ -82,6 +83,23 @@ void OsWindow::placement(int& x, int& y, int& w, int& h) const noexcept {
 bool OsWindow::positionIsReliable() noexcept {
     const char* driver = SDL_GetCurrentVideoDriver();
     return driver == nullptr || std::string_view(driver) != "wayland";
+}
+
+bool OsWindow::alwaysOnTopWorks() noexcept {
+#if SDL_VERSION_ATLEAST(2, 0, 16)
+    const char* driver = SDL_GetCurrentVideoDriver();
+    return driver == nullptr || std::string_view(driver) != "wayland";
+#else
+    return false;
+#endif
+}
+
+void OsWindow::setAlwaysOnTop(bool on) noexcept {
+    if (window_ == nullptr || !alwaysOnTopWorks()) return;
+#if SDL_VERSION_ATLEAST(2, 0, 16)
+    SDL_SetWindowAlwaysOnTop(window_, on ? SDL_TRUE : SDL_FALSE);
+    alwaysOnTop_ = on;
+#endif
 }
 
 bool OsWindow::restoreRect(int& x, int& y, int& w, int& h) noexcept {

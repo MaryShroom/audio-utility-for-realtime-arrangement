@@ -22,6 +22,7 @@ enum class IconId : std::uint16_t {
     Plus,
     Save,
     Delete,
+    Pin,        // keep a window on top (a thumbtack)
     Count
 };
 
@@ -225,6 +226,14 @@ inline constexpr PathCmd kDelete[] = {
     mv(9, 8), ln(10, 8), ln(10, 13), ln(9, 13), cl(),
 };
 
+// Thumbtack: cap, stem, flange and needle, all running the same way round (NonZero).
+inline constexpr PathCmd kPin[] = {
+    mv(5, 1), ln(11, 1), ln(11, 3), ln(5, 3), cl(),
+    mv(6, 3), ln(10, 3), ln(10, 8), ln(6, 8), cl(),
+    mv(3, 8), ln(13, 8), ln(13, 10), ln(3, 10), cl(),
+    mv(7, 10), ln(9, 10), ln(9, 13), ln(8, 15), ln(7, 13), cl(),
+};
+
 } // namespace icon_paths
 
 [[nodiscard]] constexpr IconVectorDef getIconDef(IconId id) noexcept {
@@ -244,6 +253,7 @@ inline constexpr PathCmd kDelete[] = {
         case IconId::Plus:       return {icon_paths::kPlus, FillRule::NonZero};
         case IconId::Save:       return {icon_paths::kSave, FillRule::EvenOdd};
         case IconId::Delete:     return {icon_paths::kDelete, FillRule::EvenOdd};
+        case IconId::Pin:        return {icon_paths::kPin, FillRule::NonZero};
         case IconId::Count:      break;
     }
     return {};

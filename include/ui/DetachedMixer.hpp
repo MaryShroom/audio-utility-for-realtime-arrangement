@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/FontAtlas.hpp"
+#include "ui/IconAtlas.hpp"
 #include "ui/MixerWidget.hpp"
 #include "ui/OsWindow.hpp"
 #include "ui/UiSnapshot.hpp"
@@ -28,9 +29,11 @@ public:
     // Once per frame, before the main window draws: faders, pans, M / S, scrolling.
     void update(float dtSec, Mixer& mixer, AudioEngine& engine) noexcept;
     // Once per frame, after the main window's frame was swapped.
-    void render(const UiSnapshot& snapshot, const FontAtlas& font) noexcept;
+    void render(const UiSnapshot& snapshot, const FontAtlas& font, const IconAtlas& icons) noexcept;
 
     [[nodiscard]] bool hadInput() const noexcept { return window_.hadInput(); }
+    void setAlwaysOnTop(bool on) noexcept { window_.setAlwaysOnTop(on); }
+    [[nodiscard]] bool alwaysOnTop() const noexcept { return window_.alwaysOnTop(); }
     [[nodiscard]] bool hasKeyboardFocus() const noexcept { return window_.isOpen() && window_.hasKeyboardFocus(); }
 
 private:

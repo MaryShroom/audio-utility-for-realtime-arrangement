@@ -460,12 +460,20 @@ int main() {
         return true;
     };
     const auto openMixerWindow = [&]() -> bool {
-        return openTabWindow("Mixer", mixerWinPlace, mixerWinSeen, mixerWinMovedMs, aura::ui::BottomPanelState::Tab::Mixer, 900, 300,
-                             [&](int x, int y, int w, int h) { return detachedMixer.open(x, y, w, h); });
+        return openTabWindow("Mixer", mixerWinPlace, mixerWinSeen, mixerWinMovedMs, aura::ui::BottomPanelState::Tab::Mixer, 900, 322,
+                             [&](int x, int y, int w, int h) {
+                                 const bool ok = detachedMixer.open(x, y, w, h);
+                                 if (ok) detachedMixer.setAlwaysOnTop(mixerWinPlace.pinned);   // as it was last time
+                                 return ok;
+                             });
     };
     const auto openRollWindow = [&]() -> bool {
         return openTabWindow("Piano roll", rollWinPlace, rollWinSeen, rollWinMovedMs, aura::ui::BottomPanelState::Tab::PianoRoll, 900, 400,
-                             [&](int x, int y, int w, int h) { return rollWindow.open("AURA - Piano Roll", x, y, w, h); });
+                             [&](int x, int y, int w, int h) {
+                                 const bool ok = rollWindow.open("AURA - Piano Roll", x, y, w, h);
+                                 if (ok) rollWindow.setAlwaysOnTop(rollWinPlace.pinned);
+                                 return ok;
+                             });
     };
     if (settings.floats[aura::ui::AppSettings::kOsMixer].floating && !openMixerWindow()) {
         std::cerr << "Could not reopen the mixer window\n";
@@ -1353,6 +1361,7 @@ int main() {
             if (!isOpen) return;
             aura::ui::AppSettings::FloatPlace cur;
             placementOf(cur.x, cur.y, cur.w, cur.h);
+            cur.pinned = place.pinned;   // not part of the placement: kept as it is
             if (!aura::ui::OsWindow::positionIsReliable()) {   // native Wayland: keep the old position, save the size
                 cur.x = place.x;
                 cur.y = place.y;
@@ -1365,6 +1374,12 @@ int main() {
                 place = cur;
             }
         };
+        // The pin buttons change the window itself; remember it (saved with the placement).
+        // (Not where SDL cannot pin: a run on native Wayland must not erase the saved choice.)
+        if (aura::ui::OsWindow::alwaysOnTopWorks()) {
+            if (detachedMixer.isOpen()) mixerWinPlace.pinned = detachedMixer.alwaysOnTop();
+            if (rollWindow.isOpen()) rollWinPlace.pinned = rollWindow.alwaysOnTop();
+        }
         trackWindowRect(detachedMixer.isOpen(), [&](int& x, int& y, int& w, int& h) { detachedMixer.placement(x, y, w, h); },
                         mixerWinPlace, mixerWinSeen, mixerWinMovedMs);
         trackWindowRect(rollWindow.isOpen(), [&](int& x, int& y, int& w, int& h) { rollWindow.placement(x, y, w, h); },
@@ -1467,7 +1482,11 @@ int main() {
             }
             const aura::ui::RectPx whole =
                 aura::ui::BottomPanel::osWindowInnerRect(rollWindow.drawableWidth(), rollWindow.drawableHeight());
-            aura::ui::BottomPanel::updateSnapStrip(rollState, rm, aura::ui::BottomPanel::floatingStripRect(whole));
+            const aura::ui::RectPx rollStrip = aura::ui::BottomPanel::floatingStripRect(whole);
+            const bool canPin = aura::ui::OsWindow::alwaysOnTopWorks();
+            if (canPin && aura::ui::BottomPanel::osPinClicked(rm, rollStrip)) rollWindow.setAlwaysOnTop(!rollWindow.alwaysOnTop());
+            aura::ui::BottomPanel::updateSnapStrip(rollState, rm, rollStrip,
+                                                   canPin ? aura::ui::BottomPanel::osPinReserved() : 0.0f);
             updateTabContent(BTab::PianoRoll, aura::ui::BottomPanel::contentRect(whole), rm);
             rollWindow.endInput();
         }
@@ -1514,7 +1533,7 @@ int main() {
             renderer.renderRollWindow(rollWindow, snapshot, rollState, rollPattern,
                                       rollPattern != nullptr ? &rollInstance : nullptr);
         }
-        detachedMixer.render(snapshot, renderer.font());   // after the main swap; leaves the main context current
+        detachedMixer.render(snapshot, renderer.font(), renderer.icons());   // after the main swap; leaves the main context current
 
         const bool overVertHandle =
             (layout.resizeHandle.w > 0.0f) &&

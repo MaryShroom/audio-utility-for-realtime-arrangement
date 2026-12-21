@@ -40,12 +40,18 @@ bool DetachedMixer::open(int x, int y, int width, int height) noexcept {
 void DetachedMixer::update(float dtSec, Mixer& mixer, AudioEngine& engine) noexcept {
     if (!window_.isOpen()) return;
     window_.pollModifiers();
-    const RectPx bounds = BottomPanel::osWindowInnerRect(window_.drawableWidth(), window_.drawableHeight());
-    MixerWidget::update(state_, window_.mouse(), dtSec, bounds, mixer, engine);
+    const int w = window_.drawableWidth();
+    const int h = window_.drawableHeight();
+    // The strip on top holds the pin button; the mixer fills what is under it.
+    if (OsWindow::alwaysOnTopWorks() &&
+        BottomPanel::osPinClicked(window_.mouse(), BottomPanel::osWindowStripRect(w, h))) {
+        window_.setAlwaysOnTop(!window_.alwaysOnTop());
+    }
+    MixerWidget::update(state_, window_.mouse(), dtSec, BottomPanel::osWindowBodyRect(w, h), mixer, engine);
     window_.endInput();
 }
 
-void DetachedMixer::render(const UiSnapshot& snapshot, const FontAtlas& font) noexcept {
+void DetachedMixer::render(const UiSnapshot& snapshot, const FontAtlas& font, const IconAtlas& icons) noexcept {
     if (!window_.isOpen()) return;
     static ScissorProcs procs;   // the function pointers are the same in every context
     loadScissor(procs);
@@ -55,9 +61,12 @@ void DetachedMixer::render(const UiSnapshot& snapshot, const FontAtlas& font) no
     const int h = window_.drawableHeight();
     window_.batch().begin();
     widget_.render(window_.batch(), snapshot, font, window_.glyphScratch(),
-                   BottomPanel::osWindowInnerRect(w, h), w, h,
+                   BottomPanel::osWindowBodyRect(w, h), w, h,
                    procs.enable, procs.disable, procs.scissor, state_.scrollPx,
                    state_.drag == MixerState::Drag::HorizontalScrollbar);
+    if (OsWindow::alwaysOnTopWorks()) {
+        BottomPanel::renderOsPin(window_.batch(), icons, BottomPanel::osWindowStripRect(w, h), window_.alwaysOnTop(), w, h);
+    }
     window_.batch().flush();
     window_.endFrame();
 }

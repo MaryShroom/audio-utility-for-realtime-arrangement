@@ -58,6 +58,13 @@ public:
     [[nodiscard]] bool hasKeyboardFocus() const noexcept { return window_ != nullptr && SDL_GetKeyboardFocus() == window_; }
     void raise() noexcept { if (window_ != nullptr) SDL_RaiseWindow(window_); }
 
+    // Keeps this window above the main window (on a single screen a panel would otherwise vanish behind
+    // it as soon as the main window is clicked). SDL cannot do this on native Wayland: there
+    // alwaysOnTopWorks() is false, setAlwaysOnTop() does nothing and the pin button is not shown.
+    void setAlwaysOnTop(bool on) noexcept;
+    [[nodiscard]] bool alwaysOnTop() const noexcept { return alwaysOnTop_; }
+    [[nodiscard]] static bool alwaysOnTopWorks() noexcept;
+
     // True once the user pressed the window's close button. The owner decides what closing means.
     [[nodiscard]] bool closeRequested() const noexcept { return closeRequested_; }
 
@@ -92,6 +99,7 @@ private:
     int drawableH_{0};
     bool closeRequested_{false};
     bool hadInput_{false};
+    bool alwaysOnTop_{false};
 
     MouseInputState mouse_{};
     QuadBatch batch_{};

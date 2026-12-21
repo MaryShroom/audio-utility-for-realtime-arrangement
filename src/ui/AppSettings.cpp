@@ -68,6 +68,7 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
             else if (k == base + "_y") { if (value >= -20000 && value <= 20000) f.y = value; }
             else if (k == base + "_w") { if (value >= 0 && value <= 20000) f.w = value; }
             else if (k == base + "_h") { if (value >= 0 && value <= 20000) f.h = value; }
+            else if (k == base + "_pin") { if (value == 0 || value == 1) f.pinned = (value == 1); }
         }
     }
     return out;
@@ -100,7 +101,8 @@ bool AppSettings::save(const std::filesystem::path& path) const {
             << base << "_x=" << f.x << '\n'
             << base << "_y=" << f.y << '\n'
             << base << "_w=" << f.w << '\n'
-            << base << "_h=" << f.h << '\n';
+            << base << "_h=" << f.h << '\n'
+            << base << "_pin=" << (f.pinned ? 1 : 0) << '\n';
     }
     return static_cast<bool>(out.flush());
 }

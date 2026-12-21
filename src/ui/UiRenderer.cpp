@@ -154,8 +154,12 @@ void UiRenderer::renderRollWindow(OsWindow& win, const UiSnapshot& snapshot, con
     const RectPx whole = BottomPanel::osWindowInnerRect(w, h);
     const RectPx bounds = BottomPanel::contentRect(whole);
     win.batch().begin();
+    // The pin sits at the right end of the strip (not on native Wayland: SDL cannot do it there).
+    const bool pin = OsWindow::alwaysOnTopWorks();
     bottomPanel_.renderSnapStrip(win.batch(), roll, smallFontAtlas_, win.glyphScratch(),
-                                 BottomPanel::floatingStripRect(whole), w, h, enableFn, disableFn, scissorFn);
+                                 BottomPanel::floatingStripRect(whole), w, h, enableFn, disableFn, scissorFn,
+                                 pin ? BottomPanel::osPinReserved() : 0.0f);
+    if (pin) BottomPanel::renderOsPin(win.batch(), iconAtlas_, BottomPanel::floatingStripRect(whole), win.alwaysOnTop(), w, h);
     if (pattern == nullptr || instance == nullptr) {
         pianoRollWidget_.renderEmpty(win.batch(), fontAtlas_, win.glyphScratch(), bounds, w, h,
                                      enableFn, disableFn, scissorFn);

@@ -193,13 +193,20 @@
     - [x] `OsWindow` (own window, shared-texture GL context, own `QuadBatch`, input from routed SDL events); `UiWindow::setExtraEventHandler` routes other windows' mouse / window events
     - [x] MIXER tab in its own OS window (`DetachedMixer`): Shift+F2 or the strip button pops it out, the window's close button re-docks it
     - [x] While the mixer is in its window it is a floating tab without an in-app frame: gone from the tab strip, and the bottom panel goes away when no tab is left
-    - [x] Pop-out button in the bottom strip (atlas icon `PopOut`, same drawing as `FloatOut` until the designer picks one), Shift+F1/F2/F3 = the shown bottom tab in its own window (Shift+F1/F3 not wired yet)
+    - [x] Pop-out button in the bottom strip (atlas icon `PopOut`: two windows, one behind the other; swap the drawing if the designer picks another), Shift+F1/F2/F3 = the shown bottom tab in its own window (Shift+F1/F3 not wired yet)
     - [x] Pop-out button on the floating panel title bar (left of DOCK)
     - [x] The mixer window's position and size are saved (once it has been still for 0.4 s) and it reopens on start if it was open; a saved place that is no longer on a display falls back to a default (centred on the other monitor, or near the bottom of the only one)
     - [x] Restoring clamps the rect into the display's usable area (title bar always reachable); native Wayland: only the size is restored, the compositor places the window
     - [x] PIANO ROLL in its own OS window (Shift+F2 on the roll tab, strip button, double-click a clip raises it); same state and undo as the docked roll; SNAP buttons in a strip on top; both windows padded like the in-app floating panel; its place is saved like the mixer's
     - [ ] Browser and inspector in OS windows (Shift+F1 / Shift+F3). Needs a plan for dragging a file from the browser window onto a timeline lane (the mouse is captured by the browser window)
     - [ ] Shortcuts typed in the extra window (Ctrl+Z, Space ...) and text boxes there; native Wayland: size works, placement is the compositor's (tested on KDE Wayland / weston); still untested: Delete and Ctrl+C/V keys in the roll window
+    - [ ] Built, not yet tried in the real app: OS window input counts as activity (the loop keeps its fast rate while you scroll in an OS window), the mixer window's focus blocks document keys (Delete no longer reaches a clip under the main window's last pointer position), the main window clears its hover when the pointer leaves
+    - [ ] Pin on top: a thumbtack button at the right end of the strip on top of each OS window (the mixer window gets the strip too; its body is 22 px lower, default height 300 -> 322), saved per window (`float_osmixer_pin`, `float_osroll_pin`), reapplied when the window opens. Hidden on native Wayland (SDL cannot do it there; the window manager's title bar menu has "Always on top"). Built, not yet tried in the real app
+    - [ ] Browser window with drag to the timeline: `SDL_CaptureMouse` reports coordinates relative to the capturing window, so turn them into main window coordinates with `SDL_GetGlobalMouseState` minus `SDL_GetWindowPosition`. Native Wayland reports no global position: fall back to "add to the selected track" (double-click or context menu)
+    - [ ] One small interface for panel windows (`update`, `render`, `placement`, `hadInput`, `hasKeyboardFocus`, pin) so a browser or inspector window is a few lines; the roll and mixer windows repeat the same open / place / dock code in `UiMain`
+    - [ ] Keys and menu for the windows: "dock all windows" key, window titles with the project name, F11 fullscreen for the roll window
+    - [ ] OS windows render after the main window's vsync swap and swap with interval 0: they trail the main window by about a frame and can tear without a compositor. Try rendering them before the main swap (check on a real display first)
+    - [ ] Typing in the track rename box while an OS window has the focus: text input still goes to the main window
 
 ---
 
