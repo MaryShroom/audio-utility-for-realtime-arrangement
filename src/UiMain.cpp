@@ -564,6 +564,25 @@ int main() {
             mouse.y = -10000.0f;
         }
 
+        // A right-click on a track name opens the track menu at the mouse.
+        if (timelineState.menuTrack >= 0) {
+            if (!settingsState.open) {
+                trackMenuRegion = false;
+                trackMenuConfirm = false;
+                aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
+            }
+            timelineState.menuTrack = -1;
+        }
+        // A right-click on the ruler or empty lane space opens the region menu.
+        if (timelineState.menuRegion) {
+            if (!settingsState.open) {
+                trackMenuRegion = true;
+                trackMenuConfirm = false;
+                aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
+            }
+            timelineState.menuRegion = false;
+        }
+
         // "+ Track" menu. Same rule as the settings box: while it is open, and until the click
         // that closed it is released, nothing else sees the mouse.
         if (settingsState.open) trackMenuState.open = false;
@@ -1153,25 +1172,6 @@ int main() {
                     if (rawMouse.endKey) te::moveEnd(txt, cur, anc, extend);
                 }
             }
-        }
-
-        // A right-click on a track name opens the track menu at the mouse.
-        if (timelineState.menuTrack >= 0) {
-            if (!settingsState.open) {
-                trackMenuRegion = false;
-                trackMenuConfirm = false;
-                aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
-            }
-            timelineState.menuTrack = -1;
-        }
-        // A right-click on the ruler or empty lane space opens the region menu.
-        if (timelineState.menuRegion) {
-            if (!settingsState.open) {
-                trackMenuRegion = true;
-                trackMenuConfirm = false;
-                aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
-            }
-            timelineState.menuRegion = false;
         }
 
         if (leftPanelState.floating) {
