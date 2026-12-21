@@ -39,6 +39,10 @@ void OsWindow::setRect(int x, int y, int w, int h) noexcept {
     if (cx != x || cy != y) SDL_SetWindowPosition(window_, x, y);
 }
 
+void OsWindow::hide() noexcept {
+    if (window_ != nullptr) SDL_HideWindow(window_);
+}
+
 void OsWindow::show() noexcept {
     if (window_ != nullptr) SDL_ShowWindow(window_);
 }

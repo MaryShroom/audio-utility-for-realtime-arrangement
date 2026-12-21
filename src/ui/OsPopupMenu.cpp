@@ -32,23 +32,23 @@ bool OsPopupMenu::open(int screenX, int screenY) noexcept {
         return false;
     }
 
-    if (!window_.openPopup(originX_, originY_, 1, 1)) {
+    if (!wins_[0].openPopup(originX_, originY_, 1, 1)) {
         displayW_ = displayH_ = 0;
         std::fprintf(stderr, "AURA: no menu window: could not create the window (or the display is scaled)\n");
         return false;
     }
     anchorX_ = static_cast<float>(std::clamp(screenX - originX_, 0, displayW_ - 1));
     anchorY_ = static_cast<float>(std::clamp(screenY - originY_, 0, displayH_ - 1));
-    shown_ = false;
+    shown_.fill(false);
     framesShown_ = 0;
     return true;
 }
 
 void OsPopupMenu::close() noexcept {
-    if (window_.isOpen()) SDL_CaptureMouse(SDL_FALSE);
-    window_.close();
+    if (wins_[0].isOpen()) SDL_CaptureMouse(SDL_FALSE);
+    for (OsWindow& w : wins_) w.close();
     displayW_ = displayH_ = 0;
-    shown_ = false;
+    shown_.fill(false);
 }
 
 MouseInputState OsPopupMenu::mouse(const MouseInputState& keys) noexcept {
@@ -56,7 +56,18 @@ MouseInputState OsPopupMenu::mouse(const MouseInputState& keys) noexcept {
     // before the window is on screen.
     SDL_CaptureMouse(SDL_TRUE);
 
-    MouseInputState m = window_.mouse();
+    // Buttons and wheel from whichever window got them.
+    MouseInputState m{};
+    for (const OsWindow& w : wins_) {
+        if (!w.isOpen()) continue;
+        const MouseInputState& wm = w.mouse();
+        m.leftDown = m.leftDown || wm.leftDown;
+        m.leftPressed = m.leftPressed || wm.leftPressed;
+        m.leftReleased = m.leftReleased || wm.leftReleased;
+        m.rightPressed = m.rightPressed || wm.rightPressed;
+        m.wheelX += wm.wheelX;
+        m.wheelY += wm.wheelY;
+    }
     int gx = 0;
     int gy = 0;
     SDL_GetGlobalMouseState(&gx, &gy);
@@ -69,22 +80,6 @@ MouseInputState OsPopupMenu::mouse(const MouseInputState& keys) noexcept {
     m.menuEnter = keys.menuEnter;
     m.deselectPressed = keys.deselectPressed;   // Esc
     return m;
-}
-
-RectPx OsPopupMenu::boundsOf(const PopupMenu::Layout& layout) noexcept {
-    if (layout.depth <= 0) return RectPx{};
-    float x0 = layout.panel[0].x;
-    float y0 = layout.panel[0].y;
-    float x1 = x0;
-    float y1 = y0;
-    for (int d = 0; d < layout.depth; ++d) {
-        const RectPx& p = layout.panel[static_cast<std::size_t>(d)];
-        x0 = std::min(x0, p.x);
-        y0 = std::min(y0, p.y);
-        x1 = std::max(x1, p.x + p.w);
-        y1 = std::max(y1, p.y + p.h);
-    }
-    return RectPx{x0, y0, x1 - x0, y1 - y0};
 }
 
 OsPopupMenu::Geometry OsPopupMenu::geometryFor(RectPx box, int displayW, int displayH) noexcept {
@@ -102,36 +97,47 @@ OsPopupMenu::Geometry OsPopupMenu::geometryFor(RectPx box, int displayW, int dis
 
 void OsPopupMenu::render(const PopupMenuState& state, std::span<const PopupMenuItem> items,
                          const FontAtlas& font) noexcept {
-    if (!window_.isOpen()) return;
+    if (!wins_[0].isOpen()) return;
     const PopupMenu::Layout layout = PopupMenu::computeLayout(
         state, PopupMenu::anchorFor(state, RectPx{}), items, displayW_, displayH_, font);
-    const RectPx box = boundsOf(layout);
-    if (box.w <= 0.0f || box.h <= 0.0f) return;
 
-    const Geometry g = geometryFor(box, displayW_, displayH_);
-    window_.setRect(originX_ + g.x, originY_ + g.y, g.w, g.h);
-    // A window manager may place the window itself: say so once, to find out why a menu is not where it should be.
-    if (shown_ && ++framesShown_ == 5) {
-        int ax = 0, ay = 0, aw = 0, ah = 0;
-        window_.placement(ax, ay, aw, ah);
-        if (ax != originX_ + g.x || ay != originY_ + g.y || aw != g.w || ah != g.h) {
-            std::fprintf(stderr, "AURA: menu window asked for %d,%d %dx%d, the window manager gave %d,%d %dx%d\n",
-                         originX_ + g.x, originY_ + g.y, g.w, g.h, ax, ay, aw, ah);
+    for (int d = 0; d < PopupMenuState::kMaxDepth; ++d) {
+        const auto k = static_cast<std::size_t>(d);
+        OsWindow& win = wins_[k];
+        if (d >= layout.depth || layout.panel[k].w <= 0.0f || layout.panel[k].h <= 0.0f) {
+            if (win.isOpen() && shown_[k]) {   // this list is closed: its window goes out of sight
+                win.hide();
+                shown_[k] = false;
+            }
+            continue;
         }
-    }
-    if (!shown_) {
-        window_.show();
-        shown_ = true;
-    }
+        if (!win.isOpen() && !win.openPopup(originX_, originY_, 1, 1)) continue;
 
-    // The menu is drawn as if the window were the whole display; the GL viewport is moved so that
-    // only the part under the window lands on it.
-    window_.beginFrameViewport(theme::kPaper, g.vx, g.vy, displayW_, displayH_);
-    window_.batch().begin();
-    PopupMenu::render(window_.batch(), state, window_.mouse(), font, window_.glyphScratch(),
-                      RectPx{}, items, displayW_, displayH_);
-    window_.batch().flush();
-    window_.endFrame();
+        const Geometry g = geometryFor(layout.panel[k], displayW_, displayH_);
+        win.setRect(originX_ + g.x, originY_ + g.y, g.w, g.h);
+        // A window manager may place the window itself: say so once, to find out why a menu is not where it should be.
+        if (d == 0 && shown_[0] && ++framesShown_ == 5) {
+            int ax = 0, ay = 0, aw = 0, ah = 0;
+            win.placement(ax, ay, aw, ah);
+            if (ax != originX_ + g.x || ay != originY_ + g.y || aw != g.w || ah != g.h) {
+                std::fprintf(stderr, "AURA: menu window asked for %d,%d %dx%d, the window manager gave %d,%d %dx%d\n",
+                             originX_ + g.x, originY_ + g.y, g.w, g.h, ax, ay, aw, ah);
+            }
+        }
+        if (!shown_[k]) {
+            win.show();
+            shown_[k] = true;
+        }
+
+        // The menu is drawn as if the window were the whole display; the GL viewport is moved so that
+        // only the part under the window lands on it.
+        win.beginFrameViewport(theme::kPaper, g.vx, g.vy, displayW_, displayH_);
+        win.batch().begin();
+        PopupMenu::render(win.batch(), state, win.mouse(), font, win.glyphScratch(),
+                          RectPx{}, items, displayW_, displayH_);
+        win.batch().flush();
+        win.endFrame();
+    }
 }
 
 } // namespace aura::ui

@@ -7,6 +7,7 @@
 
 #include <SDL2/SDL.h>
 
+#include <array>
 #include <span>
 
 namespace aura::ui {
@@ -19,7 +20,7 @@ namespace aura::ui {
 //     pointer is over;
 //   - the pointer is captured while open, so a click anywhere outside the menu still reaches it
 //     (and closes it);
-//   - the window is moved and sized every frame to the box around the open lists.
+//   - one window per open list (the menu, a submenu ...), moved and sized to its list every frame.
 // Needs a screen position SDL can read, so not native Wayland: open() returns false there (and when
 // the display is scaled) and the caller skips the menu.
 //
@@ -29,9 +30,19 @@ public:
     // Opens at a screen position (SDL global coordinates). Closes a menu that was open.
     bool open(int screenX, int screenY) noexcept;
     void close() noexcept;
-    [[nodiscard]] bool isOpen() const noexcept { return window_.isOpen(); }
-    bool handleEvent(const SDL_Event& ev) noexcept { return window_.handleEvent(ev); }
-    [[nodiscard]] bool hadInput() const noexcept { return window_.hadInput(); }
+    [[nodiscard]] bool isOpen() const noexcept { return wins_[0].isOpen(); }
+    bool handleEvent(const SDL_Event& ev) noexcept {
+        for (OsWindow& w : wins_) {
+            if (w.isOpen() && w.handleEvent(ev)) return true;
+        }
+        return false;
+    }
+    [[nodiscard]] bool hadInput() const noexcept {
+        for (const OsWindow& w : wins_) {
+            if (w.isOpen() && w.hadInput()) return true;
+        }
+        return false;
+    }
 
     // Where the menu opened, and how big its "screen" is, in display coordinates: what to give
     // PopupMenu::openAt() and as the viewport size to PopupMenu::update().
@@ -43,13 +54,15 @@ public:
     // The mouse for PopupMenu::update: position in display coordinates, buttons and wheel from this
     // window, arrow / Enter / Esc flags copied from `keys` (the main window's, where keys arrive).
     [[nodiscard]] MouseInputState mouse(const MouseInputState& keys) noexcept;
-    void endInput() noexcept { window_.endInput(); }
+    void endInput() noexcept {
+        for (OsWindow& w : wins_) {
+            if (w.isOpen()) w.endInput();
+        }
+    }
 
     // Draws the open lists. `state` and `items` are what update() just used. Leaves the main context current.
     void render(const PopupMenuState& state, std::span<const PopupMenuItem> items, const FontAtlas& font) noexcept;
 
-    // The box (display coordinates) around the open lists: what the window shows.
-    [[nodiscard]] static RectPx boundsOf(const PopupMenu::Layout& layout) noexcept;
 
     // The window for that box: x, y, w, h relative to the display area's corner, and the GL viewport
     // offset (vx, vy; the viewport size is the display's) that puts the box on the window.
@@ -64,14 +77,17 @@ public:
     [[nodiscard]] static Geometry geometryFor(RectPx box, int displayW, int displayH) noexcept;
 
 private:
-    OsWindow window_{};
+    // One window per open list (the menu, its submenu, ...): a window is a rectangle, and one around
+    // all the lists would cover what lies between them. All draw the whole menu; each window's
+    // viewport shows only its own list.
+    std::array<OsWindow, PopupMenuState::kMaxDepth> wins_{};
+    std::array<bool, PopupMenuState::kMaxDepth> shown_{};
     int originX_{0};   // screen position of the display area's top-left corner
     int originY_{0};
     int displayW_{0};
     int displayH_{0};
     float anchorX_{0.0f};
     float anchorY_{0.0f};
-    bool shown_{false};
     int framesShown_{0};   // for the one position check
 };
 

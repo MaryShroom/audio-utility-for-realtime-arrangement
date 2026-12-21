@@ -35,6 +35,7 @@ public:
     bool openPopup(int x, int y, int width, int height) noexcept;
     void setRect(int x, int y, int w, int h) noexcept;   // screen position and size, as SDL reports them
     void show() noexcept;
+    void hide() noexcept;
     void close() noexcept;
 
     [[nodiscard]] bool isOpen() const noexcept { return window_ != nullptr && glContext_ != nullptr; }
