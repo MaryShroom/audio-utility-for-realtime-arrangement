@@ -3,6 +3,7 @@
 #include <SDL2/SDL_opengl.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <string_view>
 
 namespace aura::ui {
@@ -88,8 +89,16 @@ bool OsWindow::create(const char* title, int x, int y, int width, int height, Ui
 
 void OsWindow::close() noexcept {
     if (window_ != nullptr && glContext_ != nullptr) {
-        SDL_GL_MakeCurrent(window_, glContext_);   // its GL objects are freed in its own context
-        batch_.shutdown();
+        // Its GL objects are freed in its own context. If that context cannot be made current, the
+        // delete calls would hit whatever context is current (the main window's): GL names of vertex
+        // arrays are per context, so they would delete the MAIN window's, and it would draw nothing
+        // from then on. So then they are skipped; deleting the context frees what it can.
+        if (SDL_GL_MakeCurrent(window_, glContext_) == 0) {
+            batch_.shutdown();
+        } else {
+            std::fprintf(stderr, "AURA: OS window GL cleanup skipped (%s)\n", SDL_GetError());
+            batch_.forget();
+        }
     }
     if (glContext_ != nullptr) {
         SDL_GL_DeleteContext(glContext_);

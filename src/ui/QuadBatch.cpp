@@ -578,6 +578,18 @@ void QuadBatch::flush() noexcept {
     begin();
 }
 
+void QuadBatch::forget() noexcept {
+    vbo_ = 0;
+    vao_ = 0;
+    shaderProgram_ = 0;
+    glyphTexUniformLoc_ = -1;
+    activeTexture_ = 0;
+    hasFractionalCoverage_ = false;
+    vertexCount_ = 0;
+    quadCount_ = 0;
+    initialized_ = false;
+}
+
 void QuadBatch::shutdown() noexcept {
     if (!initialized_) return;
 

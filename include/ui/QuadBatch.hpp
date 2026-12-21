@@ -111,6 +111,8 @@ public:
 
     // Releases OpenGL objects while the GL context is still current.
     void shutdown() noexcept;
+    // Drops the GL names without deleting them: for when their context is gone or cannot be made current.
+    void forget() noexcept;
 
     [[nodiscard]] std::size_t quadCount() const noexcept { return quadCount_; }
 

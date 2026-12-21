@@ -3,8 +3,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace aura::ui {
+
+namespace {
+
+// AURA_TRACE_MENU=1 prints what the menu windows do, one line each: if the program hangs, the last
+// line says which call it was in.
+void trace(const char* what, int a = 0, int b = 0) noexcept {
+    static const bool on = std::getenv("AURA_TRACE_MENU") != nullptr;
+    if (!on) return;
+    std::fprintf(stderr, "AURA menu: %s %d %d\n", what, a, b);
+    std::fflush(stderr);
+}
+
+} // namespace
 
 bool OsPopupMenu::open(int screenX, int screenY) noexcept {
     close();
@@ -45,10 +59,15 @@ bool OsPopupMenu::open(int screenX, int screenY) noexcept {
 }
 
 void OsPopupMenu::close() noexcept {
+    const bool wasOpen = wins_[0].isOpen();
+    if (wasOpen) trace("close");
     if (wins_[0].isOpen()) SDL_CaptureMouse(SDL_FALSE);
-    for (OsWindow& w : wins_) w.close();
+    // Last list first: a submenu's window belongs to the one before it, and the window manager may
+    // take it down with its parent (then its GL context could not be made current to clean up).
+    for (auto it = wins_.rbegin(); it != wins_.rend(); ++it) it->close();
     displayW_ = displayH_ = 0;
     shown_.fill(false);
+    if (wasOpen) trace("closed");
 }
 
 MouseInputState OsPopupMenu::mouse(const MouseInputState& keys) noexcept {
@@ -105,13 +124,17 @@ void OsPopupMenu::render(const PopupMenuState& state, std::span<const PopupMenuI
         const auto k = static_cast<std::size_t>(d);
         OsWindow& win = wins_[k];
         if (d >= layout.depth || layout.panel[k].w <= 0.0f || layout.panel[k].h <= 0.0f) {
-            if (win.isOpen() && shown_[k]) {   // this list is closed: its window goes out of sight
-                win.hide();
+            if (win.isOpen()) {   // this list is closed: its window goes (destroyed: hiding one waits for the window manager)
+                trace("destroy list window", d);
+                win.close();
                 shown_[k] = false;
             }
             continue;
         }
-        if (!win.isOpen() && !win.openPopup(originX_, originY_, 1, 1)) continue;
+        if (!win.isOpen()) {
+            trace("create list window", d);
+            if (!win.openPopup(originX_, originY_, 1, 1)) continue;
+        }
 
         const Geometry g = geometryFor(layout.panel[k], displayW_, displayH_);
         win.setRect(originX_ + g.x, originY_ + g.y, g.w, g.h);
@@ -125,7 +148,9 @@ void OsPopupMenu::render(const PopupMenuState& state, std::span<const PopupMenuI
             }
         }
         if (!shown_[k]) {
+            trace("show list window", d);
             win.show();
+            trace("shown list window", d);
             shown_[k] = true;
         }
 
