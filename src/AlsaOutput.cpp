@@ -1,6 +1,7 @@
 #include "AlsaOutput.hpp"
 
 #include <cerrno>
+#include <iostream>
 #include <stdexcept>
 #include <utility>
 #include <string>
@@ -10,7 +11,8 @@ namespace {
 
 void configureHardwareAndSoftware(snd_pcm_t* handle, const AudioConfig& config,
                                    unsigned int& ioRate, unsigned int& ioChannels,
-                                   snd_pcm_uframes_t& ioPeriodFrames) {
+                                   snd_pcm_uframes_t& ioPeriodFrames,
+                                   snd_pcm_uframes_t& outBufferFrames, unsigned int& outPeriods) {
     snd_pcm_hw_params_t* hw = nullptr;
     snd_pcm_hw_params_alloca(&hw);
     int err = snd_pcm_hw_params_any(handle, hw);
@@ -65,6 +67,13 @@ void configureHardwareAndSoftware(snd_pcm_t* handle, const AudioConfig& config,
         ioPeriodFrames = targetPeriod;
     }
 
+    // What the device actually gave us (the request above is only a wish).
+    outBufferFrames = 0;
+    (void)snd_pcm_hw_params_get_buffer_size(hw, &outBufferFrames);
+    outPeriods = 0;
+    dir = 0;
+    (void)snd_pcm_hw_params_get_periods(hw, &outPeriods, &dir);
+
     snd_pcm_sw_params_t* sw = nullptr;
     snd_pcm_sw_params_alloca(&sw);
     if ((err = snd_pcm_sw_params_current(handle, sw)) < 0) {
@@ -91,7 +100,13 @@ AlsaOutput::AlsaOutput(const AudioConfig& config)
     }
 
     try {
-        configureHardwareAndSoftware(handle_, config, actualSampleRate_, channels_, actualPeriodFrames_);
+        unsigned int periods = 0;
+        configureHardwareAndSoftware(handle_, config, actualSampleRate_, channels_, actualPeriodFrames_,
+                                     actualBufferFrames_, periods);
+        // One line to compare machines: the same request can come back different on another sound server.
+        std::cerr << "ALSA device \"" << config.deviceName << "\": " << actualSampleRate_ << " Hz, "
+                  << channels_ << " ch, period " << actualPeriodFrames_ << " frames, buffer "
+                  << actualBufferFrames_ << " frames (" << periods << " periods)\n";
     } catch (...) {
         snd_pcm_close(handle_);
         handle_ = nullptr;
@@ -112,6 +127,7 @@ AlsaOutput::AlsaOutput(AlsaOutput&& other) noexcept
       actualSampleRate_(other.actualSampleRate_),
       channels_(other.channels_),
       actualPeriodFrames_(other.actualPeriodFrames_),
+      actualBufferFrames_(other.actualBufferFrames_),
       xrunCount_(other.xrunCount_.load(std::memory_order_relaxed)),
       suspendCount_(other.suspendCount_.load(std::memory_order_relaxed)),
       resumeInProgressCount_(other.resumeInProgressCount_.load(std::memory_order_relaxed)),
@@ -125,6 +141,7 @@ AlsaOutput& AlsaOutput::operator=(AlsaOutput&& other) noexcept {
         actualSampleRate_ = other.actualSampleRate_;
         channels_ = other.channels_;
         actualPeriodFrames_ = other.actualPeriodFrames_;
+        actualBufferFrames_ = other.actualBufferFrames_;
         xrunCount_.store(other.xrunCount_.load(std::memory_order_relaxed), std::memory_order_relaxed);
         suspendCount_.store(other.suspendCount_.load(std::memory_order_relaxed), std::memory_order_relaxed);
         resumeInProgressCount_.store(other.resumeInProgressCount_.load(std::memory_order_relaxed), std::memory_order_relaxed);

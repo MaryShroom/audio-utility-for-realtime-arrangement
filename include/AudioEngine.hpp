@@ -16,6 +16,12 @@
 // Real-time callback signature: no heap allocations, locks, exceptions, or blocking calls.
 using AudioProcessFn = void (*)(void* userData, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept;
 
+// How the audio thread is doing, for the UI thread to print. Read with takeTimingStats().
+struct AudioTimingStats {
+    std::uint64_t maxCallbackUs{0};   // the longest callback since the last take
+    std::uint64_t lateBlocks{0};      // callbacks that took longer than one period
+};
+
 class AudioEngine {
 public:
     AudioEngine(const AudioConfig& config, snd_pcm_uframes_t periodFrames = 512);
@@ -55,6 +61,9 @@ public:
     snd_pcm_uframes_t periodFrames() const noexcept { return periodFrames_; }
     [[nodiscard]] AlsaRtStats rtStats() const noexcept { return output_.rtStats(); }
 
+    // Returns and resets the timing numbers (UI thread). The audio thread only does relaxed atomic updates.
+    [[nodiscard]] AudioTimingStats takeTimingStats() noexcept;
+
     // Called from non-RT / UI thread to gather a snapshot without blocking RT.
     [[nodiscard]] aura::ui::UiSnapshot buildUiSnapshot() const noexcept;
 
@@ -77,6 +86,9 @@ private:
     std::atomic<int> lastError_{0};
     std::atomic<float> masterGain_{0.8f};
     std::thread audioThread_;
+
+    std::atomic<std::uint64_t> maxCallbackUs_{0};
+    std::atomic<std::uint64_t> lateBlocks_{0};
 
     std::atomic<float> masterPeakLeft_{0.0f};
     std::atomic<float> masterPeakRight_{0.0f};

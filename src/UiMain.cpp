@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <vector>
 #include <array>
@@ -494,8 +495,40 @@ int main() {
     float prevMouseX = initialMouse.x;
     float prevMouseY = initialMouse.y;
 
+    // Audio health, checked about once a second: xruns and slow callbacks are printed when they happen
+    // (AURA_AUDIO_STATS=1 prints every second), and an audio thread that stopped on an error is
+    // reported and started again.
+    const bool audioStatsAlways = std::getenv("AURA_AUDIO_STATS") != nullptr;
+    std::uint64_t audioCheckMs = 0;
+    std::uint64_t seenXruns = 0;
+    int reportedAudioError = 0;
+
     while (window.isValid() && window.pollEvents(pollTimeoutMs)) {
         const std::uint64_t frameStartMs = SDL_GetTicks64();
+        if (frameStartMs - audioCheckMs >= 1000) {
+            audioCheckMs = frameStartMs;
+            if (engine.isRunning()) {
+                const AlsaRtStats rt = engine.rtStats();
+                const AudioTimingStats timing = engine.takeTimingStats();
+                if (audioStatsAlways || rt.xruns != seenXruns || timing.lateBlocks > 0) {
+                    const unsigned long long budgetUs =
+                        1000000ull * engine.periodFrames() / std::max(1u, engine.sampleRate());
+                    std::cerr << "Audio: xruns " << rt.xruns << " (+" << (rt.xruns - seenXruns) << "), suspends " << rt.suspends
+                              << ", longest callback " << timing.maxCallbackUs << " us of " << budgetUs
+                              << " us, late blocks " << timing.lateBlocks << '\n';
+                }
+                seenXruns = rt.xruns;
+                reportedAudioError = 0;
+            } else if (const int err = engine.lastError(); err != 0) {
+                // The audio thread stopped on a write error and would stay silent. Say so once per
+                // kind of error and try again; a device that is gone for good keeps failing here.
+                if (err != reportedAudioError) {
+                    std::cerr << "Audio stopped: " << snd_strerror(err) << " - retrying every second\n";
+                    reportedAudioError = err;
+                }
+                engine.start();
+            }
+        }
         const double rawDtSec = (frameStartMs >= prevFrameMs)
         ? static_cast<double>(frameStartMs - prevFrameMs) * 0.001
         : 0.016;

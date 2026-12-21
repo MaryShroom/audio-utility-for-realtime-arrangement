@@ -20,6 +20,9 @@ constexpr float kMaxMasterGain = 2.0f;
 constexpr float kLimiterThreshold = 0.9f;
 constexpr float kMinGainDb = -120.0f;
 constexpr int kMaxZeroFrameWritesPerPeriod = 16;
+// How fast the master gain follows the fader or the mute button. The old fixed 0.05 per frame was
+// 0.4 ms, which is a click on mute; this is a one-pole smoother with a 5 ms time constant.
+constexpr double kMasterGainSmoothSeconds = 0.005;
 
 inline float limitSample(float x) noexcept {
     // Pass low/moderate signals linearly; softly compress peaks above threshold
@@ -91,6 +94,18 @@ void AudioEngine::start() {
         return;
     }
 
+    // One period of silence first. The thread renders after the device asks for more, so on a short
+    // buffer a late wake-up is an underrun; this gives the first real block a period of slack.
+    // It costs one period (about 10 ms at 512 / 48 kHz) of latency.
+    {
+        const std::vector<float> silence(static_cast<std::size_t>(periodFrames_) * output_.channels(), 0.0f);
+        const snd_pcm_sframes_t r = output_.writeFrames(silence, periodFrames_);
+        if (r < 0) {
+            lastError_.store(static_cast<int>(r), std::memory_order_release);
+            return;
+        }
+    }
+
     running_.store(true, std::memory_order_release);
     audioThread_ = std::thread(&AudioEngine::audioThreadLoop, this);
 }
@@ -140,6 +155,13 @@ void AudioEngine::setMuted(bool muted) noexcept {
 
 bool AudioEngine::isMuted() const noexcept {
     return muted_.load(std::memory_order_acquire);
+}
+
+AudioTimingStats AudioEngine::takeTimingStats() noexcept {
+    return AudioTimingStats{
+        .maxCallbackUs = maxCallbackUs_.exchange(0, std::memory_order_relaxed),
+        .lateBlocks = lateBlocks_.exchange(0, std::memory_order_relaxed),
+    };
 }
 
 aura::ui::UiSnapshot AudioEngine::buildUiSnapshot() const noexcept {
@@ -209,7 +231,7 @@ void AudioEngine::applyMasterStage(std::span<float> interleavedSamples, float& s
     const std::size_t totalFrames = interleavedSamples.size() / numChannels;
 
     // Smooth once per frame so stereo channels stay balanced and rate does not scale with channels.
-    constexpr float coeff = 0.05f;
+    const float coeff = 1.0f - std::exp(-1.0f / static_cast<float>(kMasterGainSmoothSeconds * std::max(1u, output_.sampleRate())));
     for (std::size_t f = 0; f < totalFrames; ++f) {
         smoothedGain += (targetGain - smoothedGain) * coeff;
         const std::size_t base = f * numChannels;
@@ -233,7 +255,16 @@ void AudioEngine::audioThreadLoop() {
         AudioProcessFn fn = callbackFn_.load(std::memory_order_acquire);
         void* ctx = callbackCtx_.load(std::memory_order_acquire);
         if (fn != nullptr) {
+            // Time the callback (a clock read is a vDSO call, no syscall). Relaxed atomics only.
+            const auto t0 = std::chrono::steady_clock::now();
             fn(ctx, interleavedBuffer.data(), periodFrames_);
+            const auto us = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+            std::uint64_t prevMax = maxCallbackUs_.load(std::memory_order_relaxed);
+            while (us > prevMax && !maxCallbackUs_.compare_exchange_weak(prevMax, us, std::memory_order_relaxed)) {}
+            if (us * output_.sampleRate() > static_cast<std::uint64_t>(periodFrames_) * 1000000u) {
+                lateBlocks_.fetch_add(1, std::memory_order_relaxed);
+            }
         } else {
             std::fill(bufferSpan.begin(), bufferSpan.end(), 0.0f);
         }

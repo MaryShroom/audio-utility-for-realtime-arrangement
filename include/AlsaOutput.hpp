@@ -41,6 +41,7 @@ public:
     unsigned int sampleRate() const noexcept { return actualSampleRate_; }
     unsigned int channels() const noexcept { return channels_; }
     snd_pcm_uframes_t periodFrames() const noexcept { return actualPeriodFrames_; }
+    snd_pcm_uframes_t bufferFrames() const noexcept { return actualBufferFrames_; }   // what the device really gave us
 
     snd_pcm_sframes_t writeFrames(std::span<const float> interleavedSamples, snd_pcm_uframes_t frames);
     int recoverUnderrun() noexcept;
@@ -59,6 +60,7 @@ private:
     unsigned int actualSampleRate_ = 48000;
     unsigned int channels_ = 2;
     snd_pcm_uframes_t actualPeriodFrames_ = 512;
+    snd_pcm_uframes_t actualBufferFrames_ = 0;
 
     std::atomic<std::uint64_t> xrunCount_{0};
     std::atomic<std::uint64_t> suspendCount_{0};
