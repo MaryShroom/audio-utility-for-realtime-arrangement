@@ -450,10 +450,16 @@ void UiRenderer::render(
                 fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
         } else {
             const float mixerScrollPx = (mixerState != nullptr) ? mixerState->scrollPx : 0.0f;
+            MixerRenameView renameView;
+            if (timeline != nullptr && timeline->renameInMixer && timeline->renameTrack >= 0) {
+                renameView = MixerRenameView{timeline->renameTrack, &timeline->renameText,
+                                             timeline->renameCursor, timeline->renameAnchor};
+            }
             mixerWidget_.render(
                 quadBatch_, snapshot, fontAtlas_, glyphScratch_, content, w, h,
                 enableFn, disableFn, scissorFn, mixerScrollPx,
-                mixerState != nullptr && mixerState->drag == MixerState::Drag::HorizontalScrollbar);
+                mixerState != nullptr && mixerState->drag == MixerState::Drag::HorizontalScrollbar,
+                &renameView);
         }
     };
 

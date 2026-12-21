@@ -2,12 +2,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace aura::ui {
 
 bool OsPopupMenu::open(int screenX, int screenY) noexcept {
     close();
-    if (!OsWindow::positionIsReliable()) return false;
+    if (!OsWindow::positionIsReliable()) {
+        std::fprintf(stderr, "AURA: no menu window: this video driver does not report window positions\n");
+        return false;
+    }
 
     // The display holding the point, and its usable area (not under panels and docks).
     const int displays = SDL_GetNumVideoDisplays();
@@ -23,15 +27,20 @@ bool OsPopupMenu::open(int screenX, int screenY) noexcept {
         displayH_ = area.h;
         break;
     }
-    if (displayW_ < 1 || displayH_ < 1) return false;   // the point is on no display
+    if (displayW_ < 1 || displayH_ < 1) {   // the point is on no display
+        std::fprintf(stderr, "AURA: no menu window: the point %d,%d is on no display\n", screenX, screenY);
+        return false;
+    }
 
     if (!window_.openPopup(originX_, originY_, 1, 1)) {
         displayW_ = displayH_ = 0;
+        std::fprintf(stderr, "AURA: no menu window: could not create the window (or the display is scaled)\n");
         return false;
     }
     anchorX_ = static_cast<float>(std::clamp(screenX - originX_, 0, displayW_ - 1));
     anchorY_ = static_cast<float>(std::clamp(screenY - originY_, 0, displayH_ - 1));
     shown_ = false;
+    framesShown_ = 0;
     return true;
 }
 
@@ -101,6 +110,15 @@ void OsPopupMenu::render(const PopupMenuState& state, std::span<const PopupMenuI
 
     const Geometry g = geometryFor(box, displayW_, displayH_);
     window_.setRect(originX_ + g.x, originY_ + g.y, g.w, g.h);
+    // A window manager may place the window itself: say so once, to find out why a menu is not where it should be.
+    if (shown_ && ++framesShown_ == 5) {
+        int ax = 0, ay = 0, aw = 0, ah = 0;
+        window_.placement(ax, ay, aw, ah);
+        if (ax != originX_ + g.x || ay != originY_ + g.y || aw != g.w || ah != g.h) {
+            std::fprintf(stderr, "AURA: menu window asked for %d,%d %dx%d, the window manager gave %d,%d %dx%d\n",
+                         originX_ + g.x, originY_ + g.y, g.w, g.h, ax, ay, aw, ah);
+        }
+    }
     if (!shown_) {
         window_.show();
         shown_ = true;

@@ -5,6 +5,7 @@
 #include "ui/FontAtlas.hpp"
 #include "ui/TextDraw.hpp"
 
+#include <string>
 #include <vector>
 #include <cstddef>
 
@@ -38,6 +39,20 @@ struct MixerState {
     int menuTrack{-1};
     float menuX{0.0f};
     float menuY{0.0f};
+    // Renaming in the strip. The owner sets renameTrack (the strip being edited, or -1); update() asks
+    // for a rename with renameRequest (double-click on a name) and for the edit to end with
+    // renameCommit (a click anywhere but on that name). The owner sets both back.
+    int renameTrack{-1};
+    int renameRequest{-1};
+    bool renameCommit{false};
+};
+
+// A track name being edited in its strip (the text and cursor live in TimelineState; UiMain builds this).
+struct MixerRenameView {
+    int track{-1};                      // -1: nothing is being renamed in the mixer
+    const std::string* text{nullptr};
+    std::size_t cursor{0};
+    std::size_t anchor{0};
 };
 
 class MixerWidget {
@@ -54,7 +69,8 @@ public:
         ScissorGuard::GlDisableFn glDisableFn,
         ScissorGuard::GlScissorFn glScissorFn,
         float scrollPx = 0.0f,
-        bool scrollGrabbed = false
+        bool scrollGrabbed = false,
+        const MixerRenameView* rename = nullptr
     ) const noexcept;
 
     static void update(

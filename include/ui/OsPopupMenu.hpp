@@ -72,6 +72,7 @@ private:
     float anchorX_{0.0f};
     float anchorY_{0.0f};
     bool shown_{false};
+    int framesShown_{0};   // for the one position check
 };
 
 } // namespace aura::ui

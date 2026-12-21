@@ -18,7 +18,7 @@ namespace aura::ui {
 class DetachedMixer {
 public:
     bool open(int x, int y, int width, int height) noexcept;
-    void close() noexcept { window_.close(); state_ = MixerState{}; menuTrack_ = -1; }
+    void close() noexcept { window_.close(); state_ = MixerState{}; menuTrack_ = -1; pressed_ = false; }
 
     void placement(int& x, int& y, int& w, int& h) const noexcept { window_.placement(x, y, w, h); }
 
@@ -32,7 +32,26 @@ public:
     // A right-click on a strip, once: the track and the SCREEN position of the click.
     bool takeMenuRequest(int& track, int& screenX, int& screenY) noexcept;
     // Once per frame, after the main window's frame was swapped.
-    void render(const UiSnapshot& snapshot, const FontAtlas& font, const IconAtlas& icons) noexcept;
+    void render(const UiSnapshot& snapshot, const FontAtlas& font, const IconAtlas& icons,
+                const MixerRenameView& rename = MixerRenameView{}) noexcept;
+
+    // Renaming in a strip (see MixerState): the strip being edited, a double-click asking for a rename,
+    // and a click that should end the edit. Each "take" returns true once.
+    void setRenameTrack(int track) noexcept { state_.renameTrack = track; }
+    bool takeRenameRequest(int& track) noexcept {
+        if (state_.renameRequest < 0) return false;
+        track = state_.renameRequest;
+        state_.renameRequest = -1;
+        return true;
+    }
+    bool takeRenameCommit() noexcept {
+        const bool c = state_.renameCommit;
+        state_.renameCommit = false;
+        return c;
+    }
+    // A mouse button went down in this window last frame (and it did not ask for a menu): a click
+    // away from an open menu.
+    [[nodiscard]] bool pressedLastFrame() const noexcept { return pressed_; }
 
     [[nodiscard]] bool hadInput() const noexcept { return window_.hadInput(); }
     void setAlwaysOnTop(bool on) noexcept { window_.setAlwaysOnTop(on); }
@@ -43,6 +62,7 @@ private:
     OsWindow window_{};
     MixerState state_{};
     MixerWidget widget_{};
+    bool pressed_{false};
     int menuTrack_{-1};
     int menuScreenX_{0};
     int menuScreenY_{0};

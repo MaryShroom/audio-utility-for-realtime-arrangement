@@ -124,6 +124,7 @@ namespace aura::ui {
         std::size_t renameAnchor{0};      // the other end of the selection (== cursor: nothing selected)
         bool renameDragging{false};       // the mouse is dragging out a selection
         bool renameCommit{false};
+        bool renameInMixer{false};        // the box is in the mixer strip (menu / double-click there), not the track header
         // Filled in by render() for the mouse: where the box is, where the text starts, and the
         // width of the text before each character boundary (renameStops[k] is a byte offset).
         mutable float renameBoxX{0.0f}, renameBoxY{0.0f}, renameBoxW{0.0f}, renameBoxH{0.0f};

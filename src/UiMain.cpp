@@ -270,7 +270,9 @@ int main() {
     constexpr int kRemoveCancel = 201;
     // The region menu (right-click on the ruler or empty lane space) replaces the main list too.
     bool trackMenuRegion = false;
-    bool trackMenuInOs = false;   // trackMenuState is shown by osPopup, not drawn in the main window
+    bool trackMenuFromMixer = false;   // the menu was opened on a mixer strip: Rename edits the name there
+    bool trackMenuInOs = false;        // trackMenuState is shown by osPopup, not drawn in the main window
+    bool rollWindowPressed = false;    // a mouse button went down in the roll window last frame
     constexpr int kAddLoop = 300, kLoopToggle = 301, kRemoveLoop = 302, kClearSel = 303;
 
 
@@ -608,6 +610,7 @@ int main() {
                 trackMenuRegion = false;
                 trackMenuConfirm = false;
                 trackMenuInOs = false;
+                trackMenuFromMixer = false;
                 aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
             }
             timelineState.menuTrack = -1;
@@ -619,6 +622,7 @@ int main() {
                 trackMenuRegion = false;
                 trackMenuConfirm = false;
                 trackMenuInOs = false;
+                trackMenuFromMixer = true;
                 aura::ui::PopupMenu::openAt(trackMenuState, mixerState.menuX, mixerState.menuY);
             }
             mixerState.menuTrack = -1;
@@ -633,6 +637,7 @@ int main() {
                 trackMenuRegion = false;
                 trackMenuConfirm = false;
                 trackMenuInOs = true;
+                trackMenuFromMixer = true;
                 aura::ui::PopupMenu::openAt(trackMenuState, osPopup.anchorX(), osPopup.anchorY());
             }
         }
@@ -642,6 +647,7 @@ int main() {
                 trackMenuRegion = true;
                 trackMenuConfirm = false;
                 trackMenuInOs = false;
+                trackMenuFromMixer = false;
                 aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
             }
             timelineState.menuRegion = false;
@@ -705,6 +711,11 @@ int main() {
         const bool trackMenuWasOpen = trackMenuState.open;
         const bool trackMenuWasAtCursor = trackMenuState.atCursor;
         // In its own window the menu works in display coordinates, with that window's mouse.
+        // A click on another window (the pointer grab can fail, e.g. under XWayland) closes the menu.
+        if (trackMenuInOs && osPopup.isOpen() &&
+            (rawMouse.leftPressed || rawMouse.rightPressed || detachedMixer.pressedLastFrame() || rollWindowPressed)) {
+            trackMenuState.open = false;
+        }
         const bool menuInOs = trackMenuInOs && osPopup.isOpen();
         const aura::ui::MouseInputState popupMouse = menuInOs ? osPopup.mouse(rawMouse) : aura::ui::MouseInputState{};
         int trackChoice = aura::ui::PopupMenu::update(
@@ -797,6 +808,7 @@ int main() {
             }
         } else if (trackChoice == kRename && haveSelTrack) {
             timelineState.renameRequest = timelineState.selTrack;
+            timelineState.renameInMixer = trackMenuFromMixer;   // the box goes where the menu came from
         } else if (trackChoice == kDuplicate &&
                    haveSelTrack && !trackMenuFull) {
             try {
@@ -1170,6 +1182,7 @@ int main() {
                 timelineState.renameTrack = -1;
                 timelineState.renameCommit = false;
                 timelineState.renameDragging = false;
+                timelineState.renameInMixer = false;
                 window.setTextInput(false);
             };
 
@@ -1220,7 +1233,7 @@ int main() {
                                        rawMouse.x <= timelineState.renameBoxX + timelineState.renameBoxW &&
                                        rawMouse.y >= timelineState.renameBoxY &&
                                        rawMouse.y <= timelineState.renameBoxY + timelineState.renameBoxH;
-                    if (!timelineState.renameStops.empty()) {
+                    if (!timelineState.renameInMixer && !timelineState.renameStops.empty()) {   // (no mouse editing in the mixer box yet)
                         if (rawMouse.leftPressed && inBox) {
                             cur = stopAt(rawMouse.x);
                             if (rawMouse.leftDoubleClicked) te::selectAll(txt, cur, anc);
@@ -1532,6 +1545,12 @@ int main() {
                 aura::ui::MixerWidget::update(mixerState, tabIn, dtSec, content, mixer, engine);
             }
         };
+        // A name being edited in a mixer strip: tell the mixers which one (a click elsewhere ends the edit).
+        {
+            const int mixerRename = timelineState.renameInMixer ? timelineState.renameTrack : -1;
+            mixerState.renameTrack = mixerRename;
+            detachedMixer.setRenameTrack(mixerRename);
+        }
         for (int i = 0; i < aura::ui::BottomPanelState::kTabCount; ++i) {
             const BTab t = aura::ui::BottomPanelState::tabAt(i);
             if (!panelState.isFloatingInApp(t)) continue;   // (just docked this frame: from the next frame)
@@ -1543,11 +1562,26 @@ int main() {
         }
 
         detachedMixer.update(dtSec, mixer, engine, osPopup.isOpen());
+
+        // Renaming from a strip (double-click on its name), and a click that ends the edit.
+        {
+            int renameAsked = mixerState.renameRequest;
+            mixerState.renameRequest = -1;
+            if (renameAsked < 0) detachedMixer.takeRenameRequest(renameAsked);
+            if (renameAsked >= 0 && timelineState.renameRequest < 0) {
+                timelineState.renameInMixer = true;
+                timelineState.renameRequest = renameAsked;
+            }
+            const bool commitAsked = mixerState.renameCommit || detachedMixer.takeRenameCommit();
+            mixerState.renameCommit = false;
+            if (commitAsked && timelineState.renameInMixer) timelineState.renameCommit = true;
+        }
         if (rollWindow.isOpen()) {
             // The window's own mouse, plus the editing keys when this window has the keyboard focus
             // (keys always arrive in the main event loop).
             rollWindow.pollModifiers();
             aura::ui::MouseInputState rm = rollWindow.mouse();
+            rollWindowPressed = rm.leftPressed || rm.rightPressed;
             if (osPopup.isOpen()) {   // a menu is open: this window sees no mouse
                 rm = aura::ui::MouseInputState{};
                 rm.x = rm.y = -10000.0f;
@@ -1607,13 +1641,18 @@ int main() {
         renderer.render(window, snapshot, metronome.isEnabled(), rawMouse, &timelineState, &mixer,
                         &mixerState, &panelState, &rollState, rollPattern, rollPattern != nullptr ? &rollInstance : nullptr,
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
-                        &trackMenuState, trackMenuItems, &browserState);
+                        trackMenuInOs ? nullptr : &trackMenuState, trackMenuItems, &browserState);
         window.endFrame();
         if (rollWindow.isOpen()) {
             renderer.renderRollWindow(rollWindow, snapshot, rollState, rollPattern,
                                       rollPattern != nullptr ? &rollInstance : nullptr);
         }
-        detachedMixer.render(snapshot, renderer.font(), renderer.icons());   // after the main swap; leaves the main context current
+        aura::ui::MixerRenameView mixerRename;
+        if (timelineState.renameInMixer && timelineState.renameTrack >= 0) {
+            mixerRename = aura::ui::MixerRenameView{timelineState.renameTrack, &timelineState.renameText,
+                                                    timelineState.renameCursor, timelineState.renameAnchor};
+        }
+        detachedMixer.render(snapshot, renderer.font(), renderer.icons(), mixerRename);   // after the main swap; leaves the main context current
         if (osPopup.isOpen() && trackMenuState.open) osPopup.render(trackMenuState, trackMenuItems, renderer.font());
 
         const bool overVertHandle =

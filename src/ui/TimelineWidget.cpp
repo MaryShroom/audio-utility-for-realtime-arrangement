@@ -655,7 +655,7 @@ void TimelineWidget::update(
     }
 
     // A click away from the track being renamed ends the edit (the click still does its normal job).
-    if (m.leftPressed && s.renameTrack >= 0 && headRowAt() != s.renameTrack) s.renameCommit = true;
+    if (m.leftPressed && s.renameTrack >= 0 && (headRowAt() != s.renameTrack || s.renameInMixer)) s.renameCommit = true;
 
     // What did the click land on?
     if (m.leftPressed) {
@@ -686,7 +686,7 @@ void TimelineWidget::update(
             if (ti >= 0) {
                 s.selTrack = ti;
                 s.selClip = -1;
-                if (m.leftDoubleClicked && s.renameTrack != ti) s.renameRequest = ti;   // double-click on the name: rename
+                if (m.leftDoubleClicked && s.renameTrack != ti) { s.renameRequest = ti; s.renameInMixer = false; }   // double-click on the name: rename
             }
         } else if (pointInRect(g.ruler, m.x, m.y)) {
             const float startX = g.ruler.x + static_cast<float>(s.loopStartBeat * beatPx) - scrollXc;
@@ -1636,7 +1636,7 @@ void TimelineWidget::render(
                     EllipsisMode::End
                 );
 
-                if (static_cast<int>(i) == state.renameTrack) {
+                if (static_cast<int>(i) == state.renameTrack && !state.renameInMixer) {
                     // The name as a text box: the text scrolls so the cursor stays visible.
                     const RectPx box{textX - 4.0f, top + 3.0f, availW + 8.0f, 21.0f};
                     paint.fill(box, g.heads, theme::kPaper);

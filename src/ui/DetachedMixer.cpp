@@ -49,6 +49,7 @@ void DetachedMixer::update(float dtSec, Mixer& mixer, AudioEngine& engine, bool 
     const int w = window_.drawableWidth();
     const int h = window_.drawableHeight();
     MouseInputState m = window_.mouse();
+    const bool pressedNow = m.leftPressed || m.rightPressed;
     if (inputBlocked) {
         m = MouseInputState{};
         m.x = m.y = -10000.0f;
@@ -59,6 +60,7 @@ void DetachedMixer::update(float dtSec, Mixer& mixer, AudioEngine& engine, bool 
     }
     MixerWidget::update(state_, m, dtSec, mixerBody(w, h), mixer, engine);
     window_.endInput();
+    pressed_ = pressedNow && state_.menuTrack < 0;   // (the right-click that opens a menu is not "away from" it)
 
     if (state_.menuTrack >= 0) {
         // Window pixels to screen position: the window's own origin, and its pixel scale.
@@ -82,7 +84,8 @@ bool DetachedMixer::takeMenuRequest(int& track, int& screenX, int& screenY) noex
     return true;
 }
 
-void DetachedMixer::render(const UiSnapshot& snapshot, const FontAtlas& font, const IconAtlas& icons) noexcept {
+void DetachedMixer::render(const UiSnapshot& snapshot, const FontAtlas& font, const IconAtlas& icons,
+                           const MixerRenameView& rename) noexcept {
     if (!window_.isOpen()) return;
     static ScissorProcs procs;   // the function pointers are the same in every context
     loadScissor(procs);
@@ -94,7 +97,7 @@ void DetachedMixer::render(const UiSnapshot& snapshot, const FontAtlas& font, co
     widget_.render(window_.batch(), snapshot, font, window_.glyphScratch(),
                    mixerBody(w, h), w, h,
                    procs.enable, procs.disable, procs.scissor, state_.scrollPx,
-                   state_.drag == MixerState::Drag::HorizontalScrollbar);
+                   state_.drag == MixerState::Drag::HorizontalScrollbar, &rename);
     if (OsWindow::alwaysOnTopWorks()) {
         BottomPanel::renderOsPin(window_.batch(), icons, BottomPanel::osWindowStripRect(w, h), window_.alwaysOnTop(), w, h);
     }

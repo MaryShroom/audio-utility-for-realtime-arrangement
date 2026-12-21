@@ -424,14 +424,45 @@ void drawClippedStrip(
     float stripBottomLimit,
     int vw,
     int vh,
-    std::vector<GlyphQuadPx>& scratch
+    std::vector<GlyphQuadPx>& scratch,
+    const MixerRenameView* rename
 ) noexcept {
     if (clipRectToBox(stripRect, tracksClip).w <= 0.0f) return;
 
     const char* trackTitle = tr.name[0] != '\0' ? tr.name : "TRACK";
     const RectPx headerBox{stripRect.x, stripRect.y, stripRect.w, 20.0f};
     const RectPx clippedHeader = clipRectToBox(headerBox, tracksClip);
-    if (clippedHeader.w > 0.0f && clippedHeader.h > 0.0f) {
+    if (rename != nullptr && rename->text != nullptr && clippedHeader.w > 0.0f && clippedHeader.h > 0.0f) {
+        // The name as a text box; the text scrolls so the cursor stays visible.
+        const RectPx box{headerBox.x + 3.0f, headerBox.y + 2.0f, headerBox.w - 6.0f, headerBox.h - 3.0f};
+        drawBoxFill(batch, clipRectToBox(box, tracksClip), vw, vh, theme::kPaper);
+        for (const RectPx& edge : {RectPx{box.x, box.y, box.w, 1.0f}, RectPx{box.x, box.y + box.h - 1.0f, box.w, 1.0f},
+                                   RectPx{box.x, box.y, 1.0f, box.h}, RectPx{box.x + box.w - 1.0f, box.y, 1.0f, box.h}}) {
+            drawBoxFill(batch, clipRectToBox(edge, tracksClip), vw, vh, theme::kInk);
+        }
+        const std::string& txt = *rename->text;
+        const std::size_t cur = std::min(rename->cursor, txt.size());
+        const std::size_t anc = std::min(rename->anchor, txt.size());
+        const auto widthTo = [&](std::size_t bytes) { return font.measureTextWidth(txt.substr(0, bytes).c_str()); };
+        const float availW = box.w - 8.0f;
+        const float toCursor = widthTo(cur);
+        const float shift = std::max(0.0f, toCursor - (availW - 2.0f));
+        const float textX = box.x + 4.0f - shift;
+        const float lineH = font.ascent() - font.descent();
+        const float top = std::floor(box.y + (box.h - lineH) * 0.5f);
+        const RectPx inner = clipRectToBox(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, tracksClip);
+        if (inner.w > 0.0f && inner.h > 0.0f) {
+            if (cur != anc) {   // the selection, behind the text
+                const float x0 = std::floor(textX + widthTo(std::min(cur, anc)));
+                const float x1 = std::ceil(textX + widthTo(std::max(cur, anc)));
+                drawBoxFill(batch, clipRectToBox(RectPx{x0, top, x1 - x0, lineH}, inner), vw, vh, theme::kGrid);
+            }
+            emitTextPx(batch, font, txt.c_str(), textX, top + font.ascent(), vw, vh,
+                       theme::kInk.r, theme::kInk.g, theme::kInk.b, scratch, &inner);
+            drawBoxFill(batch, clipRectToBox(RectPx{std::floor(textX + toCursor), top, 1.0f, lineH}, inner),
+                        vw, vh, theme::kInk);
+        }
+    } else if (clippedHeader.w > 0.0f && clippedHeader.h > 0.0f) {
         const float maxW = std::max(0.0f, headerBox.w - 8.0f);
         const std::string fitted = fitTextEllipsis(font, trackTitle, maxW, EllipsisMode::Middle);
         if (!fitted.empty()) {
@@ -602,7 +633,8 @@ void MixerWidget::render(
     ScissorGuard::GlDisableFn glDisableFn,
     ScissorGuard::GlScissorFn glScissorFn,
     float scrollPx,
-    bool scrollGrabbed
+    bool scrollGrabbed,
+    const MixerRenameView* rename
 ) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) return;
 
@@ -654,7 +686,8 @@ void MixerWidget::render(
                         stripBottomLimit,
                         viewportW,
                         viewportH,
-                        glyphScratch
+                        glyphScratch,
+                        (rename != nullptr && rename->track == static_cast<int>(i)) ? rename : nullptr
                     );
                 }
 
@@ -777,6 +810,15 @@ void MixerWidget::update(
     auto controlHit = [&](RectPx ctrlRect) noexcept -> bool {
         return pointInRect(ctrlRect, mouse.x, mouse.y) && pointInRect(tracksClip, mouse.x, mouse.y);
     };
+
+    // The name header of the strip under the pointer (-1: not on one).
+    const auto headerAt = [&]() noexcept -> int {
+        if (!pointInRect(tracksClip, mouse.x, mouse.y) || mouse.y >= bounds.y + 20.0f) return -1;
+        const auto i = static_cast<std::size_t>((mouse.x - bounds.x + state.scrollPx) / theme::kStripW);
+        return (i < visibleTracks && !mixer.trackAt(i).isRemoved()) ? static_cast<int>(i) : -1;
+    };
+    if (mouse.leftPressed && state.renameTrack >= 0 && headerAt() != state.renameTrack) state.renameCommit = true;
+    if (mouse.leftDoubleClicked && headerAt() >= 0) state.renameRequest = headerAt();   // double-click on the name
 
     // Right-click on a strip asks for its track menu.
     if (mouse.rightPressed && state.drag == MixerState::Drag::None && pointInRect(tracksClip, mouse.x, mouse.y)) {
