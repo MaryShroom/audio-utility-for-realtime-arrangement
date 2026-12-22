@@ -1,0 +1,472 @@
+{
+  "audioSources": [
+    {
+      "id": "s0",
+      "wavPath": "test_a.wav"
+    },
+    {
+      "id": "s1",
+      "wavPath": "test_b.wav"
+    }
+  ],
+  "formatVersion": 2,
+  "loop": {
+    "endBeat": 0,
+    "has": false,
+    "on": false,
+    "startBeat": 0
+  },
+  "midiClips": [],
+  "patterns": [
+    {
+      "name": "Pattern 1",
+      "notes": [
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 60,
+          "startBeat": 0,
+          "velocity": 70
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 64,
+          "startBeat": 1,
+          "velocity": 85
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 67,
+          "startBeat": 2,
+          "velocity": 100
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 72,
+          "startBeat": 3,
+          "velocity": 115
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 60,
+          "startBeat": 4,
+          "velocity": 70
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 64,
+          "startBeat": 5,
+          "velocity": 85
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 67,
+          "startBeat": 6,
+          "velocity": 100
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 72,
+          "startBeat": 7,
+          "velocity": 115
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 60,
+          "startBeat": 8,
+          "velocity": 70
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 64,
+          "startBeat": 9,
+          "velocity": 85
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 67,
+          "startBeat": 10,
+          "velocity": 100
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 72,
+          "startBeat": 11,
+          "velocity": 115
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 60,
+          "startBeat": 12,
+          "velocity": 70
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 64,
+          "startBeat": 13,
+          "velocity": 85
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 67,
+          "startBeat": 14,
+          "velocity": 100
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 72,
+          "startBeat": 15,
+          "velocity": 115
+        }
+      ]
+    },
+    {
+      "name": "Pattern 2",
+      "notes": [
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 60,
+          "startBeat": 0,
+          "velocity": 70
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 64,
+          "startBeat": 1,
+          "velocity": 85
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 67,
+          "startBeat": 2,
+          "velocity": 100
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 72,
+          "startBeat": 3,
+          "velocity": 115
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 60,
+          "startBeat": 4,
+          "velocity": 70
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 64,
+          "startBeat": 5,
+          "velocity": 85
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 67,
+          "startBeat": 6,
+          "velocity": 100
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 72,
+          "startBeat": 7,
+          "velocity": 115
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 60,
+          "startBeat": 8,
+          "velocity": 70
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 64,
+          "startBeat": 9,
+          "velocity": 85
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 67,
+          "startBeat": 10,
+          "velocity": 100
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 72,
+          "startBeat": 11,
+          "velocity": 115
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 60,
+          "startBeat": 12,
+          "velocity": 70
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 64,
+          "startBeat": 13,
+          "velocity": 85
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 67,
+          "startBeat": 14,
+          "velocity": 100
+        },
+        {
+          "channel": 0,
+          "durationBeats": 0.5,
+          "pitch": 72,
+          "startBeat": 15,
+          "velocity": 115
+        }
+      ]
+    }
+  ],
+  "projectName": "untitled",
+  "returnBuses": [
+    {
+      "gain": 1,
+      "mute": false,
+      "pan": 0
+    },
+    {
+      "gain": 1,
+      "mute": false,
+      "pan": 0
+    },
+    {
+      "gain": 1,
+      "mute": false,
+      "pan": 0
+    },
+    {
+      "gain": 1,
+      "mute": false,
+      "pan": 0
+    }
+  ],
+  "tracks": [
+    {
+      "automationLanes": [],
+      "clips": [
+        {
+          "fadeCurve": "Cosine",
+          "fadeInFrames": 0,
+          "fadeOutFrames": 0,
+          "lengthFrames": 876322,
+          "sourceId": "s0",
+          "sourceOffsetFrame": 0,
+          "timelineStartFrame": 0
+        }
+      ],
+      "colour": 0,
+      "gain": 1,
+      "kind": "audio",
+      "mute": false,
+      "name": "Here lies the name",
+      "pan": 0,
+      "sends": [
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        }
+      ],
+      "solo": false
+    },
+    {
+      "automationLanes": [],
+      "clips": [
+        {
+          "fadeCurve": "Cosine",
+          "fadeInFrames": 0,
+          "fadeOutFrames": 0,
+          "lengthFrames": 887467,
+          "sourceId": "s1",
+          "sourceOffsetFrame": 0,
+          "timelineStartFrame": 0
+        }
+      ],
+      "colour": 0,
+      "gain": 1,
+      "kind": "audio",
+      "mute": false,
+      "name": "Another track",
+      "pan": 0,
+      "sends": [
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        }
+      ],
+      "solo": false
+    },
+    {
+      "automationLanes": [],
+      "clips": [],
+      "colour": 0,
+      "gain": 1,
+      "kind": "midi",
+      "midiInstances": [
+        {
+          "lengthBeats": 16,
+          "offsetBeats": 0,
+          "pattern": 0,
+          "startBeat": 0
+        }
+      ],
+      "mute": false,
+      "name": "MIDI",
+      "pan": 0,
+      "sends": [
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        }
+      ],
+      "solo": false
+    },
+    {
+      "automationLanes": [],
+      "clips": [],
+      "colour": 0,
+      "gain": 1,
+      "kind": "midi",
+      "midiInstances": [
+        {
+          "lengthBeats": 16,
+          "offsetBeats": 0,
+          "pattern": 1,
+          "startBeat": 0
+        }
+      ],
+      "mute": false,
+      "name": "MIDI copy",
+      "pan": 0,
+      "sends": [
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        },
+        {
+          "busIndex": 0,
+          "enabled": false,
+          "level": 0,
+          "preFader": false
+        }
+      ],
+      "solo": false
+    }
+  ],
+  "transport": {
+    "bpm": 120,
+    "ppq": 960,
+    "sampleRate": 48000,
+    "timeSignatureDenominator": 4,
+    "timeSignatureNumerator": 4
+  }
+}

@@ -193,7 +193,8 @@ void UiRenderer::render(
     const MidiPatternStore* patterns,
     const PopupMenuState* trackMenu,
     std::span<const PopupMenuItem> trackMenuItems,
-    const BrowserState* browser
+    const BrowserState* browser,
+    const ToastState* toasts
 ) noexcept {
     if (!window.isValid()) return;
 
@@ -538,6 +539,13 @@ void UiRenderer::render(
         browserWidget_.renderDragGhost(
             quadBatch_, *browser, smallFontAtlas_, glyphScratch_, mouse.x, mouse.y, w, h,
             enableFn, disableFn, scissorFn);
+    }
+
+    // App-wide messages: over everything, even a dragged file.
+    if (toasts != nullptr && !toasts->items.empty()) {
+        quadBatch_.begin();
+        ToastWidget::render(quadBatch_, *toasts, fontAtlas_, glyphScratch_, w, h);
+        quadBatch_.flush();
     }
 
     // Track visible track/meter bounds from snapshot without allocating.

@@ -15,6 +15,7 @@
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
+#include "ui/Toast.hpp"
 
 #include <cstdint>
 #include <span>
@@ -86,7 +87,8 @@ public:
         const MidiPatternStore* patterns = nullptr,
         const PopupMenuState* trackMenu = nullptr,
         std::span<const PopupMenuItem> trackMenuItems = {},
-        const BrowserState* browser = nullptr   // the left panel's content (and the file being dragged)
+        const BrowserState* browser = nullptr,   // the left panel's content (and the file being dragged)
+        const ToastState* toasts = nullptr       // app-wide messages, drawn over everything
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }

@@ -27,6 +27,7 @@
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
+#include "ui/Toast.hpp"
 #include "ui/TrackColours.hpp"
 #include "ui/TextEdit.hpp"
 
@@ -378,6 +379,7 @@ int main() {
     // loaded once and kept for the whole session (the audio thread points at them), so they are
     // never freed while the clips may still play.
     aura::ui::BrowserState browserState;
+    aura::ui::ToastState toastState;   // app-wide messages (bottom right)
     {
         std::error_code ec;
         browserState.root = std::filesystem::current_path(ec).string();
@@ -595,6 +597,11 @@ int main() {
 
         // Settings dropdown gets the input first. While it is open, and until the button that
         // closed it is released, everything else sees no mouse or keys.
+        // Toasts: age them; a click on an error toast dismisses it and goes no further.
+        if (aura::ui::ToastWidget::update(toastState, mouse, dtSec, std::max(1, window.drawableWidth()),
+                                          std::max(1, window.drawableHeight()), renderer.font())) {
+            mouse.leftPressed = mouse.leftDown = mouse.leftDoubleClicked = false;
+        }
         const aura::ui::MouseInputState rawMouse = mouse;
         const bool settingsWasOpen = settingsState.open;
         if (aura::ui::SettingsDropdown::update(settingsState, rawMouse, transportButtons.settings,
@@ -602,6 +609,7 @@ int main() {
             window.setTargetFps(static_cast<std::uint32_t>(settings.maxFps));
             if (!settings.save(settingsPath)) {
                 std::cerr << "Could not save settings to " << settingsPath << '\n';
+                toastState.push("Could not save the settings.", aura::ui::ToastLevel::Warning);
             }
         }
         const bool blockInput = settingsWasOpen || settingsState.open ||
@@ -903,6 +911,7 @@ int main() {
                     "Duplicate Track", trackListChanged));
             } catch (const std::exception& e) {
                 std::cerr << "Could not duplicate track: " << e.what() << '\n';
+                toastState.push(std::string("Could not duplicate the track: ") + e.what(), aura::ui::ToastLevel::Error);
             }
         } else if (!trackMenuFull &&
                    (trackChoice == kAddAudio || trackChoice == kAddMidi)) {
@@ -917,6 +926,7 @@ int main() {
                     midi ? "Add MIDI Track" : "Add Track", trackListChanged));
             } catch (const std::exception& e) {
                 std::cerr << "Could not add track: " << e.what() << '\n';
+                toastState.push(std::string("Could not add the track: ") + e.what(), aura::ui::ToastLevel::Error);
             }
         }
 
@@ -1092,9 +1102,15 @@ int main() {
             const BTab t = aura::ui::BottomPanelState::tabAt(outTab);
             if (!panelState.floater(t).osWindow) {
                 if (t == BTab::Mixer) {
-                    if (!openMixerWindow()) std::cerr << "Could not open the mixer window\n";
+                    if (!openMixerWindow()) {
+                        std::cerr << "Could not open the mixer window\n";
+                        toastState.push("Could not open the mixer window.", aura::ui::ToastLevel::Warning);
+                    }
                 } else {
-                    if (!openRollWindow()) std::cerr << "Could not open the piano roll window\n";
+                    if (!openRollWindow()) {
+                        std::cerr << "Could not open the piano roll window\n";
+                        toastState.push("Could not open the piano roll window.", aura::ui::ToastLevel::Warning);
+                    }
                     else rollFocusPending = true;   // the window's size is not the panel's: scroll to the notes again
                 }
             }
@@ -1404,13 +1420,13 @@ int main() {
                     const std::string path = browserState.dropPath;
                     const std::string name = std::filesystem::path(path).filename().string();
                     if (t.midi) {
-                        browserState.say("Audio files go on audio tracks, not MIDI tracks.");
+                        toastState.push("Audio files go on audio tracks, not MIDI tracks.", aura::ui::ToastLevel::Warning);
                     } else {
                         std::string why;
                         const std::shared_ptr<const AudioClipData> loaded =
                             audioPool.load(path, engine.sampleRate(), why);   // (a big file pauses the window for a moment)
                         const AudioClipData* data = loaded.get();
-                        if (data == nullptr) browserState.say(why, 6.0f);
+                        if (data == nullptr) toastState.push(why, aura::ui::ToastLevel::Error);
                         if (data != nullptr) {
                             AudioTrack& tr = *mixer.trackAt(t.track).track;
                             std::vector<AudioClip> before = tr.clips();
@@ -1423,7 +1439,7 @@ int main() {
                             undoStack.execute(std::make_unique<SetTrackClipsCommand>(tr, std::move(before), std::move(after), "Add Clip"));
                             timelineState.selTrack = static_cast<int>(t.track);
                             timelineState.selClip = static_cast<int>(tr.clips().size()) - 1;
-                            browserState.say("Added " + name);
+                            toastState.push("Added " + name);
                         }
                     }
                 }
@@ -1450,14 +1466,14 @@ int main() {
             if (saved) {
                 savedJson = projectToJson(session);
                 showProjectTitle();
-                browserState.say("Saved " + target.filename().string() +
-                                 (skipped > 0 ? " (" + std::to_string(skipped) + " clip(s) could not be saved)" : ""),
-                                 skipped > 0 ? 8.0f : 3.0f);
+                toastState.push("Saved " + target.filename().string() +
+                                (skipped > 0 ? " (" + std::to_string(skipped) + " clip(s) could not be saved)" : ""),
+                                skipped > 0 ? aura::ui::ToastLevel::Warning : aura::ui::ToastLevel::Info);
                 aura::ui::BrowserWidget::rescan(browserState);
             } else {
                 projectPath = oldPath;
                 projectName = oldName;
-                browserState.say("Could not save: " + saved.error, 8.0f);
+                toastState.push("Could not save: " + saved.error, aura::ui::ToastLevel::Error);
             }
         }
 
@@ -1470,14 +1486,14 @@ int main() {
                 // Opening replaces everything: ask once (the same double-click again confirms).
                 pendingOpen = path;
                 pendingOpenSec = 6.0f;
-                browserState.say("Unsaved changes. Double-click " + name + " again to discard them, or press Ctrl+S first.", 6.0f);
+                toastState.push("Unsaved changes. Double-click " + name + " again to discard them, or press Ctrl+S first.", aura::ui::ToastLevel::Warning);
             } else {
                 pendingOpen.clear();
                 const OpenProjectResult opened = openProject(
                     path, mixer, patternStore, transport, audioPool, engine.sampleRate(),
                     [&engine]() { engine.stop(); }, [&engine]() { engine.start(); });
                 if (!opened.ok) {
-                    browserState.say(opened.error, 8.0f);
+                    toastState.push(opened.error, aura::ui::ToastLevel::Error);
                 } else {
                     // Everything the UI remembered about the old tracks is stale.
                     timelineState.selTrack = -1;
@@ -1493,7 +1509,8 @@ int main() {
                     projectName = std::filesystem::path(path).stem().string();
                     savedJson = projectToJson(captureNow());
                     showProjectTitle();
-                    browserState.say("Opened " + name + (opened.warning.empty() ? "" : ": " + opened.warning), opened.warning.empty() ? 3.0f : 8.0f);
+                    toastState.push("Opened " + name + (opened.warning.empty() ? "" : ": " + opened.warning),
+                                    opened.warning.empty() ? aura::ui::ToastLevel::Info : aura::ui::ToastLevel::Warning);
                 }
             }
         }
@@ -1611,6 +1628,7 @@ int main() {
                 settings = now;
                 if (!settings.save(settingsPath))
                     std::cerr << "Could not save settings to " << settingsPath << '\n';
+                toastState.push("Could not save the settings.", aura::ui::ToastLevel::Warning);
             }
         }
 
@@ -1776,7 +1794,7 @@ int main() {
         renderer.render(window, snapshot, metronome.isEnabled(), rawMouse, &timelineState, &mixer,
                         &mixerState, &panelState, &rollState, rollPattern, rollPattern != nullptr ? &rollInstance : nullptr,
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
-                        trackMenuInOs ? nullptr : &trackMenuState, trackMenuItems, &browserState);
+                        trackMenuInOs ? nullptr : &trackMenuState, trackMenuItems, &browserState, &toastState);
         window.endFrame();
         if (rollWindow.isOpen()) {
             renderer.renderRollWindow(rollWindow, snapshot, rollState, rollPattern,
@@ -1867,6 +1885,7 @@ int main() {
         transport.isPlaying() ||
         anyDragActive ||
         browserState.dragging ||
+        !toastState.items.empty() ||   // fading out
         anyMeterActive ||
         (nowAfterRenderMs <= activeHoldUntilMs);
 
