@@ -1675,9 +1675,10 @@ int main() {
             }
             if (!(now == settings)) {
                 settings = now;
-                if (!settings.save(settingsPath))
+                if (!settings.save(settingsPath)) {
                     std::cerr << "Could not save settings to " << settingsPath << '\n';
-                toastState.push("Could not save the settings.", aura::ui::ToastLevel::Warning);
+                    toastState.push("Could not save the settings.", aura::ui::ToastLevel::Warning);
+                }
             }
         }
 
