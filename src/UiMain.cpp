@@ -639,16 +639,22 @@ int main() {
         // Menus from the main window open in it, or as their own window when the setting says so
         // (and SDL can place windows). `menuJustOpened`: the click that opened it is not a click away.
         bool menuJustOpened = false;
-        const auto openMainMenu = [&](float x, float y) {
+        // The menu in its own window at a main-window position, if the setting asks for it and it can be
+        // done. KWin keeps a menu window on the display most of the main window is on, so a point on the
+        // part of the window that hangs over the other display does not count.
+        const auto tryOpenOsMenu = [&](float x, float y) {
             int sx = 0, sy = 0;
-            menuJustOpened = true;
-            // KWin keeps a menu window on the display most of the main window is on, so a click on the
-            // part of the window that hangs over the other display gets the in-app menu instead.
             if (settings.menusOwnWindow && window.screenPoint(x, y, sx, sy) &&
                 aura::ui::OsPopupMenu::displayAt(sx, sy) == window.displayIndex() && osPopup.open(sx, sy)) {
                 trackMenuInOs = true;
                 aura::ui::PopupMenu::openAt(trackMenuState, osPopup.anchorX(), osPopup.anchorY());
-            } else {
+                return true;
+            }
+            return false;
+        };
+        const auto openMainMenu = [&](float x, float y) {
+            menuJustOpened = true;
+            if (!tryOpenOsMenu(x, y)) {
                 trackMenuInOs = false;
                 aura::ui::PopupMenu::openAt(trackMenuState, x, y);
             }
@@ -803,6 +809,18 @@ int main() {
         const std::span<const aura::ui::PopupMenuItem> trackMenuItems(menuItems.data(), menuCount);
         const bool trackMenuWasOpen = trackMenuState.open;
         const bool trackMenuWasAtCursor = trackMenuState.atCursor;
+        // "+ Track" with the setting on: the menu hangs under the button as a window of its own. (Without it,
+        // or where that cannot be done, PopupMenu::update opens the in-app one below.)
+        if (mouse.leftPressed && !trackMenuState.open && !settingsState.open) {
+            const aura::ui::RectPx addBtn = aura::ui::TimelineWidget::addButtonRect(layout.timeline);
+            if (addBtn.w > 0.0f && aura::ui::pointInRect(addBtn, mouse.x, mouse.y)) {
+                trackMenuRegion = false;
+                trackMenuRoll = false;
+                trackMenuConfirm = false;
+                trackMenuFromMixer = false;
+                if (tryOpenOsMenu(addBtn.x, addBtn.y + addBtn.h)) menuJustOpened = true;
+            }
+        }
         // In its own window the menu works in display coordinates, with that window's mouse.
         // A click on another window (the pointer grab can fail, e.g. under XWayland) closes the menu.
         if (trackMenuInOs && osPopup.isOpen() &&
