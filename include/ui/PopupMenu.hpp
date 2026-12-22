@@ -77,6 +77,10 @@ public:
     // Open at the mouse position (right-click). Opens downward; upward if there is no room.
     static void openAt(PopupMenuState& state, float x, float y) noexcept;
 
+    // Closes it from outside update() (a click on another window ...). Also forgets that it was opened
+    // at the cursor: left set, the "+ Track" button would not open the menu any more.
+    static void close(PopupMenuState& state) noexcept;
+
     // Where the menu hangs from: the cursor point if opened by right-click, else the button.
     [[nodiscard]] static RectPx anchorFor(const PopupMenuState& state, RectPx button) noexcept;
 

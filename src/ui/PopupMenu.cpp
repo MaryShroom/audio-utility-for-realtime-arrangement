@@ -135,6 +135,12 @@ void PopupMenu::openAt(PopupMenuState& state, float x, float y) noexcept {
     state.cy = y;
 }
 
+void PopupMenu::close(PopupMenuState& state) noexcept {
+    state.open = false;
+    state.atCursor = false;
+    resetLevels(state);
+}
+
 RectPx PopupMenu::anchorFor(const PopupMenuState& state, RectPx button) noexcept {
     return state.atCursor ? RectPx{state.cx, state.cy, 1.0f, 1.0f} : button;
 }

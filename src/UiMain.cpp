@@ -735,7 +735,7 @@ int main() {
 
         // "+ Track" menu. Same rule as the settings box: while it is open, and until the click
         // that closed it is released, nothing else sees the mouse.
-        if (settingsState.open) trackMenuState.open = false;
+        if (settingsState.open) aura::ui::PopupMenu::close(trackMenuState);
         if (!trackMenuInOs && osPopup.isOpen()) osPopup.close();   // another menu took over
         const bool trackMenuFull = mixer.trackCount() >= kMaxTracks;
         const bool haveSelTrack = timelineState.selTrack >= 0 &&
@@ -808,7 +808,7 @@ int main() {
         if (trackMenuInOs && osPopup.isOpen() &&
             !menuJustOpened &&
             (rawMouse.leftPressed || rawMouse.rightPressed || detachedMixer.pressedLastFrame() || rollWindowPressed)) {
-            trackMenuState.open = false;
+            aura::ui::PopupMenu::close(trackMenuState);
         }
         const bool menuInOs = trackMenuInOs && osPopup.isOpen();
         const aura::ui::MouseInputState popupMouse = menuInOs ? osPopup.mouse(rawMouse) : aura::ui::MouseInputState{};
