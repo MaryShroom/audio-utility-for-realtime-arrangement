@@ -32,6 +32,15 @@ public:
     [[nodiscard]] std::shared_ptr<const AudioClipData> load(const std::string& path, unsigned int sampleRate,
                                                             std::string& error);
 
+    // The same in two steps, for loading off the UI thread. find() is the "already loaded" answer
+    // (null if not); precheck() the cheap refusals before reading (false + `error`: do not read the
+    // file); adoptLoaded() the checks on the samples once read, and the registration. Several files
+    // read at once for the same path are fine: the first one in the pool wins.
+    [[nodiscard]] std::shared_ptr<const AudioClipData> find(const std::string& path) const;
+    [[nodiscard]] bool precheck(const std::string& path, std::string& error) const;
+    [[nodiscard]] std::shared_ptr<const AudioClipData> adoptLoaded(const std::string& path, AudioClipData&& data,
+                                                                   unsigned int sampleRate, std::string& error);
+
     // Registers samples that were loaded elsewhere (the demo clips).
     void adopt(const std::string& path, std::shared_ptr<const AudioClipData> data);
 

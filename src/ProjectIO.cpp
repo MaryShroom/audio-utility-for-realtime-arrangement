@@ -15,32 +15,50 @@ std::string AudioPool::normalise(const std::string& path) {
     return abs.lexically_normal().string();
 }
 
-std::shared_ptr<const AudioClipData> AudioPool::load(const std::string& rawPath, unsigned int sampleRate,
-                                                     std::string& error) {
+std::shared_ptr<const AudioClipData> AudioPool::find(const std::string& rawPath) const {
+    const std::string path = normalise(rawPath);
+    for (const auto& e : entries_) {
+        if (e.first == path) return e.second;
+    }
+    return nullptr;
+}
+
+bool AudioPool::precheck(const std::string& rawPath, std::string& error) const {
     const std::string path = normalise(rawPath);
     const std::string name = fs::path(path).filename().string();
-    for (const auto& e : entries_) {
-        if (e.first == path) return e.second;   // already loaded this session
-    }
-
     std::error_code ec;
     const std::uintmax_t bytes = fs::file_size(path, ec);
-    if (ec) { error = "Can't read " + name; return nullptr; }
-    if (bytes > kMaxFileBytes) { error = name + " is too big (over 256 MB)."; return nullptr; }
-    if (entries_.size() >= kMaxFiles) { error = "Too many files loaded this session."; return nullptr; }
+    if (ec) { error = "Can't read " + name; return false; }
+    if (bytes > kMaxFileBytes) { error = name + " is too big (over 256 MB)."; return false; }
+    if (entries_.size() >= kMaxFiles) { error = "Too many files loaded this session."; return false; }
+    return true;
+}
 
+std::shared_ptr<const AudioClipData> AudioPool::adoptLoaded(const std::string& rawPath, AudioClipData&& data,
+                                                            unsigned int sampleRate, std::string& error) {
+    const std::string path = normalise(rawPath);
+    const std::string name = fs::path(path).filename().string();
+    if (auto have = find(path)) return have;   // another read of the same file got here first
+    if (entries_.size() >= kMaxFiles) { error = "Too many files loaded this session."; return nullptr; }
+    if (data.empty()) { error = name + " has no audio."; return nullptr; }
+    if (data.sampleRate() != sampleRate) {
+        error = name + " is " + std::to_string(data.sampleRate()) + " Hz, the project runs at " +
+                std::to_string(sampleRate) + " Hz.";
+        return nullptr;
+    }
+    auto shared = std::make_shared<const AudioClipData>(std::move(data));
+    entries_.emplace_back(path, shared);
+    return shared;
+}
+
+std::shared_ptr<const AudioClipData> AudioPool::load(const std::string& rawPath, unsigned int sampleRate,
+                                                     std::string& error) {
+    if (auto have = find(rawPath)) return have;   // already loaded this session
+    if (!precheck(rawPath, error)) return nullptr;
     try {   // (reads the whole file here)
-        auto loaded = std::make_shared<const AudioClipData>(AudioClipData::loadFromWavFile(path, sampleRate));
-        if (loaded->empty()) { error = name + " has no audio."; return nullptr; }
-        if (loaded->sampleRate() != sampleRate) {
-            error = name + " is " + std::to_string(loaded->sampleRate()) + " Hz, the project runs at " +
-                    std::to_string(sampleRate) + " Hz.";
-            return nullptr;
-        }
-        entries_.emplace_back(path, loaded);
-        return loaded;
+        return adoptLoaded(rawPath, AudioClipData::loadFromWavFile(normalise(rawPath), sampleRate), sampleRate, error);
     } catch (const std::exception&) {
-        error = "Could not load " + name;
+        error = "Could not load " + fs::path(rawPath).filename().string();
         return nullptr;
     }
 }

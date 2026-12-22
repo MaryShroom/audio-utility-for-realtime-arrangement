@@ -83,6 +83,7 @@ set(AURA_ENGINE_SOURCES
     src/OfflineRenderer.cpp
     src/ProjectSerializer.cpp
     src/ProjectIO.cpp
+    src/AudioLoader.cpp
     src/LatencyCompensator.cpp
     src/UndoStack.cpp
     src/ClapHost.cpp

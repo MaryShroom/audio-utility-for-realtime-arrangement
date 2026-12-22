@@ -1,4 +1,5 @@
 #include "AudioEngine.hpp"
+#include "AudioLoader.hpp"
 #include "Mixer.hpp"
 #include "Transport.hpp"
 #include "AudioClip.hpp"
@@ -169,6 +170,20 @@ int main() {
 
     // Every WAV loaded this session (clips point into it, so it must outlive the mixer's use).
     AudioPool audioPool;
+    // Dropped WAV files are read on a worker thread; the clip is added when the file is ready.
+    AudioLoader audioLoader;
+    struct PendingDrop {
+        std::uint64_t id{0};
+        std::uint64_t generation{0};        // projectGeneration when the file was dropped
+        std::size_t track{0};
+        const AudioTrack* trackPtr{nullptr};   // the track as it was (compared, never used)
+        double beat{0.0};
+        std::string name;
+    };
+    std::vector<PendingDrop> pendingDrops;
+    // Bumped when tracks may have moved or gone (remove, open): a file that finishes loading after
+    // that is not put on "track N" any more, which could be another track by now.
+    std::uint64_t projectGeneration = 0;
 
     Mixer mixer;
     mixer.prepare(kPeriodFrames, static_cast<double>(engine.sampleRate()));
@@ -848,6 +863,7 @@ int main() {
                 timelineState.selTrack = static_cast<int>(index);   // the new track
                 timelineState.targetScrollY = 1.0e9f;               // update() clamps it: glide to it
             } else {
+                ++projectGeneration;   // tracks after this one moved down
                 if (timelineState.selTrack == static_cast<int>(index)) {
                     timelineState.selTrack = index == 0 ? -1 : static_cast<int>(index) - 1;
                 }
@@ -948,6 +964,7 @@ int main() {
             else if (rollTarget.track > static_cast<int>(idx)) --rollTarget.track;
             // Undo commands point at tracks that may be gone.
             undoStack.clear();
+            ++projectGeneration;
         }
         if (!trackMenuState.open) {   // picked, cancelled or clicked away
             trackMenuConfirm = trackMenuRegion = trackMenuRoll = false;
@@ -1412,6 +1429,44 @@ int main() {
                     timelineState.dropBeat = snapped(t.beat);
                 }
             }
+            // A dropped audio file becomes a clip on a track (its samples are in the pool).
+            const auto addDroppedClip = [&](std::size_t track, double beat,
+                                            const std::shared_ptr<const AudioClipData>& loaded, const std::string& name) {
+                const AudioClipData* data = loaded.get();
+                if (data == nullptr) return;
+                AudioTrack& tr = *mixer.trackAt(track).track;
+                std::vector<AudioClip> before = tr.clips();
+                std::vector<AudioClip> after = before;
+                after.push_back(AudioClip{
+                    .data = data,
+                    .timelineStartFrame = transport.beatsToFrames(beat, static_cast<double>(engine.sampleRate())),
+                    .sourceOffsetFrame = 0,
+                    .lengthFrames = data->frameCount()});
+                undoStack.execute(std::make_unique<SetTrackClipsCommand>(tr, std::move(before), std::move(after), "Add Clip"));
+                timelineState.selTrack = static_cast<int>(track);
+                timelineState.selClip = static_cast<int>(tr.clips().size()) - 1;
+                toastState.push("Added " + name);
+            };
+            // Files the worker thread has finished reading.
+            for (AudioLoader::Result& r : audioLoader.takeFinished()) {
+                const auto it = std::find_if(pendingDrops.begin(), pendingDrops.end(),
+                                             [&](const PendingDrop& d) { return d.id == r.id; });
+                if (it == pendingDrops.end()) continue;
+                const PendingDrop d = *it;
+                pendingDrops.erase(it);
+                std::string why = r.error;
+                std::shared_ptr<const AudioClipData> loaded;
+                if (r.data.has_value()) loaded = audioPool.adoptLoaded(r.path, std::move(*r.data), engine.sampleRate(), why);
+                if (loaded == nullptr) {
+                    toastState.push(why.empty() ? "Could not load " + d.name : why, aura::ui::ToastLevel::Error);
+                } else if (d.generation != projectGeneration || d.track >= mixer.trackCount() ||
+                           mixer.trackAt(d.track).isRemoved() || mixer.trackAt(d.track).isMidi() ||
+                           mixer.trackAt(d.track).track.get() != d.trackPtr) {
+                    toastState.push(d.name + " was loaded, but its track is gone.", aura::ui::ToastLevel::Warning);
+                } else {
+                    addDroppedClip(d.track, d.beat, loaded, d.name);
+                }
+            }
             if (browserState.dropReady) {
                 browserState.dropReady = false;
                 const auto t = aura::ui::TimelineWidget::dropTargetAt(
@@ -1421,25 +1476,18 @@ int main() {
                     const std::string name = std::filesystem::path(path).filename().string();
                     if (t.midi) {
                         toastState.push("Audio files go on audio tracks, not MIDI tracks.", aura::ui::ToastLevel::Warning);
+                    } else if (const std::shared_ptr<const AudioClipData> cached = audioPool.find(path)) {
+                        addDroppedClip(t.track, snapped(t.beat), cached, name);   // loaded before: at once
                     } else {
                         std::string why;
-                        const std::shared_ptr<const AudioClipData> loaded =
-                            audioPool.load(path, engine.sampleRate(), why);   // (a big file pauses the window for a moment)
-                        const AudioClipData* data = loaded.get();
-                        if (data == nullptr) toastState.push(why, aura::ui::ToastLevel::Error);
-                        if (data != nullptr) {
-                            AudioTrack& tr = *mixer.trackAt(t.track).track;
-                            std::vector<AudioClip> before = tr.clips();
-                            std::vector<AudioClip> after = before;
-                            after.push_back(AudioClip{
-                                .data = data,
-                                .timelineStartFrame = transport.beatsToFrames(snapped(t.beat), static_cast<double>(engine.sampleRate())),
-                                .sourceOffsetFrame = 0,
-                                .lengthFrames = data->frameCount()});
-                            undoStack.execute(std::make_unique<SetTrackClipsCommand>(tr, std::move(before), std::move(after), "Add Clip"));
-                            timelineState.selTrack = static_cast<int>(t.track);
-                            timelineState.selClip = static_cast<int>(tr.clips().size()) - 1;
-                            toastState.push("Added " + name);
+                        if (!audioPool.precheck(path, why)) {
+                            toastState.push(why, aura::ui::ToastLevel::Error);
+                        } else {
+                            // Read on the worker thread; the clip is added when it is done (below).
+                            pendingDrops.push_back(PendingDrop{audioLoader.request(audioPool.normalise(path), engine.sampleRate()),
+                                                               projectGeneration, t.track,
+                                                               mixer.trackAt(t.track).track.get(), snapped(t.beat), name});
+                            toastState.push("Loading " + name + "...");
                         }
                     }
                 }
@@ -1505,6 +1553,7 @@ int main() {
                     timelineState.loopEndBeat = opened.loop.endBeat;
                     rollTarget = RollTarget{};
                     undoStack.clear();
+                    ++projectGeneration;
                     projectPath = path;
                     projectName = std::filesystem::path(path).stem().string();
                     savedJson = projectToJson(captureNow());
