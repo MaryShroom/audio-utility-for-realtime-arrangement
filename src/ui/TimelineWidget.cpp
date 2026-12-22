@@ -862,12 +862,13 @@ void TimelineWidget::update(
                         Drag zone = Drag::ClipMove;
                         double refFrame = 0.0;
                         const float areaTop = laneTop + kClipInsetY + kClipHeaderH;
+                        const bool folded = mixer->trackAt(static_cast<std::size_t>(ti)).collapsed;   // no fade handles
                         const float inPx = static_cast<float>(static_cast<double>(c.fadeInFrames) / framesPerBeat) * beatPx;
                         const float outPx = static_cast<float>(static_cast<double>(c.fadeOutFrames) / framesPerBeat) * beatPx;
-                        if (x2 - x1 >= kMinFadeClipPx && pointInRectPad(fadeInHandle(x1, areaTop, inPx), m.x, m.y, 2.0f)) {
+                        if (!folded && x2 - x1 >= kMinFadeClipPx && pointInRectPad(fadeInHandle(x1, areaTop, inPx), m.x, m.y, 2.0f)) {
                             zone = Drag::FadeIn;
                             refFrame = static_cast<double>(c.timelineStartFrame + c.fadeInFrames);
-                        } else if (x2 - x1 >= kMinFadeClipPx && pointInRectPad(fadeOutHandle(x2, areaTop, outPx), m.x, m.y, 2.0f)) {
+                        } else if (!folded && x2 - x1 >= kMinFadeClipPx && pointInRectPad(fadeOutHandle(x2, areaTop, outPx), m.x, m.y, 2.0f)) {
                             zone = Drag::FadeOut;
                             refFrame = static_cast<double>(c.timelineEndFrame() - c.fadeOutFrames);
                         } else if (x2 - x1 >= kMinTrimClipPx) {
@@ -1165,6 +1166,7 @@ void TimelineWidget::update(
                 } else {
                     const auto& clips = tr.track->clips();
                     const float areaTop = laneTop + kClipInsetY + kClipHeaderH;
+                    const bool folded = tr.collapsed;   // no fade handles
                     for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {
                         const AudioClip& c = clips[static_cast<std::size_t>(ci)];
                         const float x1 = g.lanes.x - scrollXc + static_cast<float>(
@@ -1174,7 +1176,7 @@ void TimelineWidget::update(
                         if (m.x < x1 || m.x > x2) continue;
                         const float inPx = static_cast<float>(static_cast<double>(c.fadeInFrames) / framesPerBeat) * beatPx;
                         const float outPx = static_cast<float>(static_cast<double>(c.fadeOutFrames) / framesPerBeat) * beatPx;
-                        const bool onFade = x2 - x1 >= kMinFadeClipPx &&
+                        const bool onFade = !folded && x2 - x1 >= kMinFadeClipPx &&
                             (pointInRectPad(fadeInHandle(x1, areaTop, inPx), m.x, m.y, 2.0f) ||
                              pointInRectPad(fadeOutHandle(x2, areaTop, outPx), m.x, m.y, 2.0f));   // fade handles win
                         s.trimCursor = !onFade && nearEdge(x1, x2);
@@ -1494,6 +1496,9 @@ void TimelineWidget::render(
                     const float laneH = laneHeight(mixer, i);
                     const float top = originY + laneOffset(mixer, i);
                     if (top + laneH < view.y || top > view.y + view.h) continue;   // off screen
+                    // In a folded lane a clip is one plain bar with its name: no waveform, notes or fades.
+                    const bool folded = mixer->trackAt(i).collapsed;
+                    const float clipHeaderH = folded ? laneH - 2.0f * kClipInsetY : kClipHeaderH;
 
                     fillHairlineH(paint, originX, top + laneH, g.totalW, view, theme::kSoft);
                     if (isTrackRemoved(mixer, i)) continue;
@@ -1509,7 +1514,7 @@ void TimelineWidget::render(
                             if (x2 < view.x || x1 > view.x + view.w) continue;       // off screen
 
                             const RectPx box{x1, top + kClipInsetY, x2 - x1, laneH - 2.0f * kClipInsetY};
-                            const RectPx header{box.x, box.y, box.w, kClipHeaderH};
+                            const RectPx header{box.x, box.y, box.w, clipHeaderH};
                             paint.fill(box, view, theme::kPaper);
                             paint.fill(header, view, selected ? theme::kInk : trackHeaderColour(*mixer, i));
                             paint.outline(box, view, theme::kInk);
@@ -1543,8 +1548,10 @@ void TimelineWidget::render(
                             }
 
                             RectPx body{box.x + 1.0f, header.y + header.h, box.w - 2.0f, box.y + box.h - header.y - header.h - 1.0f};
-                            drawMidiNotes(paint, inst, known ? &patterns->pattern(inst.patternId) : nullptr,
-                                          body, x1, beatPx, view);
+                            if (!folded) {
+                                drawMidiNotes(paint, inst, known ? &patterns->pattern(inst.patternId) : nullptr,
+                                              body, x1, beatPx, view);
+                            }
                         }
                         continue;
                     }
@@ -1561,7 +1568,7 @@ void TimelineWidget::render(
                         if (x2 < view.x || x1 > view.x + view.w) continue;       // off screen
 
                         const RectPx box{x1, top + kClipInsetY, x2 - x1, laneH - 2.0f * kClipInsetY};
-                        const RectPx header{box.x, box.y, box.w, kClipHeaderH};
+                        const RectPx header{box.x, box.y, box.w, clipHeaderH};
                         paint.fill(box, view, theme::kPaper);
                         paint.fill(header, view, selected ? theme::kInk : trackHeaderColour(*mixer, i));
                         paint.outline(box, view, theme::kInk);
@@ -1586,13 +1593,15 @@ void TimelineWidget::render(
                             }
 
                         const float areaTop = header.y + header.h;
-                        drawWaveform(paint, clip, x1, x2, areaTop, box.y + box.h, framesPerPixel, view);
-                        drawFades(paint, clip, x1, x2, areaTop, box.y + box.h - 1.0f, framesPerPixel, view);
+                        if (!folded) {
+                            drawWaveform(paint, clip, x1, x2, areaTop, box.y + box.h, framesPerPixel, view);
+                            drawFades(paint, clip, x1, x2, areaTop, box.y + box.h - 1.0f, framesPerPixel, view);
+                        }
 
                         // Fade handles: on the selected clip and the one under the mouse.
                         const bool hovered = state.drag == Drag::None &&
                             static_cast<int>(i) == state.hoverTrack && static_cast<int>(ci) == state.hoverClip;
-                        if ((selected || hovered) && box.w >= kMinFadeClipPx) {
+                        if (!folded && (selected || hovered) && box.w >= kMinFadeClipPx) {
                             const float inPx = static_cast<float>(static_cast<double>(clip.fadeInFrames) / framesPerBeat) * beatPx;
                             const float outPx = static_cast<float>(static_cast<double>(clip.fadeOutFrames) / framesPerBeat) * beatPx;
                             const RectPx hin = fadeInHandle(x1, areaTop, inPx);
