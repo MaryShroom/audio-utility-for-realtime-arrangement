@@ -5,7 +5,7 @@
 //   +--------------+------------------------------+
 //   |              | 1    2    3    4              |  ruler   (kRulerH)
 //   +--------------+------------------------------+
-//   | Track names  | clips, grid, playhead      | |  lanes   (kLaneH per track)
+//   | Track names  | clips, grid, playhead      | |  lanes   (kLaneH per track, kCollapsedH when folded)
 //   |              |                            | |
 //   +--------------+----------------------------+-+
 //                  |  horizontal scrollbar      |
@@ -89,7 +89,36 @@ struct Geo {
     float maxScrollY{0.0f};
 };
 
-Geo computeGeo(RectPx b, std::size_t trackCount, float beatPx) noexcept {
+// Lane heights. A collapsed track is a thin strip; all lane maths goes through these four.
+float laneHeight(const Mixer* mixer, std::size_t i) noexcept {
+    return (mixer != nullptr && i < mixer->trackCount() && mixer->trackAt(i).collapsed)
+        ? TimelineWidget::kCollapsedH : TimelineWidget::kLaneH;
+}
+// Top of lane i, from the top of the first lane.
+float laneOffset(const Mixer* mixer, std::size_t i) noexcept {
+    float y = 0.0f;
+    for (std::size_t k = 0; k < i; ++k) y += laneHeight(mixer, k);
+    return y;
+}
+float lanesTotal(const Mixer* mixer, std::size_t n) noexcept { return laneOffset(mixer, n); }
+// The lane at `y` (from the top of the first lane, scroll included), or -1 above or below all of them.
+int laneAt(const Mixer* mixer, std::size_t n, float y) noexcept {
+    if (y < 0.0f) return -1;
+    float top = 0.0f;
+    for (std::size_t k = 0; k < n; ++k) {
+        top += laneHeight(mixer, k);
+        if (y < top) return static_cast<int>(k);
+    }
+    return -1;
+}
+// Same, but above the first lane gives the first and below the last gives the last.
+int laneNearest(const Mixer* mixer, std::size_t n, float y) noexcept {
+    if (n == 0) return -1;
+    const int k = laneAt(mixer, n, y);
+    return k >= 0 ? k : (y < 0.0f ? 0 : static_cast<int>(n) - 1);
+}
+
+Geo computeGeo(RectPx b, std::size_t trackCount, float beatPx, const Mixer* mixer) noexcept {
     constexpr float sb = TimelineWidget::kScrollbarSize;
     Geo g{};
 
@@ -101,7 +130,7 @@ Geo computeGeo(RectPx b, std::size_t trackCount, float beatPx) noexcept {
     };
 
     g.totalW = static_cast<float>(TimelineWidget::kBeats) * beatPx;
-    g.totalH = static_cast<float>(trackCount) * TimelineWidget::kLaneH;
+    g.totalH = lanesTotal(mixer, trackCount);
 
     // The vertical scrollbar is always there. The horizontal one only if the content is wider.
     const float viewW = std::max(0.0f, g.outer.w - sb);
@@ -396,6 +425,25 @@ RectPx headButtonRect(float heads_x, float laneTop, int which) noexcept {
     return RectPx{x, rowY, kBtnS, kBtnS};
 }
 
+constexpr float kFoldW = 22.0f;   // room the fold arrow takes at the right end of the name
+
+// The fold arrow of a track header, at the right end of the name row.
+RectPx foldArrowRect(float heads_x, float laneTop) noexcept {
+    return RectPx{heads_x + TimelineWidget::kHeadW - 8.0f - 14.0f, laneTop + 6.0f, 14.0f, 14.0f};
+}
+
+// A small triangle: pointing right when the lane is folded, down when it is open.
+void drawFoldArrow(const Painter& paint, RectPx r, const RectPx& clip, bool collapsed, ColorRgb c) noexcept {
+    const float cx = std::floor(r.x + r.w * 0.5f);
+    const float cy = std::floor(r.y + r.h * 0.5f);
+    for (int k = 0; k < 4; ++k) {
+        const float len = 7.0f - 2.0f * static_cast<float>(k);
+        const float half = std::floor(len * 0.5f);
+        if (collapsed) paint.fill(RectPx{cx - 2.0f + static_cast<float>(k), cy - half, 1.0f, len}, clip, c);
+        else           paint.fill(RectPx{cx - half, cy - 2.0f + static_cast<float>(k), len, 1.0f}, clip, c);
+    }
+}
+
 void drawHeaderBar(const Painter& paint, RectPx r, float level, const RectPx& clip) noexcept {
     const float v = (std::isfinite(level) && level > 0.0f) ? std::min(level, 1.0f) : 0.0f;
     paint.fill(r, clip, theme::kPaper);
@@ -459,7 +507,7 @@ void TimelineWidget::update(
     s.pxPerBeat = std::clamp(s.pxPerBeat, kMinBeatPx, kMaxBeatPx);
     {
         float factor = 1.0f;
-        if (m.ctrlHeld && m.wheelY != 0.0f && pointInRect(computeGeo(bounds, trackCount, s.pxPerBeat).outer, m.x, m.y)) {
+        if (m.ctrlHeld && m.wheelY != 0.0f && pointInRect(computeGeo(bounds, trackCount, s.pxPerBeat, mixer).outer, m.x, m.y)) {
             factor *= std::pow(kZoomStep, m.wheelY);
         }
         if (m.zoomInPressed) factor *= kZoomStep;
@@ -485,7 +533,7 @@ void TimelineWidget::update(
         }
 
         if (s.drag == TimelineState::Drag::None && target != s.pxPerBeat) {
-            const Geo before = computeGeo(bounds, trackCount, s.pxPerBeat);
+            const Geo before = computeGeo(bounds, trackCount, s.pxPerBeat, mixer);
             const float oldScroll = std::clamp(s.scrollX, 0.0f, before.maxScrollX);
             float anchorX = 0.0f;       // offset inside the lanes
             double anchorBeat = 0.0;
@@ -504,7 +552,7 @@ void TimelineWidget::update(
                 }
             }
             s.pxPerBeat = target;
-            const Geo after = computeGeo(bounds, trackCount, s.pxPerBeat);
+            const Geo after = computeGeo(bounds, trackCount, s.pxPerBeat, mixer);
             s.scrollX = std::clamp(static_cast<float>(anchorBeat * static_cast<double>(target)) - anchorX,
                                    0.0f, after.maxScrollX);
             s.targetScrollX = s.scrollX;
@@ -547,7 +595,7 @@ void TimelineWidget::update(
                       s.hasLoop && s.loopOn);
 
     const float beatPx = s.pxPerBeat;
-    const Geo g = computeGeo(bounds, trackCount, beatPx);
+    const Geo g = computeGeo(bounds, trackCount, beatPx, mixer);
 
     const std::size_t editTracks = (mixer != nullptr) ? std::min(trackCount, mixer->trackCount()) : 0;
     const float scrollXc = std::clamp(s.scrollX, 0.0f, g.maxScrollX);
@@ -606,11 +654,9 @@ void TimelineWidget::update(
     // Which track's name box is under the mouse? (-1 = none)
     const auto headRowAt = [&]() -> int {
         if (mixer == nullptr || !pointInRect(g.heads, m.x, m.y)) return -1;
-        const float row = (m.y - g.heads.y + scrollYc) / kLaneH;
-        if (row < 0.0f) return -1;
-        const auto ti = static_cast<std::size_t>(row);
-        if (ti >= editTracks || isTrackRemoved(mixer, ti)) return -1;
-        return static_cast<int>(ti);
+        const int row = laneAt(mixer, editTracks, m.y - g.heads.y + scrollYc);
+        if (row < 0 || isTrackRemoved(mixer, static_cast<std::size_t>(row))) return -1;
+        return row;
     };
 
     // Right-click on a track name: select the track and ask for its menu.
@@ -630,8 +676,8 @@ void TimelineWidget::update(
         bool empty = pointInRect(g.ruler, m.x, m.y);
         if (!empty && pointInRect(g.lanes, m.x, m.y)) {
             empty = true;
-            const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
-            if (mixer != nullptr && row >= 0.0f && static_cast<std::size_t>(row) < editTracks &&
+            const int row = mixer != nullptr ? laneAt(mixer, editTracks, m.y - g.lanes.y + scrollYc) : -1;
+            if (mixer != nullptr && row >= 0 &&
                 !isTrackRemoved(mixer, static_cast<std::size_t>(row))) {
                 const MixerTrack& tr = mixer->trackAt(static_cast<std::size_t>(row));
                 if (tr.isMidi()) {
@@ -675,11 +721,19 @@ void TimelineWidget::update(
             bool onButton = false;
             const std::size_t n = std::min(trackCount, mixer->trackCount());
             for (std::size_t i = 0; i < n; ++i) {
-                const float top = g.heads.y + static_cast<float>(i) * kLaneH
+                const float top = g.heads.y + laneOffset(mixer, i)
                 - std::clamp(s.scrollY, 0.0f, g.maxScrollY);
-                if (top + kLaneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
+                if (top + laneHeight(mixer, i) < g.heads.y || top > g.heads.y + g.heads.h) continue;
                 auto& tr = mixer->trackAt(i);
                 if (tr.isRemoved()) continue;
+
+                // The fold arrow: collapse or expand this track's lane.
+                if (pointInRect(foldArrowRect(g.heads.x, top), m.x, m.y)) {
+                    tr.collapsed = !tr.collapsed;
+                    onButton = true;
+                    break;
+                }
+                if (tr.collapsed) continue;   // no buttons on a folded header
 
                 if (pointInRect(headButtonRect(g.heads.x, top, 1), m.x, m.y)) {
                     tr.setMute(!tr.isMuted());
@@ -727,16 +781,15 @@ void TimelineWidget::update(
             s.selClip = -1;
             s.dragBefore.clear();
             s.midiBefore.clear();
-            const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
-            const int ti = static_cast<int>(std::floor(row));
-            if (row >= 0.0f && static_cast<std::size_t>(ti) < editTracks &&
+            const int ti = laneAt(mixer, editTracks, m.y - g.lanes.y + scrollYc);
+            if (ti >= 0 &&
                 !isTrackRemoved(mixer, static_cast<std::size_t>(ti))) {
                 s.selTrack = ti;
-                const float laneTop = g.lanes.y - scrollYc + static_cast<float>(ti) * kLaneH;
+                const float laneTop = g.lanes.y - scrollYc + laneOffset(mixer, static_cast<std::size_t>(ti));
                 const auto& clips = mixer->trackAt(static_cast<std::size_t>(ti)).track->clips();
                 if (mixer->trackAt(static_cast<std::size_t>(ti)).isMidi()) {
                     // A MIDI track: the clips are in beats.
-                    if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
+                    if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + laneHeight(mixer, static_cast<std::size_t>(ti)) - kClipInsetY) {
                         const auto& insts = mixer->trackAt(static_cast<std::size_t>(ti)).midi->instances();
                         for (int ci = static_cast<int>(insts.size()) - 1; ci >= 0; --ci) {   // top-most first
                             const MidiClipInstance& c = insts[static_cast<std::size_t>(ci)];
@@ -796,7 +849,7 @@ void TimelineWidget::update(
                             }
                         }
                     }
-                } else if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
+                } else if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + laneHeight(mixer, static_cast<std::size_t>(ti)) - kClipInsetY) {
                     for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {   // top-most first
                         const AudioClip& c = clips[static_cast<std::size_t>(ci)];
                         const float x1 = g.lanes.x - scrollXc + static_cast<float>(
@@ -934,8 +987,8 @@ void TimelineWidget::update(
                 if (start + orig.lengthFrames > maxFrame) start = maxFrame > orig.lengthFrames ? maxFrame - orig.lengthFrames : 0;
 
                 // Track under the mouse (above the first or below the last lane = nearest track).
-                const int row = static_cast<int>(std::floor((m.y - g.lanes.y + scrollYc) / kLaneH));
-                std::size_t dst = static_cast<std::size_t>(std::clamp(row, 0, static_cast<int>(editTracks) - 1));
+                const int row = laneNearest(mixer, editTracks, m.y - g.lanes.y + scrollYc);
+                std::size_t dst = static_cast<std::size_t>(std::max(row, 0));
                 if (mixer->trackAt(dst).isMidi() || isTrackRemoved(mixer, dst))
                     dst = static_cast<std::size_t>(s.dragCurTrack);
 
@@ -1061,13 +1114,12 @@ void TimelineWidget::update(
         s.hoverTrack = -1;
         s.hoverClip = -1;
         if (editTracks > 0 && pointInRect(g.lanes, m.x, m.y)) {
-            const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
-            const int ti = static_cast<int>(std::floor(row));
-            if (row >= 0.0f && static_cast<std::size_t>(ti) < editTracks &&
+            const int ti = laneAt(mixer, editTracks, m.y - g.lanes.y + scrollYc);
+            if (ti >= 0 &&
                 !isTrackRemoved(mixer, static_cast<std::size_t>(ti)) &&
                 !mixer->trackAt(static_cast<std::size_t>(ti)).isMidi()) {
-                const float laneTop = g.lanes.y - scrollYc + static_cast<float>(ti) * kLaneH;
-                if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
+                const float laneTop = g.lanes.y - scrollYc + laneOffset(mixer, static_cast<std::size_t>(ti));
+                if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + laneHeight(mixer, static_cast<std::size_t>(ti)) - kClipInsetY) {
                     const auto& clips = mixer->trackAt(static_cast<std::size_t>(ti)).track->clips();
                     for (int ci = static_cast<int>(clips.size()) - 1; ci >= 0; --ci) {
                         const AudioClip& c = clips[static_cast<std::size_t>(ci)];
@@ -1091,16 +1143,15 @@ void TimelineWidget::update(
         if (std::fabs(m.x - startX) <= kLoopEdgePx || std::fabs(m.x - endX) <= kLoopEdgePx) s.trimCursor = true;
     }
     if (s.drag == Drag::None && editTracks > 0 && mixer != nullptr && pointInRect(g.lanes, m.x, m.y)) {
-        const float row = (m.y - g.lanes.y + scrollYc) / kLaneH;
-        const int ti = static_cast<int>(std::floor(row));
-        if (row >= 0.0f && static_cast<std::size_t>(ti) < editTracks &&
+        const int ti = laneAt(mixer, editTracks, m.y - g.lanes.y + scrollYc);
+        if (ti >= 0 &&
             !isTrackRemoved(mixer, static_cast<std::size_t>(ti))) {
-            const float laneTop = g.lanes.y - scrollYc + static_cast<float>(ti) * kLaneH;
+            const float laneTop = g.lanes.y - scrollYc + laneOffset(mixer, static_cast<std::size_t>(ti));
             const MixerTrack& tr = mixer->trackAt(static_cast<std::size_t>(ti));
             const auto nearEdge = [&](float x1, float x2) {
                 return x2 - x1 >= kMinTrimClipPx && (m.x - x1 < kTrimEdgePx || x2 - m.x < kTrimEdgePx);
             };
-            if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + kLaneH - kClipInsetY) {
+            if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + laneHeight(mixer, static_cast<std::size_t>(ti)) - kClipInsetY) {
                 if (tr.isMidi()) {
                     const auto& insts = tr.midi->instances();
                     for (int ci = static_cast<int>(insts.size()) - 1; ci >= 0; --ci) {   // top-most first
@@ -1237,8 +1288,8 @@ void TimelineWidget::update(
             const std::size_t frame = transport.positionFrames();
             int ti = s.selTrack;
             if (ti < 0 && pointInRect(g.lanes, m.x, m.y)) {
-                const int row = static_cast<int>(std::floor((m.y - g.lanes.y + scrollYc) / kLaneH));
-                if (row >= 0 && static_cast<std::size_t>(row) < editTracks &&
+                const int row = laneAt(mixer, editTracks, m.y - g.lanes.y + scrollYc);
+                if (row >= 0 &&
                     !isTrackRemoved(mixer, static_cast<std::size_t>(row))) {
                     ti = row;
                 }
@@ -1347,7 +1398,7 @@ void TimelineWidget::render(
 
             const std::size_t tracks = (mixer != nullptr) ? mixer->trackCount() : 0;
             const float beatPx = std::clamp(state.pxPerBeat, kMinBeatPx, kMaxBeatPx);
-            const Geo g = computeGeo(bounds, tracks, beatPx);
+            const Geo g = computeGeo(bounds, tracks, beatPx, mixer);
             const float scrollX = std::clamp(state.scrollX, 0.0f, g.maxScrollX);
             const float scrollY = std::clamp(state.scrollY, 0.0f, g.maxScrollY);
 
@@ -1440,10 +1491,11 @@ void TimelineWidget::render(
                 }
 
                 for (std::size_t i = 0; i < tracks; ++i) {
-                    const float top = originY + static_cast<float>(i) * kLaneH;
-                    if (top + kLaneH < view.y || top > view.y + view.h) continue;   // off screen
+                    const float laneH = laneHeight(mixer, i);
+                    const float top = originY + laneOffset(mixer, i);
+                    if (top + laneH < view.y || top > view.y + view.h) continue;   // off screen
 
-                    fillHairlineH(paint, originX, top + kLaneH, g.totalW, view, theme::kSoft);
+                    fillHairlineH(paint, originX, top + laneH, g.totalW, view, theme::kSoft);
                     if (isTrackRemoved(mixer, i)) continue;
 
                     if (mixer->trackAt(i).isMidi()) {
@@ -1456,7 +1508,7 @@ void TimelineWidget::render(
                             const float x2 = originX + static_cast<float>(inst.endBeat()) * beatPx;
                             if (x2 < view.x || x1 > view.x + view.w) continue;       // off screen
 
-                            const RectPx box{x1, top + kClipInsetY, x2 - x1, kLaneH - 2.0f * kClipInsetY};
+                            const RectPx box{x1, top + kClipInsetY, x2 - x1, laneH - 2.0f * kClipInsetY};
                             const RectPx header{box.x, box.y, box.w, kClipHeaderH};
                             paint.fill(box, view, theme::kPaper);
                             paint.fill(header, view, selected ? theme::kInk : trackHeaderColour(*mixer, i));
@@ -1508,7 +1560,7 @@ void TimelineWidget::render(
                             static_cast<double>(clip.timelineEndFrame()) / framesPerBeat) * beatPx;
                         if (x2 < view.x || x1 > view.x + view.w) continue;       // off screen
 
-                        const RectPx box{x1, top + kClipInsetY, x2 - x1, kLaneH - 2.0f * kClipInsetY};
+                        const RectPx box{x1, top + kClipInsetY, x2 - x1, laneH - 2.0f * kClipInsetY};
                         const RectPx header{box.x, box.y, box.w, kClipHeaderH};
                         paint.fill(box, view, theme::kPaper);
                         paint.fill(header, view, selected ? theme::kInk : trackHeaderColour(*mixer, i));
@@ -1557,10 +1609,11 @@ void TimelineWidget::render(
 
                 // A file being dragged in from the browser: a bar where it would start, on its lane.
                 if (state.dropTrack >= 0 && static_cast<std::size_t>(state.dropTrack) < tracks) {
-                    const float ly = originY + static_cast<float>(state.dropTrack) * kLaneH;
+                    const float ly = originY + laneOffset(mixer, static_cast<std::size_t>(state.dropTrack));
+                    const float lh = laneHeight(mixer, static_cast<std::size_t>(state.dropTrack));
                     const float dx = std::floor(originX + static_cast<float>(state.dropBeat * static_cast<double>(beatPx)));
-                    paint.outline(RectPx{view.x, ly, view.w, kLaneH}, view, theme::kInk);
-                    paint.fill(RectPx{dx, ly, 2.0f, kLaneH}, view, theme::kInk);
+                    paint.outline(RectPx{view.x, ly, view.w, lh}, view, theme::kInk);
+                    paint.fill(RectPx{dx, ly, 2.0f, lh}, view, theme::kInk);
                 }
 
                 const float phX = std::floor(originX + playheadPx);
@@ -1623,22 +1676,24 @@ void TimelineWidget::render(
 
             // 5. Track names, following the vertical scroll
             for (std::size_t i = 0; i < tracks; ++i) {
-                const float top = g.heads.y + static_cast<float>(i) * kLaneH - scrollY;
-                if (top + kLaneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
+                const float laneH = laneHeight(mixer, i);
+                const float top = g.heads.y + laneOffset(mixer, i) - scrollY;
+                if (top + laneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
 
-                fillHairlineH(paint, g.heads.x, top + kLaneH, kHeadW, g.heads, theme::kSoft);
+                fillHairlineH(paint, g.heads.x, top + laneH, kHeadW, g.heads, theme::kSoft);
                 if (isTrackRemoved(mixer, i)) continue;
 
                 // The selected track's header gets a light tint behind everything.
                 if (static_cast<int>(i) == state.selTrack) {
-                    paint.fill(RectPx{g.heads.x + 1.0f, top + 1.0f, kHeadW - 1.0f, kLaneH - 1.0f}, g.heads,
+                    paint.fill(RectPx{g.heads.x + 1.0f, top + 1.0f, kHeadW - 1.0f, laneH - 1.0f}, g.heads,
                                theme::kHeadSel);
                 }
 
                 constexpr float kHeadPadLeft = kHeadPadLeftC;
                 constexpr float kHeadPadRight = 8.0f;
                 const float textX = g.heads.x + kHeadPadLeft;
-                const float availW = std::max(0.0f, kHeadW - kHeadPadLeft - kHeadPadRight);
+                // The name stops short of the fold arrow.
+                const float availW = std::max(0.0f, kHeadW - kHeadPadLeft - kHeadPadRight - kFoldW);
                 const std::string fittedTrackName = fitTextCached(
                     font,
                     mixer->trackAt(i).track->name(),
@@ -1693,8 +1748,11 @@ void TimelineWidget::render(
                 {
                     const std::uint8_t col = mixer->trackAt(i).colour;
                     const ColorRgb stripe = (col > 0 && col < kTrackColourCount) ? kTrackColours[col] : theme::kGrid;
-                    paint.fill(RectPx{g.heads.x + 1.0f, top + 1.0f, 5.0f, kLaneH - 1.0f}, g.heads, stripe);
+                    paint.fill(RectPx{g.heads.x + 1.0f, top + 1.0f, 5.0f, laneH - 1.0f}, g.heads, stripe);
                 }
+
+                drawFoldArrow(paint, foldArrowRect(g.heads.x, top), g.heads, mixer->trackAt(i).collapsed, theme::kInk);
+                if (mixer->trackAt(i).collapsed) continue;   // a folded header: name and arrow only
 
                 // Bottom row: [rec] [M] [S] + stacked L/R meter.
                 const RectPx recRect  = headButtonRect(g.heads.x, top, 0);
@@ -1746,12 +1804,12 @@ TimelineWidget::DropTarget TimelineWidget::dropTargetAt(const TimelineState& sta
     DropTarget t;
     if (mixer == nullptr) return t;
     const std::size_t n = std::min(trackCount, mixer->trackCount());
-    const Geo g = computeGeo(bounds, n, state.pxPerBeat);
+    const Geo g = computeGeo(bounds, n, state.pxPerBeat, mixer);
     if (!pointInRect(g.lanes, x, y)) return t;
-    const float row = (y - g.lanes.y + state.scrollY) / kLaneH;
-    if (row < 0.0f) return t;
+    const int row = laneAt(mixer, n, y - g.lanes.y + state.scrollY);
+    if (row < 0) return t;
     const auto ti = static_cast<std::size_t>(row);
-    if (ti >= n || isTrackRemoved(mixer, ti)) return t;
+    if (isTrackRemoved(mixer, ti)) return t;
     t.valid = true;
     t.track = ti;
     t.midi = mixer->trackAt(ti).isMidi();
@@ -1806,7 +1864,7 @@ RectPx TimelineWidget::zoomSliderRect(RectPx bounds) noexcept {
 }
 
 RectPx TimelineWidget::cornerRect(RectPx bounds, std::size_t trackCount, float beatPx) noexcept {
-    return computeGeo(bounds, trackCount, beatPx).corner;
+    return computeGeo(bounds, trackCount, beatPx, nullptr).corner;   // the corner depends on the width only
 }
 
 } // namespace aura::ui

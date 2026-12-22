@@ -27,6 +27,7 @@ public:
     static constexpr float kTitleH = 22.0f;
     static constexpr float kRulerH = 24.0f;
     static constexpr float kLaneH = 54.0f;       // height of one track
+    static constexpr float kCollapsedH = 26.0f;  // height of a collapsed track: name and fold arrow only
     static constexpr float kHeadW = 156.0f;      // width of the track names column
     static constexpr float kBeatPx = 20.0f;      // width of one beat at the default zoom
     static constexpr float kMinBeatPx = 4.0f;    // zoomed all the way out

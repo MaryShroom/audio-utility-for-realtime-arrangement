@@ -152,6 +152,7 @@ MixerTrack& Mixer::duplicateTrack(std::size_t index, const std::string& nameSuff
     auto copy = std::make_unique<MixerTrack>(src.track->name() + nameSuffix);
     copy->kind = src.kind;
     copy->colour = src.colour;
+    copy->collapsed = src.collapsed;
     if (src.isMidi()) {
         copy->midi = std::make_unique<MidiTrack>(sampleRate_);
         copy->midi->setInstances(src.midi->instances());

@@ -120,6 +120,7 @@ ProjectSession captureProject(const Mixer& mixer, const MidiPatternStore& patter
         pt.mute = mt.isMuted();
         pt.solo = mt.isSolo();
         pt.colour = mt.colour;
+        pt.collapsed = mt.collapsed;
         pt.isMidi = mt.isMidi();
 
         for (const AudioClip& c : mt.track->clips()) {
@@ -238,6 +239,7 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
             mt.setMute(pt.mute);
             mt.setSolo(pt.solo);
             mt.colour = pt.colour;
+            mt.collapsed = pt.collapsed;
 
             for (std::size_t s = 0; s < pt.sends.size() && s < kMaxSendsPerTrack; ++s) {
                 const ProjectSendSlot& slot = pt.sends[s];

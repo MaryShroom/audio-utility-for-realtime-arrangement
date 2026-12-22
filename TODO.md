@@ -129,7 +129,9 @@
 - [ ] **Timeline track controls (corner under track list)**
   - [x] Add `+ Track` button and menu (Add audio track, Add MIDI track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
     - [x] `- Track` button beside `+ Track` (empty track goes at once, one with clips asks first in a menu under the button; no flash of the main menu). `+ Track` opens as its own window when menus are set to own window
-    - [ ] Collapse arrow per track and Collapse all / Expand all (needs a lane height per track; `kLaneH` is used about 33 times in `TimelineWidget.cpp`)
+    - [ ] Per-track fold arrow (built, not yet tried): lane folds to a 26 px strip, saved as `collapsed` in the project; lane heights go through `laneHeight` / `laneOffset` / `laneAt` in `TimelineWidget.cpp`
+    - [ ] Collapse all / Expand all
+    - [ ] Drag a lane's bottom edge to resize a track (the lane helpers are ready for per-track heights)
   - [x] Horizontal zoom slider above `+ Track` (log scale, double-click resets; keyboard and wheel zoom work too)
 - [ ] **Loop region**
   - [x] Drag in the ruler or on empty lane space to select a range; right-click there: Add loop / Loop on / Remove loop / Clear selection; LOOP button; drag the loop ends in the ruler
