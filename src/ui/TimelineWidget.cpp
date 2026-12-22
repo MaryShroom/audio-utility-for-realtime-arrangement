@@ -655,7 +655,11 @@ void TimelineWidget::update(
     }
 
     // A click away from the track being renamed ends the edit (the click still does its normal job).
-    if (m.leftPressed && s.renameTrack >= 0 && (headRowAt() != s.renameTrack || s.renameInMixer)) s.renameCommit = true;
+    // A name edited in a mixer strip is that mixer's: only a click in the timeline ends it here
+    // (a click in the docked mixer would otherwise end it before the mixer box saw the click).
+    if (m.leftPressed && s.renameTrack >= 0 &&
+        (s.renameInMixer ? pointInRect(bounds, m.x, m.y) : headRowAt() != s.renameTrack))
+        s.renameCommit = true;
 
     // What did the click land on?
     if (m.leftPressed) {
