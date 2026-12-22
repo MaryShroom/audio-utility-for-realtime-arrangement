@@ -20,6 +20,16 @@ void trace(const char* what, int a = 0, int b = 0) noexcept {
 
 } // namespace
 
+int OsPopupMenu::displayAt(int screenX, int screenY) noexcept {
+    const int displays = SDL_GetNumVideoDisplays();
+    for (int i = 0; i < displays; ++i) {
+        SDL_Rect full{};
+        if (SDL_GetDisplayBounds(i, &full) != 0) continue;
+        if (screenX >= full.x && screenX < full.x + full.w && screenY >= full.y && screenY < full.y + full.h) return i;
+    }
+    return -1;
+}
+
 bool OsPopupMenu::open(int screenX, int screenY) noexcept {
     close();
     if (!OsWindow::positionIsReliable()) {

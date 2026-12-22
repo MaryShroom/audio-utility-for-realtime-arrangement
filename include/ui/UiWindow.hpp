@@ -38,6 +38,9 @@ public:
     // where the window is (native Wayland).
     [[nodiscard]] bool screenPoint(float px, float py, int& screenX, int& screenY) const noexcept;
 
+    // The display most of this window is on (-1: unknown).
+    [[nodiscard]] int displayIndex() const noexcept;
+
     // Waits briefly for events when idle; returns false if quitting.
     bool pollEvents(int timeoutMs) noexcept;
     void beginFrame() noexcept;

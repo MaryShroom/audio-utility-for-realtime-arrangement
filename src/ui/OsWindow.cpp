@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <string_view>
 
 namespace aura::ui {
@@ -18,7 +19,9 @@ bool OsWindow::openPopup(int x, int y, int width, int height) noexcept {
     // No ALLOW_HIGHDPI: one drawable pixel is one screen pixel, which the popup menu relies on.
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_BORDERLESS | SDL_WINDOW_SKIP_TASKBAR | SDL_WINDOW_HIDDEN;
 #if SDL_VERSION_ATLEAST(2, 0, 9)
-    flags |= SDL_WINDOW_POPUP_MENU;
+    // Experiment: AURA_MENU_PLAIN=1 leaves the "popup menu" hint out (KWin seems to keep such a
+    // window on the display most of the main window is on, whatever position is asked for).
+    if (std::getenv("AURA_MENU_PLAIN") == nullptr) flags |= SDL_WINDOW_POPUP_MENU;
 #endif
 #if SDL_VERSION_ATLEAST(2, 0, 16)
     flags |= SDL_WINDOW_ALWAYS_ON_TOP;

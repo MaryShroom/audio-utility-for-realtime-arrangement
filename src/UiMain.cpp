@@ -619,7 +619,10 @@ int main() {
         const auto openMainMenu = [&](float x, float y) {
             int sx = 0, sy = 0;
             menuJustOpened = true;
-            if (settings.menusOwnWindow && window.screenPoint(x, y, sx, sy) && osPopup.open(sx, sy)) {
+            // KWin keeps a menu window on the display most of the main window is on, so a click on the
+            // part of the window that hangs over the other display gets the in-app menu instead.
+            if (settings.menusOwnWindow && window.screenPoint(x, y, sx, sy) &&
+                aura::ui::OsPopupMenu::displayAt(sx, sy) == window.displayIndex() && osPopup.open(sx, sy)) {
                 trackMenuInOs = true;
                 aura::ui::PopupMenu::openAt(trackMenuState, osPopup.anchorX(), osPopup.anchorY());
             } else {

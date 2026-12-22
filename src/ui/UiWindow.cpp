@@ -344,6 +344,10 @@ bool UiWindow::screenPoint(float px, float py, int& screenX, int& screenY) const
     return true;
 }
 
+int UiWindow::displayIndex() const noexcept {
+    return window_ != nullptr ? SDL_GetWindowDisplayIndex(window_) : -1;
+}
+
 void UiWindow::beginFrame() noexcept {
     if (!window_ || !glContext_) return;
     SDL_GL_MakeCurrent(window_, glContext_);

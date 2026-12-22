@@ -29,6 +29,8 @@ class OsPopupMenu {
 public:
     // Opens at a screen position (SDL global coordinates). Closes a menu that was open.
     bool open(int screenX, int screenY) noexcept;
+    // The display holding a screen point (-1: none).
+    [[nodiscard]] static int displayAt(int screenX, int screenY) noexcept;
     void close() noexcept;
     [[nodiscard]] bool isOpen() const noexcept { return wins_[0].isOpen(); }
     bool handleEvent(const SDL_Event& ev) noexcept {
