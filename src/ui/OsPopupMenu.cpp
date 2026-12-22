@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 
@@ -65,6 +66,10 @@ bool OsPopupMenu::open(int screenX, int screenY) noexcept {
     anchorY_ = static_cast<float>(std::clamp(screenY - originY_, 0, displayH_ - 1));
     shown_.fill(false);
     framesShown_ = 0;
+    // The button that opened the menu may still be down: that is not a press on the menu.
+    const std::uint32_t held = SDL_GetGlobalMouseState(nullptr, nullptr);
+    prevLeft_ = (held & SDL_BUTTON_LMASK) != 0;
+    prevRight_ = (held & SDL_BUTTON_RMASK) != 0;
     return true;
 }
 
@@ -99,7 +104,19 @@ MouseInputState OsPopupMenu::mouse(const MouseInputState& keys) noexcept {
     }
     int gx = 0;
     int gy = 0;
-    SDL_GetGlobalMouseState(&gx, &gy);
+    const std::uint32_t buttons = SDL_GetGlobalMouseState(&gx, &gy);
+    // Presses also come from the pointer's own state, not only from window events. Under an X11 pointer
+    // grab the events can arrive at the main window instead of the menu window, and then the menu would
+    // never see its clicks. A press a window already reported is not counted twice.
+    const bool left = (buttons & SDL_BUTTON_LMASK) != 0;
+    const bool right = (buttons & SDL_BUTTON_RMASK) != 0;
+    if (m.leftPressed) prevLeft_ = true;
+    if (m.rightPressed) prevRight_ = true;
+    if (left && !prevLeft_) m.leftPressed = true;
+    if (right && !prevRight_) m.rightPressed = true;
+    m.leftDown = m.leftDown || left;
+    prevLeft_ = left || m.leftPressed;
+    prevRight_ = right || m.rightPressed;
     m.x = static_cast<float>(gx - originX_);
     m.y = static_cast<float>(gy - originY_);
     m.menuUp = keys.menuUp;

@@ -91,6 +91,9 @@ private:
     float anchorX_{0.0f};
     float anchorY_{0.0f};
     int framesShown_{0};   // for the one position check
+    // Left / right button as of the last mouse() call, to tell a new press from one held down.
+    bool prevLeft_{false};
+    bool prevRight_{false};
 };
 
 } // namespace aura::ui

@@ -841,13 +841,22 @@ int main() {
         }
         // In its own window the menu works in display coordinates, with that window's mouse.
         // A click on another window (the pointer grab can fail, e.g. under XWayland) closes the menu.
-        if (trackMenuInOs && osPopup.isOpen() &&
-            !menuJustOpened &&
+        // The menu's mouse is read once per frame (it tracks which presses are new). A press that lands
+        // on the menu itself is a click on the menu, whichever window the event was sent to.
+        const bool osMenuOpen = trackMenuInOs && osPopup.isOpen();
+        const aura::ui::MouseInputState popupMouse = osMenuOpen ? osPopup.mouse(rawMouse) : aura::ui::MouseInputState{};
+        if (osMenuOpen && !menuJustOpened &&
             (rawMouse.leftPressed || rawMouse.rightPressed || detachedMixer.pressedLastFrame() || rollWindowPressed)) {
-            aura::ui::PopupMenu::close(trackMenuState);
+            bool onMenu = false;
+            const aura::ui::PopupMenu::Layout menuLayout = aura::ui::PopupMenu::computeLayout(
+                trackMenuState, aura::ui::PopupMenu::anchorFor(trackMenuState, aura::ui::TimelineWidget::addButtonRect(layout.timeline)),
+                trackMenuItems, osPopup.displayW(), osPopup.displayH(), renderer.font());
+            for (int d = 0; d < menuLayout.depth; ++d) {
+                onMenu = onMenu || aura::ui::pointInRect(menuLayout.panel[static_cast<std::size_t>(d)], popupMouse.x, popupMouse.y);
+            }
+            if (!onMenu) aura::ui::PopupMenu::close(trackMenuState);
         }
         const bool menuInOs = trackMenuInOs && osPopup.isOpen();
-        const aura::ui::MouseInputState popupMouse = menuInOs ? osPopup.mouse(rawMouse) : aura::ui::MouseInputState{};
         int trackChoice = aura::ui::PopupMenu::update(
             trackMenuState, menuInOs ? popupMouse : mouse,
             aura::ui::TimelineWidget::addButtonRect(layout.timeline),
