@@ -36,7 +36,8 @@ namespace aura::ui {
         inline ColorRgb kGrid;     // grid lines, hover fill
         inline ColorRgb kPaper;    // surfaces
         inline ColorRgb kShade;    // secondary text
-        inline ColorRgb kLoud;     // the accent (record, playhead, warnings)
+        inline ColorRgb kLoud;     // the accent (record, warnings)
+        inline ColorRgb kPlayhead; // the timeline playhead: amber-orange
         inline ColorRgb kSelTint;  // selected range
         inline ColorRgb kLoopTint; // loop on
         inline ColorRgb kBar;      // transport bar background
@@ -86,6 +87,7 @@ namespace aura::ui {
                 kShade = dark ? rgb(150, 156, 166) : rgb(120, 160, 210);
                 kLoud  = dark ? rgb(235, 95, 80)   : rgb(255, 214, 90);
                 // Everything else is a blend of the six, so a new theme needs only the six.
+                kPlayhead  = dark ? rgb(255, 150, 50) : rgb(255, 150, 40);
                 kSelTint   = mix(kPaper, kGrid, 0.55f);
                 kLoopTint  = mix(kPaper, kGrid, 0.85f);
                 kBar       = mix(kPaper, kGrid, 0.25f);
@@ -113,6 +115,7 @@ namespace aura::ui {
             kPaper = rgb(248, 248, 246);
             kShade = rgb(120, 120, 118);
             kLoud  = rgb(190, 60, 50);
+            kPlayhead  = rgb(230, 120, 30);
             kSelTint   = rgb(232, 232, 227);
             kLoopTint  = rgb(217, 217, 209);
             kBar       = {0.97f, 0.97f, 0.96f};

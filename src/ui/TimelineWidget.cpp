@@ -1626,7 +1626,7 @@ void TimelineWidget::render(
                 }
 
                 const float phX = std::floor(originX + playheadPx);
-                paint.fill(RectPx{phX, originY, 2.0f, g.totalH}, view, theme::kInk);
+                paint.fill(RectPx{phX, originY, 1.0f, g.totalH}, view, theme::kPlayhead);   // 1 px, on a whole pixel
             }
 
             // 3. Scrollbars (the vertical one is always there)
@@ -1674,11 +1674,13 @@ void TimelineWidget::render(
                     words.text(number, x + 5.0f, ruler.y + 5.0f, ruler, theme::kInk);
                 }
 
-                // Little downward triangle, drawn as 12 rows that get narrower
-                const float centerX = std::floor(ruler.x + playheadPx - scrollX) + 1.0f;
+                // Little downward triangle on the playhead's pixel: 12 rows, two rows per width, odd widths
+                // (13 down to 3) so it stays centred on the 1 px line and every edge is on a whole pixel.
+                const float lineX = std::floor(ruler.x + playheadPx - scrollX);
                 for (int row = 0; row < 12; ++row) {
-                    const float w = 12.0f - static_cast<float>(row);
-                    paint.fill(RectPx{centerX - w * 0.5f, ruler.y + 12.0f + static_cast<float>(row), w, 1.0f}, ruler, theme::kInk);
+                    const float half = static_cast<float>(6 - row / 2);
+                    paint.fill(RectPx{lineX - half, ruler.y + 12.0f + static_cast<float>(row), 2.0f * half + 1.0f, 1.0f},
+                               ruler, theme::kPlayhead);
                 }
             }
             fillHairlineH(paint, bounds.x, bounds.y + kTitleH + kRulerH, bounds.w, bounds, theme::kInk);
