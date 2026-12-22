@@ -16,7 +16,7 @@ constexpr float kToggleBtnW = 20.0f;
 constexpr float kIconPx = 16.0f;   // the icons are baked at this size: draw them 1:1
 constexpr float kRightPad = 4.0f;
 constexpr float kLeftPad = 6.0f;
-constexpr ColorRgb kHeaderIdle{0.86f, 0.86f, 0.85f};
+const ColorRgb& kHeaderIdle = theme::kHeaderIdle;
 
 bool toggleFits(RectPx panel) noexcept {
     return panel.w >= (kToggleBtnW + 2.0f * kRightPad);

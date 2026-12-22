@@ -204,7 +204,7 @@ void UiRenderer::render(
     const int h = std::max(1, window.drawableHeight());
 
     // Match UiMain.cpp's light warm-gray canvas background.
-    glClearColor(0.96f, 0.96f, 0.95f, 1.0f);
+    glClearColor(theme::kClear.r, theme::kClear.g, theme::kClear.b, 1.0f);
 
     glViewport(0, 0, w, h);
     glClear(GL_COLOR_BUFFER_BIT);

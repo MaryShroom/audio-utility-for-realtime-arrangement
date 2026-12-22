@@ -52,6 +52,7 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         take("snap", 0, 2, out.snapIndex);
         take("timeline_zoom", 4, 160, out.timelineZoom);
         take("timeline_snap", 0, 4, out.timelineSnap);
+        take("theme", 0, 2, out.theme);
         const auto takeFlag = [&](const char* name, bool& dst) {
             if (key == name && (value == 0 || value == 1)) dst = (value == 1);
         };
@@ -95,7 +96,8 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "timeline_zoom=" << timelineZoom << '\n'
         << "timeline_snap=" << timelineSnap << '\n'
         << "timeline_follow=" << (timelineFollow ? 1 : 0) << '\n'
-        << "menus_own_window=" << (menusOwnWindow ? 1 : 0) << '\n';
+        << "menus_own_window=" << (menusOwnWindow ? 1 : 0) << '\n'
+        << "theme=" << theme << '\n';
     for (int i = 0; i < kFloatSlots; ++i) {
         const std::string base = std::string("float_") + kFloatNames[i];
         const FloatPlace& f = floats[i];

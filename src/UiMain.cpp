@@ -271,6 +271,7 @@ int main() {
 
     const auto settingsPath = aura::ui::AppSettings::defaultPath();
     aura::ui::AppSettings settings = aura::ui::AppSettings::load(settingsPath);
+    aura::ui::theme::setTheme(static_cast<aura::ui::theme::ThemeId>(settings.theme));
     aura::ui::SettingsDropdownState settingsState;
     bool settingsHoldsMouse = false;   // the click that closed the dropdown is still held down
     aura::ui::PopupMenuState trackMenuState;
@@ -622,6 +623,7 @@ int main() {
         if (aura::ui::SettingsDropdown::update(settingsState, rawMouse, transportButtons.settings,
                                                std::max(1, window.drawableWidth()), settings)) {
             window.setTargetFps(static_cast<std::uint32_t>(settings.maxFps));
+            aura::ui::theme::setTheme(static_cast<aura::ui::theme::ThemeId>(settings.theme));
             if (!settings.save(settingsPath)) {
                 std::cerr << "Could not save settings to " << settingsPath << '\n';
                 toastState.push("Could not save the settings.", aura::ui::ToastLevel::Warning);

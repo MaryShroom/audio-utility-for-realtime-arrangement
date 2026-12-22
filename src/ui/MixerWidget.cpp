@@ -21,9 +21,9 @@ namespace {
 constexpr float kMaxMasterGain = 1.5f;
 constexpr float kScrollbarH = 10.0f;
 constexpr float kScrollbarPad = 2.0f;
-constexpr ColorRgb kScrollTrack{0.98f, 0.98f, 0.98f};
-constexpr ColorRgb kScrollGrab{0.75f, 0.75f, 0.75f};
-constexpr ColorRgb kScrollGrabActive{0.49f, 0.49f, 0.49f};
+const ColorRgb& kScrollTrack = theme::kScrollTrack;
+const ColorRgb& kScrollGrab = theme::kScrollGrab;
+const ColorRgb& kScrollGrabActive = theme::kScrollGrabActive;
 constexpr float kMinThumbW = 24.0f;
 
 float sanitizePeak(float v) noexcept {

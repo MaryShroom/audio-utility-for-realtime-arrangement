@@ -21,12 +21,12 @@ constexpr float kSb = PianoRollWidget::kScrollbarSize;
 constexpr int kMaxBeats = PianoRollWidget::kMaxBeats;
 constexpr float kTotalH = 128.0f * kRowH;
 
-constexpr ColorRgb kScrollTrack{0.98f, 0.98f, 0.98f};
-constexpr ColorRgb kScrollGrab{0.75f, 0.75f, 0.75f};
-constexpr ColorRgb kScrollGrabActive{0.49f, 0.49f, 0.49f};
-constexpr ColorRgb kBlackRow{0.925f, 0.925f, 0.918f};
-constexpr ColorRgb kSubLine{0.915f, 0.915f, 0.91f};
-constexpr ColorRgb kOutsideClip{0.875f, 0.875f, 0.868f};   // grid outside the open clip
+const ColorRgb& kScrollTrack = theme::kScrollTrack;
+const ColorRgb& kScrollGrab = theme::kScrollGrab;
+const ColorRgb& kScrollGrabActive = theme::kScrollGrabActive;
+const ColorRgb& kBlackRow = theme::kBlackRow;
+const ColorRgb& kSubLine = theme::kSubLine;
+const ColorRgb& kOutsideClip = theme::kOutsideClip;   // grid outside the open clip
 
 // ---- Geometry shared by update() and render() ----
 

@@ -22,6 +22,7 @@ struct AppSettings {
     int timelineSnap{4};  // timeline snap: 0 = off, 1 = bar, 2 = 1/4, 3 = 1/8, 4 = 1/16
     bool timelineFollow{false};   // scroll along with the playhead
     bool menusOwnWindow{false};   // right-click menus open as their own borderless window
+    int theme{0};                 // 0 = Paper, 1 = Dark, 2 = Blueprint
 
     // Floating panels: whether each one is out of its dock, and where it sits (pixels, w == 0: not
     // placed yet). The window keeps a restored panel inside the window.

@@ -37,6 +37,13 @@ SettingsDropdown::Geometry SettingsDropdown::computeGeometry(RectPx button, int 
         g.idle[i] = RectPx{innerX + static_cast<float>(i) * (btnW + kBtnGap), y, btnW, kBtnH};
     }
     y += kBtnH + 8.0f;
+    g.themeLabel = RectPx{innerX, y, innerW, kLabelH};
+    y += kLabelH;
+    const float themeW = (innerW - 2.0f * kBtnGap) / 3.0f;
+    for (std::size_t i = 0; i < g.theme.size(); ++i) {
+        g.theme[i] = RectPx{innerX + static_cast<float>(i) * (themeW + kBtnGap), y, themeW, kBtnH};
+    }
+    y += kBtnH + 8.0f;
     g.menuButton = RectPx{innerX, y, innerW, kBtnH};
     y += kBtnH + 6.0f;
     g.note = RectPx{innerX, y, innerW, 14.0f};
@@ -85,6 +92,12 @@ bool SettingsDropdown::update(SettingsDropdownState& state, const MouseInputStat
             changed = true;
         }
     }
+    for (std::size_t i = 0; i < g.theme.size(); ++i) {
+        if (pointInRect(g.theme[i], mouse.x, mouse.y) && settings.theme != static_cast<int>(i)) {
+            settings.theme = static_cast<int>(i);
+            changed = true;
+        }
+    }
     if (pointInRect(g.menuButton, mouse.x, mouse.y)) {
         settings.menusOwnWindow = !settings.menusOwnWindow;
         changed = true;
@@ -128,6 +141,17 @@ void SettingsDropdown::render(QuadBatch& batch, const AppSettings& settings, con
     text.text("Idle wait (ms)", g.idleLabel.x, g.idleLabel.y, screen, theme::kInk);
     for (std::size_t i = 0; i < g.idle.size(); ++i) {
         choice(g.idle[i], kIdleChoices[i], settings.idleWaitMs == kIdleChoices[i]);
+    }
+
+    text.text("Theme", g.themeLabel.x, g.themeLabel.y, screen, theme::kInk);
+    for (std::size_t i = 0; i < g.theme.size(); ++i) {
+        const bool selected = settings.theme == static_cast<int>(i);
+        ColorRgb fill = selected ? theme::kInk : theme::kPaper;
+        if (!selected && pointInRect(g.theme[i], mouse.x, mouse.y)) fill = theme::kGrid;
+        paint.fill(g.theme[i], screen, fill);
+        paint.outline(g.theme[i], screen, theme::kInk);
+        text.centred(theme::themeName(static_cast<theme::ThemeId>(i)), g.theme[i], screen,
+                     selected ? theme::kPaper : theme::kInk);
     }
 
     {

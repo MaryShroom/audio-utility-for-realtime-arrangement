@@ -1,4 +1,5 @@
 #include "ui/UiWindow.hpp"
+#include "ui/AuraTheme.hpp"
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_opengl.h>
@@ -352,7 +353,7 @@ void UiWindow::beginFrame() noexcept {
     if (!window_ || !glContext_) return;
     SDL_GL_MakeCurrent(window_, glContext_);
     glViewport(0, 0, drawableWidth_, drawableHeight_);
-    glClearColor(0.10f, 0.11f, 0.13f, 1.0f);
+    glClearColor(theme::kClear.r, theme::kClear.g, theme::kClear.b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 }
 

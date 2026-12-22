@@ -34,9 +34,9 @@
 namespace aura::ui {
 namespace {
 
-constexpr ColorRgb kScrollTrack{0.98f, 0.98f, 0.98f};
-constexpr ColorRgb kScrollGrab{0.75f, 0.75f, 0.75f};
-constexpr ColorRgb kScrollGrabActive{0.49f, 0.49f, 0.49f};
+const ColorRgb& kScrollTrack = theme::kScrollTrack;
+const ColorRgb& kScrollGrab = theme::kScrollGrab;
+const ColorRgb& kScrollGrabActive = theme::kScrollGrabActive;
 
 constexpr float kClipInsetY = 2.0f;     // gap between a clip and its lane edges
 constexpr float kClipHeaderH = 12.0f;   // title bar at the top of a clip
@@ -1632,7 +1632,7 @@ void TimelineWidget::render(
                 // The selected track's header gets a light tint behind everything.
                 if (static_cast<int>(i) == state.selTrack) {
                     paint.fill(RectPx{g.heads.x + 1.0f, top + 1.0f, kHeadW - 1.0f, kLaneH - 1.0f}, g.heads,
-                               ColorRgb{233.0f / 255.0f, 233.0f / 255.0f, 230.0f / 255.0f});
+                               theme::kHeadSel);
                 }
 
                 constexpr float kHeadPadLeft = kHeadPadLeftC;

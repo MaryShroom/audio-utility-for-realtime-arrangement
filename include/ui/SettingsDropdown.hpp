@@ -29,6 +29,8 @@ public:
         std::array<RectPx, 4> fps{};
         RectPx idleLabel{};
         std::array<RectPx, 4> idle{};
+        RectPx themeLabel{};
+        std::array<RectPx, 3> theme{};   // Paper / Dark / Blueprint
         RectPx menuButton{};   // "Menus: in window / own window"
         RectPx note{};
     };

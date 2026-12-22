@@ -95,7 +95,7 @@ void TransportIndicator::render(
     if (innerW <= 0.0f || innerH <= 0.0f) return;
 
     // AuraUi-inspired light-paper top bar background
-    addRectPx(batch, bounds, viewportW, viewportH, 0.97f, 0.97f, 0.96f);
+    addRectPx(batch, bounds, viewportW, viewportH, theme::kBar.r, theme::kBar.g, theme::kBar.b);
 
     auto mix = [](ColorRgb a, ColorRgb b, float t) noexcept {
         return ColorRgb{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
