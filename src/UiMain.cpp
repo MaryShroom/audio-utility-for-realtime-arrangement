@@ -1687,6 +1687,14 @@ int main() {
             const bool commitAsked = mixerState.renameCommit || detachedMixer.takeRenameCommit();
             mixerState.renameCommit = false;
             if (commitAsked && timelineState.renameInMixer) timelineState.renameCommit = true;
+
+            // A click anywhere else in the main window (transport bar, side panels, panel tabs ...) ends
+            // a mixer-strip edit too. Not on the box itself, and not on the click that is starting an edit.
+            if (timelineState.renameInMixer && timelineState.renameTrack >= 0 &&
+                timelineState.renameRequest < 0 &&
+                rawMouse.leftPressed && !mixerState.renamePress &&
+                !detachedMixer.mixerState().renamePress)
+                timelineState.renameCommit = true;
         }
         if (rollWindow.isOpen()) {
             // The window's own mouse, plus the editing keys when this window has the keyboard focus
