@@ -13,17 +13,8 @@ namespace aura::ui {
 
     namespace theme {
 
-        // Layout metrics ported from AuraUi.cpp (pixels).
-        inline constexpr float kPad          = 6.0f;
-        inline constexpr float kTopBarH      = 48.0f;
-        inline constexpr float kTrackHeadW   = 156.0f;
-        inline constexpr float kTitleH       = 22.0f;
-        inline constexpr float kRulerH       = 24.0f;
-        inline constexpr float kLaneH        = 54.0f;
-        inline constexpr float kBeatPx       = 20.0f;
-        inline constexpr int   kBeats        = 128;
-        inline constexpr float kStripW       = 104.0f;
-        inline constexpr float kMasterW      = 96.0f;
+        // Layout numbers live next to the widgets that use them (TimelineWidget, MixerWidget, ...).
+        // This header is colours only.
 
         // ---- Colours ---------------------------------------------------------------------------
         // Runtime values: setTheme() rewrites them all, so every widget that reads theme::kInk and
