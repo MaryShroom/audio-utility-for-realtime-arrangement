@@ -16,6 +16,9 @@ struct TransportButtonRects {
     // Opens the settings dropdown; sits just left of the view toggles.
     RectPx settings{};
 
+    // Next theme; just left of the settings button. Empty when the bar has no room for it.
+    RectPx theme{};
+
     // View toggles at the right end of the bar: left panel, bottom panel, right panel.
     // Empty when the bar is too narrow for them.
     RectPx viewLeft{};

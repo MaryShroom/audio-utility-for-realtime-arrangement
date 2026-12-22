@@ -309,7 +309,9 @@ void UiRenderer::render(
     x += 122.0f;
 
     // Meters stop short of the settings button and view toggles when the bar has them.
-    const float right = (buttons.settings.w > 0.0f)
+    const float right = (buttons.theme.w > 0.0f)
+                      ? (buttons.theme.x - 8.0f)
+                      : (buttons.settings.w > 0.0f)
                       ? (buttons.settings.x - 8.0f)
                       : (layout.transport.x + layout.transport.w - 10.0f);
     const float left = std::max(x, right - 170.0f);

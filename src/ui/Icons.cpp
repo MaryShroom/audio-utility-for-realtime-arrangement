@@ -267,6 +267,44 @@ namespace aura::ui {
         strokePx(batch, w2, tip, thick, 0.0f, ext, clip, viewportW, viewportH, style);
     }
 
+    void drawThemeIcon(
+        QuadBatch& batch, RectPx slot, int viewportW, int viewportH, IconStyle style
+    ) noexcept {
+        if (!isValidSlot(slot, viewportW, viewportH)) return;
+
+        constexpr int kSize = 12;   // the disc is 12 x 12 px
+        const float x = std::round(slot.x + (slot.w - static_cast<float>(kSize)) * 0.5f);
+        const float y = std::round(slot.y + (slot.h - static_cast<float>(kSize)) * 0.5f);
+        const float r = static_cast<float>(kSize) * 0.5f;
+
+        for (int row = 0; row < kSize; ++row) {
+            // Half the width of the circle at this row's middle.
+            const float dy = static_cast<float>(row) + 0.5f - r;
+            const float half = std::sqrt(std::max(0.0f, r * r - dy * dy));
+            const float left = std::round(r - half);
+            const float right = std::round(r + half);
+            if (right - left < 1.0f) continue;
+            const float rowY = y + static_cast<float>(row);
+            // Outline: the two ends of the row (the whole row at the top and bottom).
+            const bool cap = (row == 0 || row == kSize - 1);
+            if (cap) {
+                addRectPx(batch, RectPx{x + left, rowY, right - left, 1.0f}, viewportW, viewportH,
+                          style.r, style.g, style.b);
+            } else {
+                addRectPx(batch, RectPx{x + left, rowY, 1.0f, 1.0f}, viewportW, viewportH,
+                          style.r, style.g, style.b);
+                addRectPx(batch, RectPx{x + right - 1.0f, rowY, 1.0f, 1.0f}, viewportW, viewportH,
+                          style.r, style.g, style.b);
+                // Right half filled.
+                const float mid = std::round(r);
+                if (right - 1.0f > mid) {
+                    addRectPx(batch, RectPx{x + mid, rowY, right - 1.0f - mid, 1.0f}, viewportW, viewportH,
+                              style.r, style.g, style.b);
+                }
+            }
+        }
+    }
+
     void drawSettingsIcon(
         QuadBatch& batch, RectPx slot, int viewportW, int viewportH, IconStyle style
     ) noexcept {

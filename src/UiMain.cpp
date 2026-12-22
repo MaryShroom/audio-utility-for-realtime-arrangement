@@ -629,6 +629,17 @@ int main() {
                 toastState.push("Could not save the settings.", aura::ui::ToastLevel::Warning);
             }
         }
+        // The theme button: one click, next theme. A click that only closed the dropdown does not count.
+        if (rawMouse.leftPressed && !settingsWasOpen && !settingsState.open &&
+            transportButtons.theme.w > 0.0f &&
+            aura::ui::pointInRect(transportButtons.theme, rawMouse.x, rawMouse.y)) {
+            settings.theme = (settings.theme + 1) % aura::ui::theme::kThemeCount;
+            aura::ui::theme::setTheme(static_cast<aura::ui::theme::ThemeId>(settings.theme));
+            if (!settings.save(settingsPath)) {
+                std::cerr << "Could not save settings to " << settingsPath << '\n';
+                toastState.push("Could not save the settings.", aura::ui::ToastLevel::Warning);
+            }
+        }
         const bool blockInput = settingsWasOpen || settingsState.open ||
             (settingsHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
         settingsHoldsMouse = blockInput && rawMouse.leftDown;
@@ -773,6 +784,14 @@ int main() {
         if (!haveSelTrack) trackMenuConfirm = false;
         MenuItemArray menuItems{};
         std::size_t menuCount = 0;
+        // The question before removing a track that has clips. Also used by the "- Track" button below,
+        // which opens the menu after this list was built (else one frame of the main list shows first).
+        const auto fillConfirmItems = [&]() {
+            menuItems[0] = {"Can't be undone", false};
+            menuItems[1] = {"Remove track", true, false, false, {}, false, kRemoveConfirm};
+            menuItems[2] = {"Cancel", true, false, false, {}, false, kRemoveCancel};
+            menuCount = 3;
+        };
         if (trackMenuRoll) {
             bool anySel = false;
             if (rollMenuPattern != nullptr) {
@@ -794,10 +813,7 @@ int main() {
             menuItems[3] = {"Clear selection", ts.hasSel, false, false, {}, true, kClearSel};
             menuCount = 4;
         } else if (trackMenuConfirm) {
-            menuItems[0] = {"Can't be undone", false};
-            menuItems[1] = {"Remove track", true, false, false, {}, false, kRemoveConfirm};
-            menuItems[2] = {"Cancel", true, false, false, {}, false, kRemoveCancel};
-            menuCount = 3;
+            fillConfirmItems();
         } else {
             menuItems[kAddAudio] = {"Add audio track", !trackMenuFull};
             menuItems[kAddMidi] = {"Add MIDI track", !trackMenuFull};
@@ -808,7 +824,7 @@ int main() {
             menuItems[kRemove] = {"Remove track", haveSelTrack, false, false, {}, true};
             menuCount = 6;
         }
-        const std::span<const aura::ui::PopupMenuItem> trackMenuItems(menuItems.data(), menuCount);
+        std::span<const aura::ui::PopupMenuItem> trackMenuItems(menuItems.data(), menuCount);
         const bool trackMenuWasOpen = trackMenuState.open;
         const bool trackMenuWasAtCursor = trackMenuState.atCursor;
         // "+ Track" with the setting on: the menu hangs under the button as a window of its own. (Without it,
@@ -922,6 +938,8 @@ int main() {
                 trackMenuConfirm = true;
                 trackMenuState.open = true;
                 trackMenuState.atCursor = trackMenuWasAtCursor;
+                fillConfirmItems();
+                trackMenuItems = std::span<const aura::ui::PopupMenuItem>(menuItems.data(), menuCount);
             } else {
                 removeNow = true;
             }
@@ -978,6 +996,8 @@ int main() {
                     trackMenuFromMixer = false;
                     openMainMenu(rb.x, rb.y + rb.h);
                     trackMenuConfirm = true;
+                    fillConfirmItems();   // this frame is drawn with the question, not the main list
+                    trackMenuItems = std::span<const aura::ui::PopupMenuItem>(menuItems.data(), menuCount);
                 } else {
                     removeNow = true;
                 }

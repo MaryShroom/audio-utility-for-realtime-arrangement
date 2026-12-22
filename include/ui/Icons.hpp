@@ -39,6 +39,10 @@ namespace aura::ui {
     void drawChevronIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                          ChevronDir dir, IconStyle style = {}) noexcept;
 
+    // A circle with its right half filled ("light / dark"), for the theme button.
+    void drawThemeIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                       IconStyle style = {}) noexcept;
+
     // Three little sliders, for the settings button.
     void drawSettingsIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                           IconStyle style = {}) noexcept;

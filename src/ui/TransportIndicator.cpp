@@ -37,6 +37,7 @@ TransportButtonRects TransportIndicator::computeButtonRects(
     constexpr float kViewMargin = 10.0f;
     constexpr float kSettingsGap = 7.0f;   // sets the settings button apart from the toggles
     constexpr float kMinBarW = 520.0f;
+    constexpr float kMinBarWTheme = 560.0f;   // the theme button goes first on a narrow bar
 
     float rightLimit = innerX + innerW;
     if (bounds.w >= kMinBarW && bounds.h >= kRowH + 4.0f) {
@@ -50,6 +51,11 @@ TransportButtonRects TransportIndicator::computeButtonRects(
             out.viewBottom = RectPx{startX + (kViewW + kViewGap), viewY, kViewW, kRowH};
             out.viewRight = RectPx{startX + 2.0f * (kViewW + kViewGap), viewY, kViewW, kRowH};
             rightLimit = std::min(rightLimit, out.settings.x - kSettingsGap);
+            const RectPx themeRect{out.settings.x - kViewGap - kViewW, viewY, kViewW, kRowH};
+            if (bounds.w >= kMinBarWTheme && themeRect.x > innerX + 4.0f) {
+                out.theme = themeRect;
+                rightLimit = std::min(rightLimit, out.theme.x - kSettingsGap);
+            }
         }
     }
 
@@ -136,6 +142,9 @@ void TransportIndicator::render(
 
     drawSettingsIcon(batch, buttons.settings, viewportW, viewportH,
                      drawButton(buttons.settings, settingsOpen, theme::kPaper));
+
+    drawThemeIcon(batch, buttons.theme, viewportW, viewportH,
+                  drawButton(buttons.theme, false, theme::kPaper));
 
     drawPanelToggleIcon(batch, buttons.viewLeft, viewportW, viewportH, PanelEdge::Left, views.left,
                         drawButton(buttons.viewLeft, false, theme::kPaper));
