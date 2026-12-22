@@ -946,6 +946,24 @@ int main() {
             }
         }
 
+        // The "- Track" button: the same as "Remove track" in the menu (an empty track goes at once,
+        // one with clips asks first, in a menu under the button).
+        if (timelineState.removeRequest) {
+            timelineState.removeRequest = false;
+            if (haveSelTrack && !trackMenuState.open && !settingsState.open) {
+                if (selTrackHasClips) {
+                    const aura::ui::RectPx rb = aura::ui::TimelineWidget::removeButtonRect(layout.timeline);
+                    trackMenuRegion = false;
+                    trackMenuRoll = false;
+                    trackMenuFromMixer = false;
+                    openMainMenu(rb.x, rb.y + rb.h);
+                    trackMenuConfirm = true;
+                } else {
+                    removeNow = true;
+                }
+            }
+        }
+
         if (removeNow && haveSelTrack) {
             // Removing only flags the track. Its memory is freed when the audio thread is stopped,
             // so: flag it, stop the engine (that frees it and closes the gap), start it again.

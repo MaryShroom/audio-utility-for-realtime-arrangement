@@ -365,6 +365,13 @@ void UiRenderer::render(
         quadBatch_.begin();
         PopupMenu::renderButton(quadBatch_, trackMenuState, mouse, smallFontAtlas_, glyphScratch_,
                                 "+ Track", trackButton, w, h);
+        // "- Track": for the selected track, so it is grey while none is selected.
+        const RectPx removeButton = TimelineWidget::removeButtonRect(layout.timeline);
+        const bool canRemove = timeline != nullptr && mixer != nullptr && timeline->selTrack >= 0 &&
+            static_cast<std::size_t>(timeline->selTrack) < mixer->trackCount() &&
+            !mixer->trackAt(static_cast<std::size_t>(timeline->selTrack)).isRemoved();
+        PopupMenu::renderButton(quadBatch_, kClosedMenu, mouse, smallFontAtlas_, glyphScratch_,
+                                "- Track", removeButton, w, h, canRemove);
         quadBatch_.flush();
     }
 

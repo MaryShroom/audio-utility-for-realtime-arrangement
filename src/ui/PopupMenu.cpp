@@ -263,7 +263,8 @@ int PopupMenu::update(PopupMenuState& state, const MouseInputState& mouse, RectP
 
 void PopupMenu::renderButton(QuadBatch& batch, const PopupMenuState& state, const MouseInputState& mouse,
                              const FontAtlas& font, std::vector<GlyphQuadPx>& scratch,
-                             const char* label, RectPx anchor, int viewportW, int viewportH) noexcept {
+                             const char* label, RectPx anchor, int viewportW, int viewportH,
+                             bool enabled) noexcept {
     if (anchor.w <= 0.0f || anchor.h <= 0.0f) return;
     const paintkit::Painter paint{batch, viewportW, viewportH};
     const paintkit::TextPainter text{paint, font, scratch};
@@ -271,10 +272,10 @@ void PopupMenu::renderButton(QuadBatch& batch, const PopupMenuState& state, cons
 
     const bool lit = state.open && !state.atCursor;   // not while a right-click menu is open
     ColorRgb fill = lit ? theme::kInk : theme::kPaper;
-    if (!lit && pointInRect(anchor, mouse.x, mouse.y)) fill = theme::kGrid;
+    if (!lit && enabled && pointInRect(anchor, mouse.x, mouse.y)) fill = theme::kGrid;
     paint.fill(anchor, screen, fill);
-    paint.outline(anchor, screen, theme::kInk);
-    text.centred(label, anchor, screen, lit ? theme::kPaper : theme::kInk);
+    paint.outline(anchor, screen, enabled ? theme::kInk : theme::kSoft);
+    text.centred(label, anchor, screen, !enabled ? theme::kSoft : lit ? theme::kPaper : theme::kInk);
 }
 
 void PopupMenu::render(QuadBatch& batch, const PopupMenuState& state, const MouseInputState& /*mouse*/,

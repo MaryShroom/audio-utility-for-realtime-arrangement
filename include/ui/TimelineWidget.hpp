@@ -33,6 +33,7 @@ public:
     static constexpr float kMaxBeatPx = 160.0f;  // zoomed all the way in
     static constexpr float kZoomStep = 1.25f;    // one key press
     static constexpr int   kBeats = 128;           // length of the timeline
+    static constexpr float kButtonGap = 4.0f;    // between "+ Track" and "- Track"
     static constexpr float kScrollbarSize = 13.0f;
     static constexpr float kWheelStepX = 60.0f;
     static constexpr float kWheelStepY = 54.0f;
@@ -40,6 +41,10 @@ public:
     // Where the "+ Track" button goes: the empty cell left of the ruler, above the first track name.
     // Always there (empty only if the timeline is too small to hold it).
     [[nodiscard]] static RectPx addButtonRect(RectPx bounds) noexcept;
+
+    // "- Track", next to "+ Track" (right half of the same cell). Empty when the cell is empty.
+    // A click sets TimelineState::removeRequest; UiMain removes the selected track (asking first when it has clips).
+    [[nodiscard]] static RectPx removeButtonRect(RectPx bounds) noexcept;
 
     // The zoom slider: the empty cell above "+ Track", left of the title. Empty if the timeline is too small.
     [[nodiscard]] static RectPx zoomSliderRect(RectPx bounds) noexcept;

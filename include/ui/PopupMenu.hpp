@@ -88,7 +88,8 @@ public:
     // The anchor drawn as a button (inverted while the menu is open).
     static void renderButton(QuadBatch& batch, const PopupMenuState& state, const MouseInputState& mouse,
                              const FontAtlas& font, std::vector<GlyphQuadPx>& scratch,
-                             const char* label, RectPx anchor, int viewportW, int viewportH) noexcept;
+                             const char* label, RectPx anchor, int viewportW, int viewportH,
+                             bool enabled = true) noexcept;   // disabled: light text, no hover
 
     // Needs batch.begin() beforehand.
     static void render(QuadBatch& batch, const PopupMenuState& state, const MouseInputState& mouse,

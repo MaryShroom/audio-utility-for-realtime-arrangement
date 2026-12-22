@@ -661,6 +661,12 @@ void TimelineWidget::update(
         (s.renameInMixer ? pointInRect(bounds, m.x, m.y) : headRowAt() != s.renameTrack))
         s.renameCommit = true;
 
+    // "- Track": UiMain removes the selected track.
+    if (m.leftPressed && s.drag == TimelineState::Drag::None) {
+        const RectPx rb = removeButtonRect(bounds);
+        if (rb.w > 0.0f && pointInRect(rb, m.x, m.y)) s.removeRequest = true;
+    }
+
     // What did the click land on?
     if (m.leftPressed) {
         if (mixer != nullptr && pointInRect(g.heads, m.x, m.y)) {
@@ -1723,7 +1729,15 @@ void TimelineWidget::render(
 
 RectPx TimelineWidget::addButtonRect(RectPx bounds) noexcept {
     if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return RectPx{};
-    return RectPx{bounds.x + 6.0f, bounds.y + kTitleH + 3.0f, kHeadW - 12.0f, kRulerH - 6.0f};
+    // Two buttons share the cell: "+ Track" on the left, "- Track" on the right.
+    const float half = (kHeadW - 12.0f - kButtonGap) * 0.5f;
+    return RectPx{bounds.x + 6.0f, bounds.y + kTitleH + 3.0f, half, kRulerH - 6.0f};
+}
+
+RectPx TimelineWidget::removeButtonRect(RectPx bounds) noexcept {
+    const RectPx add = addButtonRect(bounds);
+    if (add.w <= 0.0f) return RectPx{};
+    return RectPx{add.x + add.w + kButtonGap, add.y, add.w, add.h};
 }
 
 TimelineWidget::DropTarget TimelineWidget::dropTargetAt(const TimelineState& state, RectPx bounds,

@@ -103,6 +103,9 @@ namespace aura::ui {
         std::uint32_t madeUniqueFrom{0};
         std::uint32_t madeUniqueTo{0};
 
+        // Set by a click on the "- Track" button. UiMain reads it and sets it back to false.
+        bool removeRequest{false};
+
         // Set by a right-click on a track name ("open the track menu here"). UiMain reads it and
         // sets menuTrack back to -1. The click also selects that track.
         int menuTrack{-1};
