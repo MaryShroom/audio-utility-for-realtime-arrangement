@@ -170,12 +170,12 @@
   - [ ] Draw Close / Plus / Save / Delete where they belong (`+ Track`, panel close, save button, delete track / clip); they are baked but unused
   - [ ] Maybe: a Metronome with a pendulum in the atlas, only if the `Icons.cpp` one stops being enough
   - [ ] Bake at the UI scale (the atlas is built once at 16 px)
-- [ ] **Theme**
+- [x] **Theme**
   - [x] Runtime theme: `theme::kInk` / `kPaper` / ... are set by `theme::setTheme()`; scrollbar, roll row, header, bar, clear and track colours are theme roles (no more local colour copies)
   - [x] Paper / Dark / Blueprint: Theme row in the settings dropdown and a theme button left of the gear (one click = next theme); saved as `theme=` in `settings.conf`
-  - [ ] Look through Dark and Blueprint in the real app: text on track colours, selected / hover states, the accent colour, icons, roll grid, mixer, toasts
-  - [ ] Move the layout numbers (`kTopBarH`, `kLaneH`, ...) from `AuraTheme.hpp` next to the widgets that use them
-  - [ ] Maybe: a user theme from a `.json` file
+  - [x] Look through Dark and Blueprint in the real app: text on track colours, selected / hover states, the accent colour, icons, roll grid, mixer, toasts
+  - [x] Move the layout numbers (`kTopBarH`, `kLaneH`, ...) from `AuraTheme.hpp` next to the widgets that use them
+  - [ ] Maybe: a user theme from a `.json` file (later)
 - [ ] **Timeline title-row toolbar**
   - [x] Snap selector (OFF / BAR / 1/4 / 1/8 / 1/16), FOLLOW playhead toggle, px/beat readout; hides right-to-left when narrow; saved in settings
   - [ ] Snap step follows zoom level
