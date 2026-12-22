@@ -128,6 +128,8 @@
   - [ ] Add VST3 plugin hosting support
 - [ ] **Timeline track controls (corner under track list)**
   - [x] Add `+ Track` button and menu (Add audio track, Add MIDI track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
+    - [x] `- Track` button beside `+ Track` (empty track goes at once, one with clips asks first in a menu under the button; no flash of the main menu). `+ Track` opens as its own window when menus are set to own window
+    - [ ] Collapse arrow per track and Collapse all / Expand all (needs a lane height per track; `kLaneH` is used about 33 times in `TimelineWidget.cpp`)
   - [x] Horizontal zoom slider above `+ Track` (log scale, double-click resets; keyboard and wheel zoom work too)
 - [ ] **Loop region**
   - [x] Drag in the ruler or on empty lane space to select a range; right-click there: Add loop / Loop on / Remove loop / Clear selection; LOOP button; drag the loop ends in the ruler
@@ -152,9 +154,9 @@
   - [ ] 4096-note cap is `kMaxSnapshotNotes`, enforced by the piano roll; the truncation in the bridge is only a backstop. Decide whether to lift the cap.
   - [ ] Do this when patterns can be created from the UI (CLIPS browser or "new MIDI clip"), since nothing makes a second pattern yet
 - [ ] **Notification popup (toast)**
-  - [ ] One app-wide message area (a small box in a corner of the window that fades after a few seconds), so Save / Open / drop messages show even when the browser panel is folded. Today they are only the status line in the browser's FILES tab.
-  - [ ] A queue of messages with a level (info / warning / error); errors stay longer and need a click to dismiss
-  - [ ] Move the browser's `say()` messages, save / open results and "could not add track" (now only on `std::cerr`) onto it
+  - [x] App-wide toasts (`ToastState` / `ToastWidget`): levels info / warning / error, errors stay until clicked and the click is used up, wrapped text kept inside the window; Save / Open / drop / track errors / "could not save settings" use them
+  - [x] Checked in the app: Save, a 44.1 kHz WAV drop (error), a 70 MB WAV loading without freezing the UI
+  - [ ] Not tried: Open with unsaved changes, the other levels
   - [ ] Wrap long text (`wrapText`), keep it inside the window at any size, never block clicks on what is under it
 - [ ] **Icons (`IconAtlas`)**
   - [x] FloatOut / DockIn come from the atlas; `IconAtlas::drawInSlot` is the one place that centres an icon on whole pixels
@@ -167,8 +169,11 @@
   - [ ] Maybe: a Metronome with a pendulum in the atlas, only if the `Icons.cpp` one stops being enough
   - [ ] Bake at the UI scale (the atlas is built once at 16 px)
 - [ ] **Theme**
-  - [ ] Runtime `Theme` struct replacing the `AuraTheme.hpp` constants and inline colours
-  - [ ] Settings: Paper / Dark / Blueprint
+  - [x] Runtime theme: `theme::kInk` / `kPaper` / ... are set by `theme::setTheme()`; scrollbar, roll row, header, bar, clear and track colours are theme roles (no more local colour copies)
+  - [x] Paper / Dark / Blueprint: Theme row in the settings dropdown and a theme button left of the gear (one click = next theme); saved as `theme=` in `settings.conf`
+  - [ ] Look through Dark and Blueprint in the real app: text on track colours, selected / hover states, the accent colour, icons, roll grid, mixer, toasts
+  - [ ] Move the layout numbers (`kTopBarH`, `kLaneH`, ...) from `AuraTheme.hpp` next to the widgets that use them
+  - [ ] Maybe: a user theme from a `.json` file
 - [ ] **Timeline title-row toolbar**
   - [x] Snap selector (OFF / BAR / 1/4 / 1/8 / 1/16), FOLLOW playhead toggle, px/beat readout; hides right-to-left when narrow; saved in settings
   - [ ] Snap step follows zoom level
@@ -206,8 +211,8 @@
     - [ ] One small interface for panel windows (`update`, `render`, `placement`, `hadInput`, `hasKeyboardFocus`, pin) so a browser or inspector window is a few lines; the roll and mixer windows repeat the same open / place / dock code in `UiMain`
     - [ ] Keys and menu for the windows: "dock all windows" key, window titles with the project name, F11 fullscreen for the roll window
     - [x] Track menu in its own window (`OsPopupMenu`): right-click a mixer strip (docked tab: in-app menu, selects that track; mixer OS window: a borderless menu window, one window per open list). Works under X11 (checked: menu, Colour submenu, pick). Needs a readable screen position, so none on native Wayland. Not yet tried: menu near a screen edge / on a second monitor, keys (arrows / Enter / Esc) in the menu window
-    - [x] Rename in the mixer strip: the box is drawn in the strip when Rename comes from a mixer menu or a double-click on a strip name (docked or own window); Enter / Esc / typing / arrows / copy-paste work (keys come from any window). Click-away ends the edit (another strip, empty mixer space, the timeline). Not done: mouse caret / drag-select inside the mixer box
-    - [ ] Menu window: a click on another window closes it (needed when the pointer grab fails); prints one line to the terminal if the window manager moves it or if it cannot be made. The in-app copy of the menu is no longer drawn in the main window while the menu window is open
+    - [x] Menu window: a click on another window closes it; menus from the main window, ruler, docked mixer, docked roll and `+ Track`, plus the roll and mixer windows; "Menus: in window / own window" setting. Checked: edges, second monitor, keys, a main window split over two displays (the menu uses the display most of the window is on). Presses also come from the pointer state, so it works under an X11 grab (checked under X11)
+    - [x] Rename in the mixer: mouse caret / drag-select works in the strip box (docked and own window); any other click in the main window ends the edit
     - [ ] Menus from the roll window and a "Menus: in window / own window" setting
     - [ ] OS windows render after the main window's vsync swap and swap with interval 0: they trail the main window by about a frame and can tear without a compositor. Try rendering them before the main swap (check on a real display first)
     - [ ] Typing in the track rename box while an OS window has the focus: text input still goes to the main window
