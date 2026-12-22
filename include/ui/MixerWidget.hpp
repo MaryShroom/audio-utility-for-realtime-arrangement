@@ -45,6 +45,13 @@ struct MixerState {
     int renameTrack{-1};
     int renameRequest{-1};
     bool renameCommit{false};
+    // The mouse on the name box being edited (one frame, set by update(), cleared by the owner after
+    // it has used them). renameBoxW > 0 means the box is visible in this widget.
+    float renameBoxW{0.0f};
+    float renameMouseX{0.0f};    // mouse x, from the box's left edge
+    bool renamePress{false};     // left button went down inside the box
+    bool renameDouble{false};    // ... as a double-click
+    bool renameHeld{false};      // left button is down
 };
 
 // A track name being edited in its strip (the text and cursor live in TimelineState; UiMain builds this).
@@ -72,6 +79,15 @@ public:
         bool scrollGrabbed = false,
         const MixerRenameView* rename = nullptr
     ) const noexcept;
+
+    // The name box of a strip header (the strip's left edge and the widget's top), and the byte
+    // position in `text` closest to a mouse x inside it. The box scrolls the text so the cursor stays
+    // in view; `cursor` is where it scrolled to.
+    [[nodiscard]] static RectPx renameBox(float stripX, float top) noexcept;
+    [[nodiscard]] static float renameShift(const FontAtlas& font, const std::string& text,
+                                           std::size_t cursor, float boxW) noexcept;
+    [[nodiscard]] static std::size_t renameByteAt(const FontAtlas& font, const std::string& text,
+                                                  std::size_t cursor, float boxW, float mouseX) noexcept;
 
     static void update(
         MixerState& state,

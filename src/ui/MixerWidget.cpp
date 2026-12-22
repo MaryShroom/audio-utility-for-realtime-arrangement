@@ -434,7 +434,7 @@ void drawClippedStrip(
     const RectPx clippedHeader = clipRectToBox(headerBox, tracksClip);
     if (rename != nullptr && rename->text != nullptr && clippedHeader.w > 0.0f && clippedHeader.h > 0.0f) {
         // The name as a text box; the text scrolls so the cursor stays visible.
-        const RectPx box{headerBox.x + 3.0f, headerBox.y + 2.0f, headerBox.w - 6.0f, headerBox.h - 3.0f};
+        const RectPx box = MixerWidget::renameBox(headerBox.x, headerBox.y);
         drawBoxFill(batch, clipRectToBox(box, tracksClip), vw, vh, theme::kPaper);
         for (const RectPx& edge : {RectPx{box.x, box.y, box.w, 1.0f}, RectPx{box.x, box.y + box.h - 1.0f, box.w, 1.0f},
                                    RectPx{box.x, box.y, 1.0f, box.h}, RectPx{box.x + box.w - 1.0f, box.y, 1.0f, box.h}}) {
@@ -444,9 +444,8 @@ void drawClippedStrip(
         const std::size_t cur = std::min(rename->cursor, txt.size());
         const std::size_t anc = std::min(rename->anchor, txt.size());
         const auto widthTo = [&](std::size_t bytes) { return font.measureTextWidth(txt.substr(0, bytes).c_str()); };
-        const float availW = box.w - 8.0f;
         const float toCursor = widthTo(cur);
-        const float shift = std::max(0.0f, toCursor - (availW - 2.0f));
+        const float shift = MixerWidget::renameShift(font, txt, cur, box.w);
         const float textX = box.x + 4.0f - shift;
         const float lineH = font.ascent() - font.descent();
         const float top = std::floor(box.y + (box.h - lineH) * 0.5f);
@@ -757,6 +756,32 @@ void MixerWidget::render(
     );
 }
 
+RectPx MixerWidget::renameBox(float stripX, float top) noexcept {
+    return RectPx{stripX + 3.0f, top + 2.0f, theme::kStripW - 6.0f, 17.0f};
+}
+
+float MixerWidget::renameShift(const FontAtlas& font, const std::string& text, std::size_t cursor,
+                               float boxW) noexcept {
+    const float availW = boxW - 8.0f;
+    const float toCursor = font.measureTextWidth(text.substr(0, std::min(cursor, text.size())).c_str());
+    return std::max(0.0f, toCursor - (availW - 2.0f));
+}
+
+std::size_t MixerWidget::renameByteAt(const FontAtlas& font, const std::string& text, std::size_t cursor,
+                                      float boxW, float mouseX) noexcept {
+    const float target = mouseX - 4.0f + renameShift(font, text, cursor, boxW);
+    std::size_t best = 0;
+    float bestD = 1.0e9f;
+    for (std::size_t k = 0;;) {
+        const float d = std::fabs(font.measureTextWidth(text.substr(0, k).c_str()) - target);
+        if (d < bestD) { bestD = d; best = k; }
+        if (k >= text.size()) break;
+        ++k;
+        while (k < text.size() && (static_cast<unsigned char>(text[k]) & 0xC0) == 0x80) ++k;   // whole UTF-8 characters
+    }
+    return best;
+}
+
 void MixerWidget::update(
     MixerState& state,
     const MouseInputState& mouse,
@@ -818,7 +843,25 @@ void MixerWidget::update(
         return (i < visibleTracks && !mixer.trackAt(i).isRemoved()) ? static_cast<int>(i) : -1;
     };
     if (mouse.leftPressed && state.renameTrack >= 0 && headerAt() != state.renameTrack) state.renameCommit = true;
-    if (mouse.leftDoubleClicked && headerAt() >= 0) state.renameRequest = headerAt();   // double-click on the name
+    // Double-click on a name starts the edit (inside the box being edited it selects all instead, below).
+    if (mouse.leftDoubleClicked && headerAt() >= 0 && headerAt() != state.renameTrack) state.renameRequest = headerAt();
+
+    // The mouse on the name box being edited: the owner turns it into cursor and selection.
+    state.renameBoxW = 0.0f;
+    state.renamePress = state.renameDouble = state.renameHeld = false;
+    if (state.renameTrack >= 0 && static_cast<std::size_t>(state.renameTrack) < visibleTracks) {
+        const float stripX = bounds.x + static_cast<float>(state.renameTrack) * theme::kStripW - state.scrollPx;
+        const RectPx box = renameBox(stripX, bounds.y);
+        if (box.x + box.w > bounds.x && box.x < bounds.x + tracksW) {
+            state.renameBoxW = box.w;
+            state.renameMouseX = mouse.x - box.x;
+            state.renameHeld = mouse.leftDown;
+            if (mouse.leftPressed && pointInRect(box, mouse.x, mouse.y) && pointInRect(tracksClip, mouse.x, mouse.y)) {
+                state.renamePress = true;
+                state.renameDouble = mouse.leftDoubleClicked;
+            }
+        }
+    }
 
     // Right-click on a strip asks for its track menu.
     if (mouse.rightPressed && state.drag == MixerState::Drag::None && pointInRect(tracksClip, mouse.x, mouse.y)) {

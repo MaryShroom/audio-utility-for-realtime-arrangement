@@ -36,6 +36,8 @@ SettingsDropdown::Geometry SettingsDropdown::computeGeometry(RectPx button, int 
     for (std::size_t i = 0; i < g.idle.size(); ++i) {
         g.idle[i] = RectPx{innerX + static_cast<float>(i) * (btnW + kBtnGap), y, btnW, kBtnH};
     }
+    y += kBtnH + 8.0f;
+    g.menuButton = RectPx{innerX, y, innerW, kBtnH};
     y += kBtnH + 6.0f;
     g.note = RectPx{innerX, y, innerW, 14.0f};
     y += 14.0f + 6.0f;
@@ -83,6 +85,10 @@ bool SettingsDropdown::update(SettingsDropdownState& state, const MouseInputStat
             changed = true;
         }
     }
+    if (pointInRect(g.menuButton, mouse.x, mouse.y)) {
+        settings.menusOwnWindow = !settings.menusOwnWindow;
+        changed = true;
+    }
     return changed;
 }
 
@@ -122,6 +128,14 @@ void SettingsDropdown::render(QuadBatch& batch, const AppSettings& settings, con
     text.text("Idle wait (ms)", g.idleLabel.x, g.idleLabel.y, screen, theme::kInk);
     for (std::size_t i = 0; i < g.idle.size(); ++i) {
         choice(g.idle[i], kIdleChoices[i], settings.idleWaitMs == kIdleChoices[i]);
+    }
+
+    {
+        const bool own = settings.menusOwnWindow;
+        const bool hot = pointInRect(g.menuButton, mouse.x, mouse.y);
+        paint.fill(g.menuButton, screen, hot ? theme::kGrid : theme::kPaper);
+        paint.outline(g.menuButton, screen, theme::kInk);
+        text.centred(own ? "Menus: own window" : "Menus: in window", g.menuButton, screen, theme::kInk);
     }
 
     small.text("VSync caps FPS at the screen refresh rate.", g.note.x, g.note.y, screen, theme::kShade);

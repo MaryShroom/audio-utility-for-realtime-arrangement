@@ -332,6 +332,18 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     return !shouldClose_;
 }
 
+bool UiWindow::screenPoint(float px, float py, int& screenX, int& screenY) const noexcept {
+    if (window_ == nullptr || drawableWidth_ < 1 || drawableHeight_ < 1) return false;
+    const char* driver = SDL_GetCurrentVideoDriver();
+    if (driver != nullptr && std::strcmp(driver, "wayland") == 0) return false;
+    int wx = 0, wy = 0, ww = 0, wh = 0;
+    SDL_GetWindowPosition(window_, &wx, &wy);
+    SDL_GetWindowSize(window_, &ww, &wh);
+    screenX = wx + static_cast<int>(px * static_cast<float>(ww) / static_cast<float>(drawableWidth_));
+    screenY = wy + static_cast<int>(py * static_cast<float>(wh) / static_cast<float>(drawableHeight_));
+    return true;
+}
+
 void UiWindow::beginFrame() noexcept {
     if (!window_ || !glContext_) return;
     SDL_GL_MakeCurrent(window_, glContext_);

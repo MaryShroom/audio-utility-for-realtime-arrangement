@@ -38,6 +38,7 @@ public:
     // Renaming in a strip (see MixerState): the strip being edited, a double-click asking for a rename,
     // and a click that should end the edit. Each "take" returns true once.
     void setRenameTrack(int track) noexcept { state_.renameTrack = track; }
+    [[nodiscard]] MixerState& mixerState() noexcept { return state_; }
     bool takeRenameRequest(int& track) noexcept {
         if (state_.renameRequest < 0) return false;
         track = state_.renameRequest;

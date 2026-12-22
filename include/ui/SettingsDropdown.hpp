@@ -29,6 +29,7 @@ public:
         std::array<RectPx, 4> fps{};
         RectPx idleLabel{};
         std::array<RectPx, 4> idle{};
+        RectPx menuButton{};   // "Menus: in window / own window"
         RectPx note{};
     };
     [[nodiscard]] static Geometry computeGeometry(RectPx button, int viewportW) noexcept;

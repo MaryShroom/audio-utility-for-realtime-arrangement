@@ -270,6 +270,15 @@ int main() {
     constexpr int kRemoveCancel = 201;
     // The region menu (right-click on the ruler or empty lane space) replaces the main list too.
     bool trackMenuRegion = false;
+    // The piano roll menu (right-click on empty grid): Paste, Select all, Deselect, Copy, Cut, Delete.
+    // The chosen one is carried out by the roll's own widget next frame, as if its key was pressed.
+    bool trackMenuRoll = false;
+    constexpr int kRollPaste = 400, kRollSelectAll = 401, kRollDeselect = 402,
+                  kRollCopy = 403, kRollCut = 404, kRollDelete = 405;
+    int rollAction = 0;                  // one of the above, 0 = none
+    float rollMenuAtX = 0.0f, rollMenuAtY = 0.0f;   // where the menu was opened, in the roll's own pixels
+    bool rollMenuOsReq = false;          // the roll window asked for a menu ...
+    int rollMenuSX = 0, rollMenuSY = 0;  // ... at this screen position
     bool trackMenuFromMixer = false;   // the menu was opened on a mixer strip: Rename edits the name there
     bool trackMenuInOs = false;        // trackMenuState is shown by osPopup, not drawn in the main window
     bool rollWindowPressed = false;    // a mouse button went down in the roll window last frame
@@ -604,14 +613,29 @@ int main() {
             mouse.y = -10000.0f;
         }
 
+        // Menus from the main window open in it, or as their own window when the setting says so
+        // (and SDL can place windows). `menuJustOpened`: the click that opened it is not a click away.
+        bool menuJustOpened = false;
+        const auto openMainMenu = [&](float x, float y) {
+            int sx = 0, sy = 0;
+            menuJustOpened = true;
+            if (settings.menusOwnWindow && window.screenPoint(x, y, sx, sy) && osPopup.open(sx, sy)) {
+                trackMenuInOs = true;
+                aura::ui::PopupMenu::openAt(trackMenuState, osPopup.anchorX(), osPopup.anchorY());
+            } else {
+                trackMenuInOs = false;
+                aura::ui::PopupMenu::openAt(trackMenuState, x, y);
+            }
+        };
+
         // A right-click on a track name opens the track menu at the mouse.
         if (timelineState.menuTrack >= 0) {
             if (!settingsState.open) {
                 trackMenuRegion = false;
+                trackMenuRoll = false;
                 trackMenuConfirm = false;
-                trackMenuInOs = false;
                 trackMenuFromMixer = false;
-                aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
+                openMainMenu(timelineState.menuX, timelineState.menuY);
             }
             timelineState.menuTrack = -1;
         }
@@ -620,10 +644,10 @@ int main() {
             if (!settingsState.open && static_cast<std::size_t>(mixerState.menuTrack) < mixer.trackCount()) {
                 timelineState.selTrack = mixerState.menuTrack;
                 trackMenuRegion = false;
+                trackMenuRoll = false;
                 trackMenuConfirm = false;
-                trackMenuInOs = false;
                 trackMenuFromMixer = true;
-                aura::ui::PopupMenu::openAt(trackMenuState, mixerState.menuX, mixerState.menuY);
+                openMainMenu(mixerState.menuX, mixerState.menuY);
             }
             mixerState.menuTrack = -1;
         }
@@ -635,20 +659,50 @@ int main() {
                 static_cast<std::size_t>(osTrack) < mixer.trackCount() && osPopup.open(osX, osY)) {
                 timelineState.selTrack = osTrack;
                 trackMenuRegion = false;
+                trackMenuRoll = false;
                 trackMenuConfirm = false;
                 trackMenuInOs = true;
                 trackMenuFromMixer = true;
                 aura::ui::PopupMenu::openAt(trackMenuState, osPopup.anchorX(), osPopup.anchorY());
             }
         }
+        // The roll's pattern as far as the menu needs it (the roll's own lookup comes later in the frame).
+        const MidiPattern* rollMenuPattern =
+            (rollTarget.open && patternStore.valid(rollTarget.patternId)) ? &patternStore.pattern(rollTarget.patternId) : nullptr;
+        // A right-click on empty grid of the piano roll: in the main window's roll (docked or floating
+        // inside it) or in the roll's own window (no menu there when SDL cannot place windows).
+        if (rollMenuOsReq) {
+            rollMenuOsReq = false;
+            if (!settingsState.open && rollMenuPattern != nullptr && osPopup.open(rollMenuSX, rollMenuSY)) {
+                trackMenuRegion = false;
+                trackMenuRoll = true;
+                trackMenuConfirm = false;
+                trackMenuInOs = true;
+                trackMenuFromMixer = false;
+                menuJustOpened = true;
+                aura::ui::PopupMenu::openAt(trackMenuState, osPopup.anchorX(), osPopup.anchorY());
+            }
+        }
+        if (rollState.menuRequest) {
+            rollState.menuRequest = false;
+            if (!settingsState.open && rollMenuPattern != nullptr) {
+                rollMenuAtX = rollState.menuX;
+                rollMenuAtY = rollState.menuY;
+                trackMenuRegion = false;
+                trackMenuRoll = true;
+                trackMenuConfirm = false;
+                trackMenuFromMixer = false;
+                openMainMenu(rollState.menuX, rollState.menuY);
+            }
+        }
         // A right-click on the ruler or empty lane space opens the region menu.
         if (timelineState.menuRegion) {
             if (!settingsState.open) {
                 trackMenuRegion = true;
+                trackMenuRoll = false;
                 trackMenuConfirm = false;
-                trackMenuInOs = false;
                 trackMenuFromMixer = false;
-                aura::ui::PopupMenu::openAt(trackMenuState, timelineState.menuX, timelineState.menuY);
+                openMainMenu(timelineState.menuX, timelineState.menuY);
             }
             timelineState.menuRegion = false;
         }
@@ -685,7 +739,20 @@ int main() {
         if (!haveSelTrack) trackMenuConfirm = false;
         MenuItemArray menuItems{};
         std::size_t menuCount = 0;
-        if (trackMenuRegion) {
+        if (trackMenuRoll) {
+            bool anySel = false;
+            if (rollMenuPattern != nullptr) {
+                for (const MidiNote& n : rollMenuPattern->notes()) anySel = anySel || n.selected;
+            }
+            const bool have = rollMenuPattern != nullptr;
+            menuItems[0] = {"Paste", have && !rollState.clipboard.empty(), false, false, {}, false, kRollPaste};
+            menuItems[1] = {"Select all", have && !rollMenuPattern->notes().empty(), false, false, {}, false, kRollSelectAll};
+            menuItems[2] = {"Deselect", anySel, false, false, {}, false, kRollDeselect};
+            menuItems[3] = {"Copy", anySel, false, false, {}, true, kRollCopy};
+            menuItems[4] = {"Cut", anySel, false, false, {}, false, kRollCut};
+            menuItems[5] = {"Delete", anySel, false, false, {}, false, kRollDelete};
+            menuCount = 6;
+        } else if (trackMenuRegion) {
             const aura::ui::TimelineState& ts = timelineState;
             menuItems[0] = {"Add loop from selection", ts.hasSel, false, false, {}, false, kAddLoop};
             menuItems[1] = {"Loop on", ts.hasLoop, ts.hasLoop && ts.loopOn, false, {}, false, kLoopToggle};
@@ -713,6 +780,7 @@ int main() {
         // In its own window the menu works in display coordinates, with that window's mouse.
         // A click on another window (the pointer grab can fail, e.g. under XWayland) closes the menu.
         if (trackMenuInOs && osPopup.isOpen() &&
+            !menuJustOpened &&
             (rawMouse.leftPressed || rawMouse.rightPressed || detachedMixer.pressedLastFrame() || rollWindowPressed)) {
             trackMenuState.open = false;
         }
@@ -776,6 +844,10 @@ int main() {
             }
         };
 
+        if (trackMenuRoll) {
+            if (trackChoice >= kRollPaste && trackChoice <= kRollDelete) rollAction = trackChoice;
+            trackChoice = -1;   // none of the track menu's business
+        }
         if (trackMenuRegion) {
             aura::ui::TimelineState& ts = timelineState;
             if (trackChoice == kAddLoop) ts.addLoopFromSelection();
@@ -865,7 +937,7 @@ int main() {
             undoStack.clear();
         }
         if (!trackMenuState.open) {   // picked, cancelled or clicked away
-            trackMenuConfirm = trackMenuRegion = false;
+            trackMenuConfirm = trackMenuRegion = trackMenuRoll = false;
             trackMenuInOs = false;
             osPopup.close();
         }
@@ -1233,7 +1305,27 @@ int main() {
                                        rawMouse.x <= timelineState.renameBoxX + timelineState.renameBoxW &&
                                        rawMouse.y >= timelineState.renameBoxY &&
                                        rawMouse.y <= timelineState.renameBoxY + timelineState.renameBoxH;
-                    if (!timelineState.renameInMixer && !timelineState.renameStops.empty()) {   // (no mouse editing in the mixer box yet)
+                    // In a mixer strip the box is the mixer's: its update() reports the mouse relative to it.
+                    aura::ui::MixerState* mixerBox = nullptr;
+                    if (timelineState.renameInMixer) {
+                        aura::ui::MixerState& detached = detachedMixer.mixerState();
+                        if (detached.renameBoxW > 0.0f) mixerBox = &detached;
+                        else if (mixerState.renameBoxW > 0.0f) mixerBox = &mixerState;
+                    }
+                    if (mixerBox != nullptr) {
+                        const auto byteAt = [&]() {
+                            return aura::ui::MixerWidget::renameByteAt(renderer.font(), txt, cur,
+                                                                       mixerBox->renameBoxW, mixerBox->renameMouseX);
+                        };
+                        if (mixerBox->renamePress) {
+                            cur = byteAt();
+                            if (mixerBox->renameDouble) te::selectAll(txt, cur, anc);
+                            else if (!extend) anc = cur;
+                            timelineState.renameDragging = !mixerBox->renameDouble;
+                        } else if (timelineState.renameDragging && mixerBox->renameHeld) {
+                            cur = byteAt();
+                        }
+                    } else if (!timelineState.renameInMixer && !timelineState.renameStops.empty()) {
                         if (rawMouse.leftPressed && inBox) {
                             cur = stopAt(rawMouse.x);
                             if (rawMouse.leftDoubleClicked) te::selectAll(txt, cur, anc);
@@ -1243,7 +1335,11 @@ int main() {
                             cur = stopAt(rawMouse.x);
                         }
                     }
-                    if (!rawMouse.leftDown) timelineState.renameDragging = false;
+                    // (The button of a mixer box is read in that widget's window, not the main one.)
+                    const bool buttonDown = timelineState.renameInMixer ? (mixerBox != nullptr && mixerBox->renameHeld)
+                                                                        : rawMouse.leftDown;
+                    if (!buttonDown) timelineState.renameDragging = false;
+                    if (mixerBox != nullptr) mixerBox->renamePress = mixerBox->renameHeld = false;
 
                     // Keyboard.
                     if (rawMouse.selectAllPressed) te::selectAll(txt, cur, anc);
@@ -1527,7 +1623,20 @@ int main() {
                     aura::ui::PianoRollWidget::focusOnClip(rollState, content, *rollPattern, rollInstance);
                     rollFocusPending = false;
                 }
-                aura::ui::PianoRollWidget::update(rollState, tabIn, dtSec, content, *rollPattern);
+                // A menu choice acts like the key would: at the point the menu was opened.
+                aura::ui::MouseInputState in = tabIn;
+                if (rollAction != 0) {
+                    in.x = rollMenuAtX;
+                    in.y = rollMenuAtY;
+                    in.pastePressed = (rollAction == kRollPaste);
+                    in.selectAllPressed = (rollAction == kRollSelectAll);
+                    in.deselectPressed = (rollAction == kRollDeselect);
+                    in.copyPressed = (rollAction == kRollCopy);
+                    in.cutPressed = (rollAction == kRollCut);
+                    in.deletePressed = (rollAction == kRollDelete);
+                    rollAction = 0;
+                }
+                aura::ui::PianoRollWidget::update(rollState, in, dtSec, content, *rollPattern);
                 if (rollPattern->notes().size() != notesBefore ||
                     draggingBefore ||
                     rollState.drag != aura::ui::PianoRollState::Drag::None) {
@@ -1603,6 +1712,21 @@ int main() {
                                                    canPin ? aura::ui::BottomPanel::osPinReserved() : 0.0f);
             updateTabContent(BTab::PianoRoll, aura::ui::BottomPanel::contentRect(whole), rm);
             rollWindow.endInput();
+            if (rollState.menuRequest) {
+                // The roll menu from this window: window pixels to a screen position.
+                rollState.menuRequest = false;
+                int wx = 0, wy = 0, ww = 0, wh = 0;
+                rollWindow.placement(wx, wy, ww, wh);
+                const int dw = rollWindow.drawableWidth(), dh = rollWindow.drawableHeight();
+                if (dw > 0 && dh > 0) {
+                    rollMenuOsReq = true;
+                    rollMenuSX = wx + static_cast<int>(rollState.menuX * static_cast<float>(ww) / static_cast<float>(dw));
+                    rollMenuSY = wy + static_cast<int>(rollState.menuY * static_cast<float>(wh) / static_cast<float>(dh));
+                    rollMenuAtX = rollState.menuX;
+                    rollMenuAtY = rollState.menuY;
+                    rollWindowPressed = false;   // (the right-click that opens a menu is not "away from" it)
+                }
+            }
         }
 
         mouse.scrubbingTimeline = (timelineState.drag == aura::ui::TimelineState::Drag::Ruler);

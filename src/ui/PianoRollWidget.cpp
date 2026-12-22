@@ -387,7 +387,8 @@ void PianoRollWidget::update(
         }
     }
 
-    // ---- Right click: delete the note under the mouse, or the whole selection if it is in it ----
+    // ---- Right click: delete the note under the mouse (or the whole selection if it is in it);
+    //      on empty grid, ask for the roll menu ----
     if (m.rightPressed && s.drag == Drag::None && pointInRect(g.grid, m.x, m.y)) {
         const int hit = hitNote(s, g, pattern, m.x, m.y);
         if (hit != PianoRollState::kNoNote) {
@@ -397,6 +398,10 @@ void PianoRollWidget::update(
                 notes[static_cast<std::size_t>(hit)].selected = true;
             }
             deleteSelected(s, pattern);
+        } else {
+            s.menuRequest = true;   // empty grid: the roll menu
+            s.menuX = m.x;
+            s.menuY = m.y;
         }
     }
 

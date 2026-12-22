@@ -34,6 +34,10 @@ public:
     [[nodiscard]] int drawableWidth() const noexcept { return drawableWidth_; }
     [[nodiscard]] int drawableHeight() const noexcept { return drawableHeight_; }
 
+    // A point in this window's pixels (drawable) as a screen position. False when SDL cannot tell
+    // where the window is (native Wayland).
+    [[nodiscard]] bool screenPoint(float px, float py, int& screenX, int& screenY) const noexcept;
+
     // Waits briefly for events when idle; returns false if quitting.
     bool pollEvents(int timeoutMs) noexcept;
     void beginFrame() noexcept;

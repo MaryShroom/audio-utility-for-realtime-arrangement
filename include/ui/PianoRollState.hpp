@@ -40,6 +40,12 @@ struct PianoRollState {
     float boxX1{0.0f};
     float boxY1{0.0f};
 
+    // A right-click on empty grid asks for the roll menu; UiMain takes the request (position in the
+    // pixels of the window that holds the roll).
+    bool menuRequest{false};
+    float menuX{0.0f};
+    float menuY{0.0f};
+
     [[nodiscard]] double snapStep() const noexcept { return kSnapBeats[snapIndex < 3 ? snapIndex : 1]; }
 };
 
