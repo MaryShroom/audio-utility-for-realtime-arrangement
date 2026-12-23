@@ -48,7 +48,10 @@ using Drag = TimelineState::Drag;
 
 // ---- Clip editing helpers ----
 constexpr float kTrimEdgePx = 5.0f;     // grab zone at each end of a clip
-constexpr float kMinTrimClipPx = 24.0f; // narrower clips can only be moved
+constexpr float kMinTrimClipPx = 9.0f;  // narrower clips can only be moved
+// The grab zone at each end of a clip `w` px wide: kTrimEdgePx, but never more than a third of
+// the clip, so a short clip keeps a middle to move it by.
+inline float trimEdgePx(float w) noexcept { return std::min(kTrimEdgePx, std::floor(w / 3.0f)); }
 constexpr double kMinRegionBeats = 0.25; // the shortest selection / loop (the engine needs 512 frames)
 constexpr float kRegionDragPx = 4.0f;    // the mouse must move this far before a press becomes a region drag
 constexpr float kLoopEdgePx = 5.0f;      // grab zone at each end of the loop band in the ruler
@@ -823,8 +826,8 @@ void TimelineWidget::update(
                             s.selClip = ci;
                             Drag zone = Drag::ClipMove;
                             if (x2 - x1 >= kMinTrimClipPx) {
-                                if (m.x - x1 < kTrimEdgePx) zone = Drag::ClipTrimStart;
-                                else if (x2 - m.x < kTrimEdgePx) zone = Drag::ClipTrimEnd;
+                                if (m.x - x1 < trimEdgePx(x2 - x1)) zone = Drag::ClipTrimStart;
+                                else if (x2 - m.x < trimEdgePx(x2 - x1)) zone = Drag::ClipTrimEnd;
                             }
                             s.drag = zone;
                             s.midiBefore = insts;
@@ -895,8 +898,8 @@ void TimelineWidget::update(
                             zone = Drag::FadeOut;
                             refFrame = static_cast<double>(c.timelineEndFrame() - c.fadeOutFrames);
                         } else if (x2 - x1 >= kMinTrimClipPx) {
-                            if (m.x - x1 < kTrimEdgePx) zone = Drag::ClipTrimStart;
-                            else if (x2 - m.x < kTrimEdgePx) zone = Drag::ClipTrimEnd;
+                            if (m.x - x1 < trimEdgePx(x2 - x1)) zone = Drag::ClipTrimStart;
+                            else if (x2 - m.x < trimEdgePx(x2 - x1)) zone = Drag::ClipTrimEnd;
                         }
                         s.drag = zone;
                         s.dragBefore = clips;
@@ -1173,7 +1176,7 @@ void TimelineWidget::update(
             const float laneTop = g.lanes.y - scrollYc + laneOffset(mixer, static_cast<std::size_t>(ti));
             const MixerTrack& tr = mixer->trackAt(static_cast<std::size_t>(ti));
             const auto nearEdge = [&](float x1, float x2) {
-                return x2 - x1 >= kMinTrimClipPx && (m.x - x1 < kTrimEdgePx || x2 - m.x < kTrimEdgePx);
+                return x2 - x1 >= kMinTrimClipPx && (m.x - x1 < trimEdgePx(x2 - x1) || x2 - m.x < trimEdgePx(x2 - x1));
             };
             if (m.y >= laneTop + kClipInsetY && m.y <= laneTop + laneHeight(mixer, static_cast<std::size_t>(ti)) - kClipInsetY) {
                 if (tr.isMidi()) {
