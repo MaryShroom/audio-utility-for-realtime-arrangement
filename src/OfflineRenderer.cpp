@@ -5,6 +5,8 @@
 #include "dr_wav.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <array>
 #include <span>
 #include <vector>
@@ -54,6 +56,16 @@ std::size_t inferSessionTotalFrames(const ProjectSession& session, unsigned int 
         ? session.transport.bpm
         : 120.0;
     const double secondsPerBeat = 60.0 / bpm;
+    // MIDI clips of format-2 tracks end where their instances end.
+    for (const auto& track : session.tracks) {
+        for (const auto& mi : track.midiInstances) {
+            const double endBeat = std::max(0.0, mi.startBeat + mi.lengthBeats);
+            const double framesD = endBeat * secondsPerBeat * static_cast<double>(sampleRate);
+            if (std::isfinite(framesD) && framesD >= 0.0 && framesD <= static_cast<double>(kMaxSafeFrames)) {
+                maxFrames = std::max(maxFrames, static_cast<std::size_t>(framesD));
+            }
+        }
+    }
     for (const auto& mc : session.midiClips) {
         const double endBeat = std::max(0.0, mc.startBeat + mc.lengthBeats);
         const double framesD = endBeat * secondsPerBeat * static_cast<double>(sampleRate);
@@ -69,6 +81,155 @@ std::size_t inferSessionTotalFrames(const ProjectSession& session, unsigned int 
 
 } // namespace
 
+struct OfflineRenderJob::Wav {
+    drwav wav{};
+    bool open{false};
+};
+
+OfflineRenderJob::OfflineRenderJob() = default;
+
+OfflineRenderJob::~OfflineRenderJob() { close(); }
+
+void OfflineRenderJob::close() noexcept {
+    if (wav_ && wav_->open) {
+        drwav_uninit(&wav_->wav);   // writes the final header
+        wav_->open = false;
+    }
+}
+
+void OfflineRenderJob::cancel() noexcept {
+    const bool wasRunning = running_;
+    close();
+    running_ = false;
+    ok_ = false;
+    if (wasRunning && !config_.outputWavPath.empty()) std::remove(config_.outputWavPath.c_str());   // a half file is no use
+    if (wasRunning) error_ = "Cancelled";
+}
+
+bool OfflineRenderJob::start(
+    const ProjectSession& session, Mixer& mixer, const OfflineRenderConfig& config, Transport* transport,
+    const MidiPattern* midiPattern, const MidiClipInstance* midiInstance, PolySynth<16>* synth, Metronome* metronome
+) {
+    close();
+    running_ = ok_ = false;
+    error_.clear();
+    rendered_ = total_ = 0;
+
+    if (config.outputWavPath.empty()) { error_ = "Output WAV path is empty"; return false; }
+    if (config.sampleRate == 0 || config.periodFrames == 0) { error_ = "Invalid sampleRate or periodFrames"; return false; }
+
+    session_ = session;
+    mixer_ = &mixer;
+    config_ = config;
+    midiPattern_ = midiPattern;
+    midiInstance_ = midiInstance;
+    synth_ = synth;
+    metronome_ = metronome;
+
+    const std::size_t baseFrames = (config.totalFrames > 0) ? config.totalFrames
+                                                            : inferSessionTotalFrames(session_, config.sampleRate);
+    constexpr std::size_t kMaxTotal = (std::numeric_limits<std::size_t>::max)() / 2;
+    const std::size_t safeTail = std::min(config.tailFrames, kMaxTotal);
+    total_ = (baseFrames <= kMaxTotal - safeTail) ? (baseFrames + safeTail) : kMaxTotal;
+    if (baseFrames == 0) { error_ = "Nothing to render (the project is empty)"; total_ = 0; return false; }
+
+    drwav_data_format wavFormat{};
+    wavFormat.container = drwav_container_riff;
+    wavFormat.format = DR_WAVE_FORMAT_IEEE_FLOAT;
+    wavFormat.channels = 2;
+    wavFormat.sampleRate = config.sampleRate;
+    wavFormat.bitsPerSample = 32;
+
+    wav_ = std::make_unique<Wav>();
+    if (!drwav_init_file_write(&wav_->wav, config.outputWavPath.c_str(), &wavFormat, nullptr)) {
+        error_ = "Failed to open output WAV file for writing: " + config.outputWavPath;
+        wav_.reset();
+        return false;
+    }
+    wav_->open = true;
+
+    transport_ = (transport != nullptr) ? transport : &ownTransport_;
+    transport_->stop();   // frame 0
+    transport_->setBpm(session_.transport.bpm);
+    transport_->setTimeSignature(session_.transport.timeSignatureNumerator, session_.transport.timeSignatureDenominator);
+    transport_->setPpq(session_.transport.ppq);
+    transport_->play();
+
+    mixer_->prepare(config.periodFrames, static_cast<double>(config.sampleRate));
+    if (synth_ != nullptr && config.renderSynth) synth_->prepare(static_cast<double>(config.sampleRate));
+    if (metronome_ != nullptr && config.renderMetronome) metronome_->prepare(static_cast<double>(config.sampleRate));
+
+    synthMono_.assign(config.periodFrames, 0.0f);
+    clickMono_.assign(config.periodFrames, 0.0f);
+    mixLeft_.assign(config.periodFrames, 0.0f);
+    mixRight_.assign(config.periodFrames, 0.0f);
+    interleaved_.assign(config.periodFrames * 2, 0.0f);
+    running_ = true;
+    return true;
+}
+
+bool OfflineRenderJob::step(double budgetSeconds) {
+    if (!running_) return false;
+    const auto t0 = std::chrono::steady_clock::now();
+    constexpr std::size_t kMaxBlockEvents = 256;
+    std::array<MidiEvent, kMaxBlockEvents> blockEvents{};
+    const double sampleRateD = static_cast<double>(config_.sampleRate);
+
+    do {
+        if (rendered_ >= total_) {   // done
+            close();
+            running_ = false;
+            ok_ = true;
+            return false;
+        }
+        const std::size_t nFrames = std::min(config_.periodFrames, total_ - rendered_);
+        const std::size_t blockStartFrame = transport_->advance(nFrames);
+
+        std::fill_n(synthMono_.begin(), nFrames, 0.0f);
+        std::fill_n(clickMono_.begin(), nFrames, 0.0f);
+        std::fill_n(mixLeft_.begin(), nFrames, 0.0f);
+        std::fill_n(mixRight_.begin(), nFrames, 0.0f);
+
+        if (synth_ != nullptr && config_.renderSynth && midiPattern_ != nullptr && midiInstance_ != nullptr) {
+            const std::size_t eventCount = MidiClipScheduler::collectBlockEvents(
+                *midiPattern_, *midiInstance_, *transport_, blockStartFrame, nFrames, sampleRateD,
+                std::span<MidiEvent>(blockEvents));
+            const auto activeEvents = std::span<MidiEvent>(blockEvents).subspan(0, eventCount);
+            if (eventCount > 1) {
+                std::stable_sort(activeEvents.begin(), activeEvents.end(),
+                                 [](const MidiEvent& a, const MidiEvent& b) noexcept { return a.sampleOffset < b.sampleOffset; });
+            }
+            synth_->renderBlock(std::span<float>(synthMono_).first(nFrames), nFrames, activeEvents);
+        }
+        if (metronome_ != nullptr && config_.renderMetronome) {
+            metronome_->renderBlock(std::span<float>(clickMono_).first(nFrames), *transport_, blockStartFrame, nFrames);
+        }
+        if (config_.renderTracks) {
+            applySessionAutomationForFrame(*mixer_, session_, blockStartFrame);
+            mixer_->renderMaster(blockStartFrame, nFrames, std::span<float>(mixLeft_).first(nFrames),
+                                 std::span<float>(mixRight_).first(nFrames));
+        }
+
+        for (std::size_t i = 0; i < nFrames; ++i) {
+            interleaved_[i * 2] = std::clamp(synthMono_[i] + clickMono_[i] + mixLeft_[i], -1.0f, 1.0f);
+            interleaved_[i * 2 + 1] = std::clamp(synthMono_[i] + clickMono_[i] + mixRight_[i], -1.0f, 1.0f);
+        }
+        const drwav_uint64 written = drwav_write_pcm_frames(&wav_->wav, static_cast<drwav_uint64>(nFrames), interleaved_.data());
+        if (written != static_cast<drwav_uint64>(nFrames)) {
+            rendered_ += static_cast<std::size_t>(written);
+            close();
+            running_ = false;
+            ok_ = false;
+            error_ = "Short write while exporting WAV frames (disk full?)";
+            std::remove(config_.outputWavPath.c_str());
+            return false;
+        }
+        rendered_ += nFrames;
+    } while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < budgetSeconds);
+
+    return true;
+}
+
 OfflineRenderResult renderSessionToWav(
     const ProjectSession& session,
     Mixer& mixer,
@@ -79,153 +240,13 @@ OfflineRenderResult renderSessionToWav(
     const OfflineRenderConfig& config,
     const std::function<void(std::size_t renderedFrames, std::size_t totalFrames)>& onProgress
 ) {
-    if (config.outputWavPath.empty()) {
-        return OfflineRenderResult{.ok = false, .renderedFrames = 0, .error = "Output WAV path is empty"};
+    OfflineRenderJob job;
+    if (!job.start(session, mixer, config, nullptr, midiPattern, midiInstance, synth, metronome)) {
+        return OfflineRenderResult{.ok = false, .renderedFrames = 0, .error = job.error()};
     }
-    if (config.sampleRate == 0 || config.periodFrames == 0) {
-        return OfflineRenderResult{.ok = false, .renderedFrames = 0, .error = "Invalid sampleRate or periodFrames"};
+    while (job.step(1.0)) {
+        if (onProgress) onProgress(job.renderedFrames(), job.totalFrames());
     }
-
-    const std::size_t baseFrames = (config.totalFrames > 0)
-        ? config.totalFrames
-        : inferSessionTotalFrames(session, config.sampleRate);
-
-    constexpr std::size_t kMaxTotal = (std::numeric_limits<std::size_t>::max)() / 2;
-    const std::size_t safeTail = std::min(config.tailFrames, kMaxTotal);
-    const std::size_t totalFrames = (baseFrames <= kMaxTotal - safeTail)
-        ? (baseFrames + safeTail)
-        : kMaxTotal;
-
-    if (totalFrames == 0) {
-        return OfflineRenderResult{.ok = false, .renderedFrames = 0, .error = "Nothing to render (totalFrames is 0)"};
-    }
-
-    drwav_data_format wavFormat{};
-    wavFormat.container = drwav_container_riff;
-    wavFormat.format = DR_WAVE_FORMAT_IEEE_FLOAT;
-    wavFormat.channels = 2;
-    wavFormat.sampleRate = config.sampleRate;
-    wavFormat.bitsPerSample = 32;
-
-    drwav wav{};
-    if (!drwav_init_file_write(&wav, config.outputWavPath.c_str(), &wavFormat, nullptr)) {
-        return OfflineRenderResult{
-            .ok = false,
-            .renderedFrames = 0,
-            .error = "Failed to open output WAV file for writing: " + config.outputWavPath
-        };
-    }
-
-    Transport offlineTransport;
-    offlineTransport.setBpm(session.transport.bpm);
-    offlineTransport.setTimeSignature(
-        session.transport.timeSignatureNumerator,
-        session.transport.timeSignatureDenominator
-    );
-    offlineTransport.setPpq(session.transport.ppq);
-    offlineTransport.play();
-
-    mixer.prepare(config.periodFrames);
-    if (synth != nullptr && config.renderSynth) {
-        synth->prepare(static_cast<double>(config.sampleRate));
-    }
-    if (metronome != nullptr && config.renderMetronome) {
-        metronome->prepare(static_cast<double>(config.sampleRate));
-    }
-
-    constexpr std::size_t kMaxBlockEvents = 256;
-    std::vector<float> synthMono(config.periodFrames, 0.0f);
-    std::vector<float> clickMono(config.periodFrames, 0.0f);
-    std::vector<float> mixLeft(config.periodFrames, 0.0f);
-    std::vector<float> mixRight(config.periodFrames, 0.0f);
-    std::vector<float> interleaved(config.periodFrames * 2, 0.0f);
-    std::array<MidiEvent, kMaxBlockEvents> blockEvents{};
-
-    const double sampleRateD = static_cast<double>(config.sampleRate);
-    std::size_t rendered = 0;
-
-    while (rendered < totalFrames) {
-        const std::size_t nFrames = std::min(config.periodFrames, totalFrames - rendered);
-        const std::size_t blockStartFrame = offlineTransport.advance(nFrames);
-
-        std::fill_n(synthMono.begin(), nFrames, 0.0f);
-        std::fill_n(clickMono.begin(), nFrames, 0.0f);
-        std::fill_n(mixLeft.begin(), nFrames, 0.0f);
-        std::fill_n(mixRight.begin(), nFrames, 0.0f);
-
-        std::size_t eventCount = 0;
-        if (synth != nullptr && config.renderSynth &&
-            midiPattern != nullptr && midiInstance != nullptr) {
-            eventCount = MidiClipScheduler::collectBlockEvents(
-                *midiPattern,
-                *midiInstance,
-                offlineTransport,
-                blockStartFrame,
-                nFrames,
-                sampleRateD,
-                std::span<MidiEvent>(blockEvents)
-            );
-            const auto activeEvents = std::span<MidiEvent>(blockEvents).subspan(0, eventCount);
-            if (eventCount > 1) {
-                std::stable_sort(activeEvents.begin(), activeEvents.end(),
-                    [](const MidiEvent& a, const MidiEvent& b) noexcept {
-                        return a.sampleOffset < b.sampleOffset;
-                    });
-            }
-            synth->renderBlock(
-                std::span<float>(synthMono).first(nFrames),
-                nFrames,
-                activeEvents
-            );
-        }
-
-        if (metronome != nullptr && config.renderMetronome) {
-            metronome->renderBlock(
-                std::span<float>(clickMono).first(nFrames),
-                offlineTransport,
-                blockStartFrame,
-                nFrames
-            );
-        }
-
-        if (config.renderTracks) {
-            applySessionAutomationForFrame(mixer, session, blockStartFrame);
-            mixer.renderMaster(
-                blockStartFrame,
-                nFrames,
-                std::span<float>(mixLeft).first(nFrames),
-                std::span<float>(mixRight).first(nFrames)
-            );
-        }
-
-        for (std::size_t i = 0; i < nFrames; ++i) {
-            const float l = std::clamp(synthMono[i] + clickMono[i] + mixLeft[i], -1.0f, 1.0f);
-            const float r = std::clamp(synthMono[i] + clickMono[i] + mixRight[i], -1.0f, 1.0f);
-            interleaved[i * 2] = l;
-            interleaved[i * 2 + 1] = r;
-        }
-
-        const drwav_uint64 framesWritten = drwav_write_pcm_frames(
-            &wav,
-            static_cast<drwav_uint64>(nFrames),
-            interleaved.data()
-        );
-        if (framesWritten != static_cast<drwav_uint64>(nFrames)) {
-            rendered += static_cast<std::size_t>(framesWritten);
-            drwav_uninit(&wav);
-            return OfflineRenderResult{
-                .ok = false,
-                .renderedFrames = rendered,
-                .error = "Short write while exporting WAV frames"
-            };
-        }
-
-        rendered += nFrames;
-        if (onProgress) {
-            onProgress(rendered, totalFrames);
-        }
-    }
-
-    drwav_uninit(&wav);
-    return OfflineRenderResult{.ok = true, .renderedFrames = rendered, .error = {}};
+    if (onProgress && job.ok()) onProgress(job.renderedFrames(), job.totalFrames());
+    return OfflineRenderResult{.ok = job.ok(), .renderedFrames = job.renderedFrames(), .error = job.error()};
 }

@@ -9,6 +9,7 @@
 #include "Metronome.hpp"
 #include "UndoStack.hpp"
 #include "ClipCommands.hpp"
+#include "OfflineRenderer.hpp"
 #include "ProjectIO.hpp"
 #include "TrackCommands.hpp"
 
@@ -420,6 +421,62 @@ int main() {
         return captureProject(mixer, patternStore, transport, audioPool, engine.sampleRate(), loop,
                               projectName, projectDir(), skipped);
     };
+    // ---- Render... (bounce the project to a WAV file) ----
+    // The audio engine is stopped while it runs: the job drives the live mixer a slice per frame on
+    // this thread, so nothing else touches the mixer meanwhile (input is blocked, see blockInput).
+    std::unique_ptr<OfflineRenderJob> renderJob;
+    Transport renderTransport;   // the clock the MIDI tracks read during a render
+    std::string renderFile;      // the file name shown in the messages
+    const auto restoreLiveAudio = [&]() {
+        mixer.setMidiSource(&patternStore, &transport);
+        mixer.silenceMidiTracks();   // engine is stopped: safe
+        mixer.prepare(kPeriodFrames, static_cast<double>(engine.sampleRate()));
+        engine.start();
+    };
+    const auto toggleRender = [&]() {
+        namespace fs = std::filesystem;
+        if (renderJob) {   // the button is "cancel" while it runs
+            renderJob->cancel();
+            renderJob.reset();
+            restoreLiveAudio();
+            toastState.push("Render cancelled.");
+            return;
+        }
+        std::size_t skipped = 0;
+        const ProjectSession session = captureNow(&skipped);
+        // Next to the project file (or in the browser's folder), never over an existing file.
+        const fs::path base = !projectPath.empty() ? fs::path(projectPath).parent_path()
+                            : (browserState.root.empty() ? fs::path(".") : fs::path(browserState.root));
+        fs::path target = fs::absolute(base / (projectName + " render.wav"));
+        std::error_code ec;
+        for (int n = 2; fs::exists(target, ec) && n < 1000; ++n) {
+            target = fs::absolute(base / (projectName + " render " + std::to_string(n) + ".wav"));
+        }
+        OfflineRenderConfig cfg;
+        cfg.outputWavPath = target.string();
+        cfg.sampleRate = engine.sampleRate();
+        cfg.periodFrames = kPeriodFrames;       // the engine's period: the mixer's buffers stay as they are
+        cfg.tailFrames = engine.sampleRate();   // one second for the release of the last notes
+        cfg.renderSynth = false;                // the old single-synth path; MIDI tracks render in the mixer
+        cfg.renderMetronome = false;
+
+        transport.stop();
+        engine.stop();
+        mixer.silenceMidiTracks();
+        mixer.setMidiSource(&patternStore, &renderTransport);
+        auto job = std::make_unique<OfflineRenderJob>();
+        if (!job->start(session, mixer, cfg, &renderTransport)) {
+            restoreLiveAudio();
+            toastState.push("Could not render: " + job->error(), aura::ui::ToastLevel::Error);
+            return;
+        }
+        renderJob = std::move(job);
+        renderFile = target.filename().string();
+        toastState.push("Rendering " + renderFile + "... click Render again to cancel.", aura::ui::ToastLevel::Info, 5.0f);
+        if (skipped > 0) {
+            toastState.push(std::to_string(skipped) + " clip(s) could not be included.", aura::ui::ToastLevel::Warning);
+        }
+    };
     const auto showProjectTitle = [&]() {
         const std::string label = projectPath.empty() ? "untitled" : std::filesystem::path(projectPath).filename().string();
         window.setTitle(label + " - AURA v" + std::string(aura::versionString()));
@@ -642,7 +699,21 @@ int main() {
                 toastState.push("Could not save the settings.", aura::ui::ToastLevel::Warning);
             }
         }
-        const bool blockInput = settingsWasOpen || settingsState.open ||
+        // Render...: one click starts it, another cancels it. A click that only closed the dropdown does not count.
+        if (rawMouse.leftPressed && !settingsWasOpen && !settingsState.open && transportButtons.render.w > 0.0f &&
+            aura::ui::pointInRect(transportButtons.render, rawMouse.x, rawMouse.y)) {
+            toggleRender();
+        }
+        if (renderJob && !renderJob->step(0.008)) {   // finished: put the live audio back, say how it went
+            const bool ok = renderJob->ok();
+            const std::string err = renderJob->error();
+            renderJob.reset();
+            restoreLiveAudio();
+            if (ok) toastState.push("Rendered " + renderFile, aura::ui::ToastLevel::Info, 6.0f);
+            else toastState.push("Render failed: " + err, aura::ui::ToastLevel::Error);
+            aura::ui::BrowserWidget::rescan(browserState);
+        }
+        const bool blockInput = renderJob != nullptr || settingsWasOpen || settingsState.open ||
             (settingsHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
         settingsHoldsMouse = blockInput && rawMouse.leftDown;
         if (blockInput) {
@@ -1136,6 +1207,10 @@ int main() {
                 transport.stop();
             } else if (aura::ui::pointInRect(transportButtons.metronome, mouse.x, mouse.y)) {
                 metronome.setEnabled(!metronome.isEnabled());
+            } else if (aura::ui::pointInRect(transportButtons.undo, mouse.x, mouse.y)) {
+                timelineState.undoRequested = true;   // done below, with the keyboard's Ctrl+Z
+            } else if (aura::ui::pointInRect(transportButtons.redo, mouse.x, mouse.y)) {
+                timelineState.redoRequested = true;
             } else if (!leftAutoFolded && aura::ui::pointInRect(transportButtons.viewLeft, mouse.x, mouse.y)) {
                 toggleSidePanel(leftPanelState);
             } else if (!bottomAutoFolded && aura::ui::pointInRect(transportButtons.viewBottom, mouse.x, mouse.y)) {
@@ -2015,7 +2090,9 @@ int main() {
         renderer.render(window, snapshot, metronome.isEnabled(), rawMouse, &timelineState, &mixer,
                         &mixerState, &panelState, &rollState, rollPattern, rollPattern != nullptr ? &rollInstance : nullptr,
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
-                        trackMenuInOs ? nullptr : &trackMenuState, trackMenuItems, &browserState, &toastState);
+                        trackMenuInOs ? nullptr : &trackMenuState, trackMenuItems, &browserState, &toastState,
+                        aura::ui::TransportExtras{undoStack.canUndo(), undoStack.canRedo(),
+                                                  renderJob ? renderJob->fraction() : -1.0f});
         window.endFrame();
         if (rollWindow.isOpen()) {
             renderer.renderRollWindow(rollWindow, snapshot, rollState, rollPattern,
@@ -2104,6 +2181,7 @@ int main() {
         const std::uint64_t nowAfterRenderMs = SDL_GetTicks64();
         const bool keepHighFps =
         transport.isPlaying() ||
+        renderJob != nullptr ||
         anyDragActive ||
         browserState.dragging ||
         !toastState.items.empty() ||   // fading out
@@ -2118,6 +2196,7 @@ int main() {
         prevMouseY = rawMouse.y;
     }
 
+    if (renderJob) renderJob->cancel();   // closing in the middle of a render: no half file left behind
     engine.stop();
     engine.setMixer(nullptr);
     engine.setTransport(nullptr);

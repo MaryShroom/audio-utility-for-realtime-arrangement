@@ -194,7 +194,8 @@ void UiRenderer::render(
     const PopupMenuState* trackMenu,
     std::span<const PopupMenuItem> trackMenuItems,
     const BrowserState* browser,
-    const ToastState* toasts
+    const ToastState* toasts,
+    TransportExtras transportExtras
 ) noexcept {
     if (!window.isValid()) return;
 
@@ -259,7 +260,7 @@ void UiRenderer::render(
     transportIndicator_.render(
         quadBatch_, snapshot, metronomeEnabled, layout.transport, w, h, mouse,
         PanelVisibility{!layout.leftCollapsed, !layout.collapsed, !layout.rightCollapsed},
-        effectiveSettingsOpen);
+        effectiveSettingsOpen, transportExtras);
 
     emitRectOutlinePx(
         quadBatch_,
@@ -308,8 +309,24 @@ void UiRenderer::render(
     drawCenteredTextInBox(quadBatch_, fontAtlas_, posBuf, posBox, w, h, theme::kInk, glyphScratch_);
     x += 122.0f;
 
-    // Meters stop short of the settings button and view toggles when the bar has them.
-    const float right = (buttons.theme.w > 0.0f)
+    // The Render... button's label (the button itself is drawn above): a percentage while it runs.
+    if (buttons.render.w > 0.0f) {
+        const bool rendering = transportExtras.renderProgress >= 0.0f;
+        char renderBuf[16]{};
+        if (rendering) {
+            std::snprintf(renderBuf, sizeof(renderBuf), "%d%%",
+                          static_cast<int>(std::clamp(transportExtras.renderProgress, 0.0f, 1.0f) * 100.0f));
+        } else {
+            std::snprintf(renderBuf, sizeof(renderBuf), "Render...");
+        }
+        drawCenteredTextInBox(quadBatch_, fontAtlas_, renderBuf, buttons.render, w, h,
+                              rendering ? theme::kPaper : theme::kInk, glyphScratch_);
+    }
+
+    // Meters stop short of the buttons left of the settings button (undo, redo, render, theme).
+    const float right = (buttons.undo.w > 0.0f)
+                      ? (buttons.undo.x - 8.0f)
+                      : (buttons.theme.w > 0.0f)
                       ? (buttons.theme.x - 8.0f)
                       : (buttons.settings.w > 0.0f)
                       ? (buttons.settings.x - 8.0f)

@@ -305,6 +305,36 @@ namespace aura::ui {
         }
     }
 
+    namespace {
+        // The undo arrow on an 11 x 9 grid: head on the left, shaft, a turn, and a tail back.
+        constexpr int kArrowPx[][2] = {
+            {0, 3}, {1, 2}, {1, 3}, {1, 4}, {2, 1}, {2, 2}, {2, 3}, {2, 4}, {2, 5},   // head
+            {3, 3}, {4, 3}, {5, 3}, {6, 3}, {7, 3}, {8, 3},                            // shaft
+            {9, 4}, {10, 5}, {10, 6}, {9, 7},                                          // turn
+            {8, 8}, {7, 8}, {6, 8}, {5, 8}, {4, 8}, {3, 8},                            // tail
+        };
+
+        void drawArrow(QuadBatch& batch, RectPx slot, int viewportW, int viewportH, IconStyle style,
+                       bool mirror) noexcept {
+            if (!isValidSlot(slot, viewportW, viewportH)) return;
+            const float x = std::round(slot.x + (slot.w - 11.0f) * 0.5f);
+            const float y = std::round(slot.y + (slot.h - 9.0f) * 0.5f);
+            for (const auto& px : kArrowPx) {
+                const float cx = static_cast<float>(mirror ? 10 - px[0] : px[0]);
+                addRectPx(batch, RectPx{x + cx, y + static_cast<float>(px[1]), 1.0f, 1.0f}, viewportW, viewportH,
+                          style.r, style.g, style.b);
+            }
+        }
+    } // namespace
+
+    void drawUndoIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH, IconStyle style) noexcept {
+        drawArrow(batch, slot, viewportW, viewportH, style, false);
+    }
+
+    void drawRedoIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH, IconStyle style) noexcept {
+        drawArrow(batch, slot, viewportW, viewportH, style, true);
+    }
+
     void drawSettingsIcon(
         QuadBatch& batch, RectPx slot, int viewportW, int viewportH, IconStyle style
     ) noexcept {

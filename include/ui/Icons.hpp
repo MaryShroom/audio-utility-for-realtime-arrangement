@@ -43,6 +43,12 @@ namespace aura::ui {
     void drawThemeIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                        IconStyle style = {}) noexcept;
 
+    // Curved arrow, 11 x 9 px: undo points left, redo is its mirror image.
+    void drawUndoIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                      IconStyle style = {}) noexcept;
+    void drawRedoIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                      IconStyle style = {}) noexcept;
+
     // Three little sliders, for the settings button.
     void drawSettingsIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                           IconStyle style = {}) noexcept;

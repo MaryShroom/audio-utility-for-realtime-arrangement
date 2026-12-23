@@ -59,6 +59,30 @@ TransportButtonRects TransportIndicator::computeButtonRects(
         }
     }
 
+    // Undo / redo / Render...: left of the theme (or settings) button, if the time boxes and a short
+    // meter still fit to their left. The time boxes end about 12 + 304 px past the transport buttons.
+    {
+        constexpr float kUndoW = 24.0f, kRenderW = 74.0f, kGroupGap = 6.0f, kMeterRoom = 40.0f;
+        const float zoneLeft = out.theme.w > 0.0f ? out.theme.x : (out.settings.w > 0.0f ? out.settings.x : 0.0f);
+        if (zoneLeft > 0.0f) {
+            const float viewY = bounds.y + (bounds.h - kRowH) * 0.5f;
+            const float btnW0 = std::clamp(innerH, 20.0f, 32.0f);
+            const float leftEnd = innerX + 4.0f + 4.0f * (btnW0 + 5.0f) + 12.0f + 304.0f + kMeterRoom;
+            float x = zoneLeft - kSettingsGap;
+            const float pairW = 2.0f * kUndoW + kViewGap;
+            const bool withRender = x - (kRenderW + kGroupGap + pairW) >= leftEnd;
+            const bool withPair = withRender || x - pairW >= leftEnd;
+            if (withRender) {
+                out.render = RectPx{x - kRenderW, viewY, kRenderW, kRowH};
+                x = out.render.x - kGroupGap;
+            }
+            if (withPair) {
+                out.redo = RectPx{x - kUndoW, viewY, kUndoW, kRowH};
+                out.undo = RectPx{out.redo.x - kViewGap - kUndoW, viewY, kUndoW, kRowH};
+            }
+        }
+    }
+
     // Same row as the time boxes and the view toggles: 30 px tall, centred in the bar.
     const float rowH = std::min(kRowH, innerH);
     const float rowY = bounds.y + (bounds.h - rowH) * 0.5f;
@@ -90,7 +114,8 @@ void TransportIndicator::render(
     int viewportH,
     const MouseInputState& mouse,
     PanelVisibility views,
-    bool settingsOpen
+    bool settingsOpen,
+    TransportExtras extras
 ) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) return;
 
@@ -142,6 +167,14 @@ void TransportIndicator::render(
 
     drawSettingsIcon(batch, buttons.settings, viewportW, viewportH,
                      drawButton(buttons.settings, settingsOpen, theme::kPaper));
+
+    // Greyed icons when there is nothing to undo / redo (the buttons still draw, like a disabled control).
+    (void)drawButton(buttons.undo, false, theme::kPaper);
+    drawUndoIcon(batch, buttons.undo, viewportW, viewportH, IconStyle{extras.canUndo ? theme::kInk : theme::kSoft});
+    (void)drawButton(buttons.redo, false, theme::kPaper);
+    drawRedoIcon(batch, buttons.redo, viewportW, viewportH, IconStyle{extras.canRedo ? theme::kInk : theme::kSoft});
+    // Render...: the label is drawn by UiRenderer (it owns the font); while rendering the button is lit.
+    (void)drawButton(buttons.render, extras.renderProgress >= 0.0f, theme::kPaper);
 
     drawThemeIcon(batch, buttons.theme, viewportW, viewportH,
                   drawButton(buttons.theme, false, theme::kPaper));

@@ -19,6 +19,12 @@ struct TransportButtonRects {
     // Next theme; just left of the settings button. Empty when the bar has no room for it.
     RectPx theme{};
 
+    // Undo, redo and Render..., in a group just left of the theme button (or of the settings button
+    // when there is no theme button). Each is empty when the bar has no room; undo and redo go last.
+    RectPx undo{};
+    RectPx redo{};
+    RectPx render{};
+
     // View toggles at the right end of the bar: left panel, bottom panel, right panel.
     // Empty when the bar is too narrow for them.
     RectPx viewLeft{};
@@ -31,6 +37,13 @@ struct PanelVisibility {
     bool left{true};
     bool bottom{true};
     bool right{true};
+};
+
+// What the buttons need to know besides the mouse.
+struct TransportExtras {
+    bool canUndo{false};
+    bool canRedo{false};
+    float renderProgress{-1.0f};   // 0..1 while a render runs, < 0 when none
 };
 
 class TransportIndicator {
@@ -50,7 +63,8 @@ public:
         int viewportH,
         const MouseInputState& mouse = {},
         PanelVisibility views = {},
-        bool settingsOpen = false
+        bool settingsOpen = false,
+        TransportExtras extras = {}
     ) const noexcept;
 };
 

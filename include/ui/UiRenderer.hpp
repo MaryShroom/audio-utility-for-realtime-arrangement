@@ -88,7 +88,8 @@ public:
         const PopupMenuState* trackMenu = nullptr,
         std::span<const PopupMenuItem> trackMenuItems = {},
         const BrowserState* browser = nullptr,   // the left panel's content (and the file being dragged)
-        const ToastState* toasts = nullptr       // app-wide messages, drawn over everything
+        const ToastState* toasts = nullptr,      // app-wide messages, drawn over everything
+        TransportExtras transportExtras = {}     // undo / redo / render button state
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }
