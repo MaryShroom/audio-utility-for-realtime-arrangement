@@ -91,6 +91,7 @@ namespace aura::ui {
         int dragSrcClip{-1};
         int dragCurTrack{-1};     // the track it is over now (differs from dragSrcTrack when moved across)
         std::vector<std::vector<AudioClip>> dragLists;   // every track's list at the start of a move
+        std::vector<std::vector<MidiClipInstance>> midiLists;   // the same for MIDI tracks (a MIDI clip move)
         bool dragChanged{false};
 
         // Set by a double-click on a MIDI clip ("open this clip in the piano roll"). UiMain reads it

@@ -807,6 +807,7 @@ void TimelineWidget::update(
             s.selClip = -1;
             s.dragBefore.clear();
             s.midiBefore.clear();
+            s.midiLists.clear();
             const int ti = laneAt(mixer, editTracks, m.y - g.lanes.y + scrollYc);
             if (ti >= 0 &&
                 !isTrackRemoved(mixer, static_cast<std::size_t>(ti))) {
@@ -835,6 +836,14 @@ void TimelineWidget::update(
                             s.dragSrcClip = ci;
                             s.dragCurTrack = ti;
                             s.dragLists.clear();
+                            s.midiLists.clear();
+                            if (zone == Drag::ClipMove) {   // every MIDI track's list, for moving across tracks
+                                for (std::size_t k = 0; k < editTracks; ++k) {
+                                    s.midiLists.push_back(isTrackRemoved(mixer, k) || !mixer->trackAt(k).isMidi()
+                                                              ? std::vector<MidiClipInstance>{}
+                                                              : mixer->trackAt(k).midi->instances());
+                                }
+                            }
                             s.grabBeats = beatAtX(m.x) - c.startBeat;
                             s.dragChanged = false;
                             if (m.leftDoubleClicked) {   // open this clip in the piano roll
@@ -967,7 +976,7 @@ void TimelineWidget::update(
                    static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
                    !isTrackRemoved(mixer, static_cast<std::size_t>(s.dragSrcTrack)) &&
                    mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).isMidi()) {
-            // Moving / trimming a MIDI clip, in beats. It stays on its own track for now.
+            // Moving / trimming a MIDI clip, in beats. A move can go to another MIDI track.
             MidiTrack& midiTrack = *mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).midi;
             const std::size_t srcClip = static_cast<std::size_t>(s.dragSrcClip);
             const MidiClipInstance& orig = s.midiBefore[srcClip];
@@ -975,9 +984,40 @@ void TimelineWidget::update(
             const double lastBeat = static_cast<double>(kBeats);
 
             MidiClipInstance c = orig;
+            bool acrossDone = false;   // a move to another track is applied in full inside the branch below
             if (s.drag == Drag::ClipMove) {
                 c.startBeat = std::clamp(snapBeat(mouseBeat - s.grabBeats), 0.0,
                                          std::max(0.0, lastBeat - orig.lengthBeats));
+
+                // The MIDI track under the mouse (above the first / below the last lane = the nearest
+                // track); over an audio track it stays where it was.
+                const std::size_t src = static_cast<std::size_t>(s.dragSrcTrack);
+                const int row = laneNearest(mixer, editTracks, m.y - g.lanes.y + scrollYc);
+                std::size_t dst = static_cast<std::size_t>(std::max(row, 0));
+                if (dst >= editTracks || dst >= s.midiLists.size() || isTrackRemoved(mixer, dst) ||
+                    !mixer->trackAt(dst).isMidi()) {
+                    dst = static_cast<std::size_t>(s.dragCurTrack);
+                }
+                // Left a track it was only passing over: put that track back as it was.
+                if (static_cast<int>(dst) != s.dragCurTrack && s.dragCurTrack != s.dragSrcTrack) {
+                    const std::size_t prev = static_cast<std::size_t>(s.dragCurTrack);
+                    if (prev < s.midiLists.size() && !isTrackRemoved(mixer, prev) && mixer->trackAt(prev).isMidi())
+                        mixer->trackAt(prev).midi->setInstances(s.midiLists[prev]);
+                }
+                s.dragCurTrack = static_cast<int>(dst);
+
+                if (dst != src) {
+                    std::vector<MidiClipInstance> srcWork = s.midiBefore;
+                    srcWork.erase(srcWork.begin() + static_cast<std::ptrdiff_t>(srcClip));
+                    std::vector<MidiClipInstance> dstWork = s.midiLists[dst];
+                    dstWork.push_back(c);
+                    s.selTrack = static_cast<int>(dst);
+                    s.selClip = static_cast<int>(dstWork.size()) - 1;
+                    midiTrack.setInstances(std::move(srcWork));
+                    mixer->trackAt(dst).midi->setInstances(std::move(dstWork));
+                    s.dragChanged = true;
+                    acrossDone = true;
+                }
             } else if (s.drag == Drag::ClipTrimEnd) {
                 const double end = std::clamp(snapBeat(mouseBeat), orig.startBeat + kMinClipBeats,
                                               std::max(orig.startBeat + kMinClipBeats, lastBeat));
@@ -992,14 +1032,19 @@ void TimelineWidget::update(
                 c.lengthBeats = orig.lengthBeats - delta;
             }
 
-            const bool changed = c.startBeat != orig.startBeat || c.lengthBeats != orig.lengthBeats ||
-                                 c.offsetBeats != orig.offsetBeats;
-            if (changed || s.dragChanged) {
-                std::vector<MidiClipInstance> work = s.midiBefore;
-                work[srcClip] = c;
-                midiTrack.setInstances(std::move(work));
-                s.dragChanged = true;
+            if (!acrossDone) {
+                const bool changed = c.startBeat != orig.startBeat || c.lengthBeats != orig.lengthBeats ||
+                                     c.offsetBeats != orig.offsetBeats;
+                if (changed || s.dragChanged) {
+                    std::vector<MidiClipInstance> work = s.midiBefore;
+                    work[srcClip] = c;
+                    midiTrack.setInstances(std::move(work));
+                    s.selTrack = s.dragSrcTrack;
+                    s.selClip = s.dragSrcClip;
+                    s.dragChanged = true;
+                }
             }
+
         } else if (isClipDrag(s.drag) && s.dragSrcTrack >= 0 && s.dragSrcClip >= 0 &&
                    static_cast<std::size_t>(s.dragSrcClip) < s.dragBefore.size() && mixer != nullptr &&
                    static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
@@ -1098,8 +1143,19 @@ void TimelineWidget::update(
                 static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
                 !isTrackRemoved(mixer, static_cast<std::size_t>(s.dragSrcTrack)) && undo != nullptr) {
                 MidiTrack& mt = *mixer->trackAt(static_cast<std::size_t>(s.dragSrcTrack)).midi;
+                if (s.dragCurTrack != s.dragSrcTrack && s.dragCurTrack >= 0 &&
+                    static_cast<std::size_t>(s.dragCurTrack) < s.midiLists.size() &&
+                    !isTrackRemoved(mixer, static_cast<std::size_t>(s.dragCurTrack)) &&
+                    mixer->trackAt(static_cast<std::size_t>(s.dragCurTrack)).isMidi()) {
+                    MidiTrack& dstMt = *mixer->trackAt(static_cast<std::size_t>(s.dragCurTrack)).midi;
+                    std::vector<SetMidiTracksInstancesCommand::Entry> entries;
+                    entries.push_back({&mt, std::move(s.midiBefore), mt.instances()});
+                    entries.push_back({&dstMt, s.midiLists[static_cast<std::size_t>(s.dragCurTrack)], dstMt.instances()});
+                    undo->execute(std::make_unique<SetMidiTracksInstancesCommand>(std::move(entries), "Move MIDI Clip To Track"));
+                } else {
                 const char* label = s.drag == Drag::ClipMove ? "Move MIDI Clip" : "Trim MIDI Clip";
                 undo->execute(std::make_unique<SetMidiInstancesCommand>(mt, std::move(s.midiBefore), mt.instances(), label));
+                }
             }
         } else if (s.dragChanged && mixer != nullptr && s.dragSrcTrack >= 0 &&
             static_cast<std::size_t>(s.dragSrcTrack) < editTracks &&
@@ -1122,6 +1178,7 @@ void TimelineWidget::update(
         s.dragBefore.clear();
         s.midiBefore.clear();
         s.dragLists.clear();
+        s.midiLists.clear();
         s.dragChanged = false;
     }
     // A press-and-release without moving: in the ruler it moves the playhead, in the lanes it

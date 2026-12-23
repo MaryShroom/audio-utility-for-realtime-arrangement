@@ -144,7 +144,7 @@
   - [x] Double-click a MIDI clip opens the piano roll on that clip's pattern (replaces the demo pattern)
   - [x] CLIPS tab (section 3): pattern and audio cards, + new pattern, drag onto lanes, rename, duplicate, delete, linked marker. All checked in the app.
   - [x] Short clips can be trimmed (grab zone is at most a third of the clip; clips under 9 px only move)
-  - [ ] Move a MIDI clip to another MIDI track by dragging (audio clips already can)
+  - [ ] Move a MIDI clip to another MIDI track by dragging (built, not yet tried: over an audio lane it stays on the last MIDI track; one undo step, "Move MIDI Clip To Track")
   - [ ] CLIPS: delete a pattern together with its clips, or free its slot; undo for rename, new and duplicate; copy, paste and mouse placement in the rename box
   - [ ] CLIPS: remove or relink audio files from the AUDIO CLIPS list
   - [ ] PLUGINS tab (still a placeholder)

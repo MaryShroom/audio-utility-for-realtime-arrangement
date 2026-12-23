@@ -91,6 +91,27 @@ private:
     std::string label_;
 };
 
+// Replaces the clip list of several MIDI tracks in one undo step (moving a MIDI clip to another track).
+class SetMidiTracksInstancesCommand final : public Command {
+public:
+    struct Entry {
+        MidiTrack* track;
+        std::vector<MidiClipInstance> before;
+        std::vector<MidiClipInstance> after;
+    };
+
+    SetMidiTracksInstancesCommand(std::vector<Entry> entries, std::string cmdLabel)
+        : entries_(std::move(entries)), label_(std::move(cmdLabel)) {}
+
+    [[nodiscard]] std::string label() const override { return label_; }
+    void execute() override { for (Entry& e : entries_) if (e.track) e.track->setInstances(e.after); }
+    void undo() override { for (Entry& e : entries_) if (e.track) e.track->setInstances(e.before); }
+
+private:
+    std::vector<Entry> entries_;
+    std::string label_;
+};
+
 // Renames a track. The track must outlive the command: clear the undo stack when tracks are removed.
 class RenameTrackCommand final : public Command {
 public:
