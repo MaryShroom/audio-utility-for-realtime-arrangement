@@ -93,6 +93,9 @@ struct BrowserState {
     bool renameReady{false};
     std::uint32_t renamePatternId{0};
     std::string renameText;
+    bool deleteReady{false};             // one frame: the Delete button was clicked
+    std::uint32_t deletePatternId{0};
+    int selectPatternId{-1};             // select this pattern's card on the next rebuild (a new duplicate)
     bool duplicateReady{false};          // one frame: the Duplicate button was clicked
     std::uint32_t duplicatePatternId{0};
     struct PeakEntry {
@@ -166,7 +169,7 @@ public:
     [[nodiscard]] static float cardsHeight(const BrowserState& s) noexcept;
     [[nodiscard]] static RectPx cardRect(const BrowserState& s, RectPx body, int card) noexcept;   // on screen
     [[nodiscard]] static RectPx newPatternRect(const BrowserState& s, RectPx body) noexcept;       // on screen
-    // The two buttons under the CLIPS list: 0 = Rename, 1 = Duplicate (they act on the selected pattern).
+    // The two buttons under the CLIPS list: 0 = Rename, 1 = Duplicate, 2 = Delete (they act on the selected pattern).
     [[nodiscard]] static RectPx actionRect(RectPx body, int index) noexcept;
     // True when a pattern card is selected (the buttons work).
     [[nodiscard]] static bool patternSelected(const BrowserState& s) noexcept;

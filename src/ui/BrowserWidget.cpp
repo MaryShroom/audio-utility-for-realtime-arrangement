@@ -196,6 +196,15 @@ void BrowserWidget::rebuildCards(BrowserState& s, const MidiPatternStore& patter
                                  const AudioPool& pool, double beatsPerBar, double framesPerBeat) noexcept {
     try {
         s.sinceCards = 0.0f;
+        // The selection is remembered by what it is, not by its position: cards come and go.
+        int keepPattern = s.selectPatternId;
+        std::string keepPath;
+        if (keepPattern < 0 && s.cardSelected >= 0 && static_cast<std::size_t>(s.cardSelected) < s.cards.size()) {
+            const ClipCard& old = s.cards[static_cast<std::size_t>(s.cardSelected)];
+            if (old.audio) keepPath = old.path;
+            else keepPattern = static_cast<int>(old.patternId);
+        }
+        s.selectPatternId = -1;
         std::vector<ClipCard> cards;
         const std::size_t np = patterns.count();
         cards.reserve(np + pool.size());
@@ -211,6 +220,7 @@ void BrowserWidget::rebuildCards(BrowserState& s, const MidiPatternStore& patter
 
         for (std::size_t id = 0; id < np; ++id) {
             const auto pid = static_cast<std::uint32_t>(id);
+            if (patterns.isRemoved(pid)) continue;
             ClipCard c;
             c.patternId = pid;
             c.uses = used[id];
@@ -263,7 +273,15 @@ void BrowserWidget::rebuildCards(BrowserState& s, const MidiPatternStore& patter
             cards.push_back(std::move(c));
         }
         s.cards = std::move(cards);
-        if (s.cardSelected >= static_cast<int>(s.cards.size())) s.cardSelected = -1;
+        s.cardSelected = -1;
+        for (std::size_t i = 0; i < s.cards.size(); ++i) {
+            const ClipCard& c = s.cards[i];
+            if (c.audio ? (!keepPath.empty() && c.path == keepPath) : (keepPattern >= 0 && c.patternId == static_cast<std::uint32_t>(keepPattern))) {
+                s.cardSelected = static_cast<int>(i);
+                break;
+            }
+        }
+        if (s.editCard >= static_cast<int>(s.patternCards)) s.editCard = -1;
         if (s.pressCard >= static_cast<int>(s.cards.size())) s.pressCard = -1;
     } catch (...) {
         s.cards.clear();
@@ -309,7 +327,7 @@ RectPx BrowserWidget::newPatternRect(const BrowserState& s, RectPx body) noexcep
 
 RectPx BrowserWidget::actionRect(RectPx body, int index) noexcept {
     const float stripY = body.y + body.h - kStatusH;
-    const float w = std::floor((body.w - 3.0f * kCardPad) * 0.5f);
+    const float w = std::floor((body.w - 4.0f * kCardPad) / 3.0f);
     return RectPx{body.x + kCardPad + static_cast<float>(index) * (w + kCardPad), stripY + std::floor((kStatusH - kActionBtnH) * 0.5f),
                   w, kActionBtnH};
 }
@@ -484,6 +502,9 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
             else if (pointInRect(actionRect(body, 1), mouse.x, mouse.y)) {
                 s.duplicateReady = true;
                 s.duplicatePatternId = s.cards[static_cast<std::size_t>(s.cardSelected)].patternId;
+            } else if (pointInRect(actionRect(body, 2), mouse.x, mouse.y)) {
+                s.deleteReady = true;
+                s.deletePatternId = s.cards[static_cast<std::size_t>(s.cardSelected)].patternId;
             }
         }
         return;
@@ -611,11 +632,13 @@ void renderCards(const Painter& paint, const TextPainter& words, const FontAtlas
         paint.fill(st, body, theme::kPaper);
         paint.hLine(st.x, st.y, st.w, body, theme::kGrid);
         const bool on = W::patternSelected(s);
-        static const char* const kNames[2] = {"Rename", "Duplicate"};
-        for (int b = 0; b < 2; ++b) {
+        static const char* const kNames[3] = {"Rename", "Duplicate", "Delete"};
+        static const char* const kShort[3] = {"Ren", "Dup", "Del"};   // when the full word does not fit
+        for (int b = 0; b < 3; ++b) {
             const RectPx br = W::actionRect(body, b);
             paint.outline(br, body, on ? theme::kInk : theme::kGrid);
-            words.centred(kNames[b], br, body, on ? theme::kInk : theme::kSoft);
+            const char* label = font.measureTextWidth(kNames[b]) + 8.0f <= br.w ? kNames[b] : kShort[b];
+            words.centred(label, br, body, on ? theme::kInk : theme::kSoft);
         }
     }
 

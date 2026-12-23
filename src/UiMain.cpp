@@ -1514,7 +1514,28 @@ int main() {
                     toastState.push("No room for more patterns.", aura::ui::ToastLevel::Warning);
                 } else {
                     browserState.sinceCards = 1000.0f;
-                    browserState.cardSelected = static_cast<int>(id);   // patterns come first: card index = id
+                    browserState.selectPatternId = static_cast<int>(id);
+                }
+            }
+            // Delete: only a pattern no clip plays (undoable). It is hidden, not freed.
+            if (browserState.deleteReady) {
+                browserState.deleteReady = false;
+                const std::uint32_t id = browserState.deletePatternId;
+                if (patternStore.valid(id) && !patternStore.isRemoved(id)) {
+                    int uses = 0;
+                    for (std::size_t t = 0; t < mixer.trackCount(); ++t) {
+                        const MixerTrack& mt = mixer.trackAt(t);
+                        if (mt.isRemoved() || !mt.isMidi()) continue;
+                        for (const MidiClipInstance& ci : mt.midi->instances()) uses += (ci.patternId == id) ? 1 : 0;
+                    }
+                    if (uses > 0) {
+                        toastState.push(patternStore.name(id) + " is used by " + std::to_string(uses) +
+                                        (uses == 1 ? " clip" : " clips") + ". Delete those clips first.",
+                                        aura::ui::ToastLevel::Warning);
+                    } else {
+                        undoStack.execute(std::make_unique<RemovePatternCommand>(patternStore, id, patternStore.name(id)));
+                        browserState.sinceCards = 1000.0f;
+                    }
                 }
             }
 

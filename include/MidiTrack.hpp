@@ -41,6 +41,11 @@ public:
     [[nodiscard]] MidiPattern& pattern(std::uint32_t id) { return slots_[id]->pattern; }
     [[nodiscard]] const MidiPattern& pattern(std::uint32_t id) const { return slots_[id]->pattern; }
 
+    // Deleted from the CLIPS list (UI thread only; undoable). The slot and its id stay, so clips and
+    // the audio thread never point at freed memory. Only a pattern no clip uses may be removed.
+    [[nodiscard]] bool isRemoved(std::uint32_t id) const noexcept { return valid(id) && slots_[id]->removed; }
+    void setRemoved(std::uint32_t id, bool removed) noexcept { if (valid(id)) slots_[id]->removed = removed; }
+
     [[nodiscard]] const std::string& name(std::uint32_t id) const { return slots_[id]->name; }
     void setName(std::uint32_t id, std::string name) { slots_[id]->name = std::move(name); }
 
@@ -57,6 +62,7 @@ private:
     struct Slot {
         explicit Slot(std::string n) : name(std::move(n)) {}
         std::string name;
+        bool removed{false};       // UI thread
         MidiPattern pattern;       // UI thread
         MidiPatternBridge bridge;  // hands copies of `pattern` to the audio thread
     };

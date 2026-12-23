@@ -124,6 +124,23 @@ private:
     std::uint8_t after_;
 };
 
+// Deletes a pattern from the CLIPS list (it is only hidden: see MidiPatternStore::setRemoved).
+// The store must outlive the command.
+class RemovePatternCommand final : public Command {
+public:
+    RemovePatternCommand(MidiPatternStore& store, std::uint32_t id, std::string name)
+        : store_(&store), id_(id), name_(std::move(name)) {}
+
+    [[nodiscard]] std::string label() const override { return "Delete Pattern " + name_; }
+    void execute() override { store_->setRemoved(id_, true); }
+    void undo() override { store_->setRemoved(id_, false); }
+
+private:
+    MidiPatternStore* store_;
+    std::uint32_t id_;
+    std::string name_;
+};
+
 // Replaces a MIDI track's clip list (move, trim, split, delete, duplicate). Undo puts the old list
 // back. The track must outlive the command: clear the undo stack when tracks are removed.
 class SetMidiInstancesCommand final : public Command {
