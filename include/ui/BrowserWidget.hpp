@@ -41,6 +41,7 @@ struct ClipCard {
     std::string name;
     std::string info;                // "2 bars - used x3" / "8 beats"
     std::string path;                // audio only: the key in the AudioPool
+    int uses{0};                     // patterns: clip instances that play it (2 or more: linked)
     std::vector<MiniNote> notes;     // patterns: the preview
     std::vector<float> peaks;        // audio: 0..1 per column of the thumbnail
 };
@@ -84,6 +85,16 @@ struct BrowserState {
     bool newPatternReady{false};         // one frame: "+ new pattern" was clicked
     bool dropPatternReady{false};        // one frame: a pattern card was let go at (dropX, dropY)
     int dropPatternId{-1};
+    // Renaming a pattern in place (double-click its card, or the Rename button). The box is edited
+    // here; Enter / a click elsewhere hands the text to UiMain through renameReady.
+    int editCard{-1};
+    std::string editText;
+    std::size_t editCursor{0}, editAnchor{0};
+    bool renameReady{false};
+    std::uint32_t renamePatternId{0};
+    std::string renameText;
+    bool duplicateReady{false};          // one frame: the Duplicate button was clicked
+    std::uint32_t duplicatePatternId{0};
     struct PeakEntry {
         std::string path;
         std::size_t frames{0};
@@ -126,6 +137,8 @@ public:
     static constexpr float kMinPreviewPanelW = 150.0f;   // narrower than this: no preview
     static constexpr int kPeakColumns = 48;
     static constexpr std::size_t kMaxPreviewNotes = 64;
+    static constexpr float kActionBtnH = 20.0f;      // Rename / Duplicate, in the strip under the list
+    static constexpr std::size_t kMaxNameBytes = 31;
     static constexpr float kRebuildSec = 0.25f;
     static constexpr std::size_t kMaxRows = 2000;   // a huge folder must not stall the UI
 
@@ -153,6 +166,11 @@ public:
     [[nodiscard]] static float cardsHeight(const BrowserState& s) noexcept;
     [[nodiscard]] static RectPx cardRect(const BrowserState& s, RectPx body, int card) noexcept;   // on screen
     [[nodiscard]] static RectPx newPatternRect(const BrowserState& s, RectPx body) noexcept;       // on screen
+    // The two buttons under the CLIPS list: 0 = Rename, 1 = Duplicate (they act on the selected pattern).
+    [[nodiscard]] static RectPx actionRect(RectPx body, int index) noexcept;
+    // True when a pattern card is selected (the buttons work).
+    [[nodiscard]] static bool patternSelected(const BrowserState& s) noexcept;
+    static void beginEdit(BrowserState& s, int card) noexcept;
     // The card under (x, y), or -1.
     [[nodiscard]] static int cardAt(const BrowserState& s, RectPx body, float x, float y) noexcept;
 

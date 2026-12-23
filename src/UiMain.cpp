@@ -396,6 +396,7 @@ int main() {
     // loaded once and kept for the whole session (the audio thread points at them), so they are
     // never freed while the clips may still play.
     aura::ui::BrowserState browserState;
+    bool browserTyping = false;   // the pattern-name box has the keyboard (text input is on)
     aura::ui::ToastState toastState;   // app-wide messages (bottom right)
     {
         std::error_code ec;
@@ -898,6 +899,7 @@ int main() {
             timelineState.openRollClip = -1;
             timelineState.renameRequest = -1;
             timelineState.renameTrack = -1;
+            browserState.editCard = -1;
             window.setTextInput(false);
             mixerState.drag = aura::ui::MixerState::Drag::None;
             mixerState.activeTrack = 0;
@@ -1206,7 +1208,7 @@ int main() {
 
         // Renaming a track: the text box owns the keyboard, so shortcuts (Delete, S, Ctrl+Z ...) are
         // switched off while it is open.
-        if (timelineState.renameTrack >= 0) {
+        if (timelineState.renameTrack >= 0 || browserState.editCard >= 0) {
             mouse.deletePressed = mouse.splitPressed = mouse.duplicatePressed = false;
             mouse.copyPressed = mouse.cutPressed = mouse.pastePressed = false;
             mouse.selectAllPressed = mouse.deselectPressed = false;
@@ -1492,6 +1494,29 @@ int main() {
                 }
             }
             aura::ui::BrowserWidget::update(browserState, bm, rawMouse, dtSec, body);
+
+            // The pattern-name box needs typed characters; the track-name box turns them on for itself.
+            if ((browserState.editCard >= 0) != browserTyping) {
+                browserTyping = browserState.editCard >= 0;
+                if (browserTyping || timelineState.renameTrack < 0) window.setTextInput(browserTyping);
+            }
+            if (browserState.renameReady) {
+                browserState.renameReady = false;
+                if (patternStore.valid(browserState.renamePatternId)) {
+                    patternStore.setName(browserState.renamePatternId, browserState.renameText);
+                    browserState.sinceCards = 1000.0f;
+                }
+            }
+            if (browserState.duplicateReady) {
+                browserState.duplicateReady = false;
+                const std::uint32_t id = patternStore.clone(browserState.duplicatePatternId);
+                if (id == kNoPattern) {
+                    toastState.push("No room for more patterns.", aura::ui::ToastLevel::Warning);
+                } else {
+                    browserState.sinceCards = 1000.0f;
+                    browserState.cardSelected = static_cast<int>(id);   // patterns come first: card index = id
+                }
+            }
 
             // Where a dragged file would land (shown on the timeline), and the drop itself.
             const double beatsPerBar = std::max(1.0, static_cast<double>(transport.beatsPerBar()));

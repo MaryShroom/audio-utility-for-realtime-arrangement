@@ -142,6 +142,7 @@
   - [x] MIDI track type (`MidiTrack`, `MidiPatternStore`), played through individual `PolySynth` (see "Per-track synths")
   - [x] MIDI clips on the timeline: drawn with a note preview, select, move, trim, split (`S`), duplicate (`Ctrl+D`), delete, undo / redo
   - [x] Double-click a MIDI clip opens the piano roll on that clip's pattern (replaces the demo pattern)
+  - [x] CLIPS tab: pattern cards (bars, used xK, preview), audio cards (beats, waveform), + new pattern, drag card onto a lane
   - [ ] CLIPS browser tab: list, drag onto a lane, "Make unique" (tab is a placeholder; FILES tab is done, see "Browser panel")
 - [ ] **Per-track synths (MIDI tracks with their own instrument)**
   - [x] Give each MIDI track its own `PolySynth`, created only for MIDI tracks, instead of the one shared `pianoSynth` in `UiMain` (replaces the shared-synth step above)

@@ -5,6 +5,7 @@
 #include "ProjectIO.hpp"
 
 #include "ui/PaintKit.hpp"
+#include "ui/TextEdit.hpp"
 #include "ui/TextWrap.hpp"
 
 #include <algorithm>
@@ -212,6 +213,7 @@ void BrowserWidget::rebuildCards(BrowserState& s, const MidiPatternStore& patter
             const auto pid = static_cast<std::uint32_t>(id);
             ClipCard c;
             c.patternId = pid;
+            c.uses = used[id];
             c.name = patterns.name(pid);
             const MidiPattern& pat = patterns.pattern(pid);
             const int bars = patternBars(pat, beatsPerBar);
@@ -305,6 +307,25 @@ RectPx BrowserWidget::newPatternRect(const BrowserState& s, RectPx body) noexcep
     return RectPx{list.x + kCardPad, list.y + newBtnTop(s) - s.scrollY, list.w - 2.0f * kCardPad - kScrollbarW, kNewBtnH};
 }
 
+RectPx BrowserWidget::actionRect(RectPx body, int index) noexcept {
+    const float stripY = body.y + body.h - kStatusH;
+    const float w = std::floor((body.w - 3.0f * kCardPad) * 0.5f);
+    return RectPx{body.x + kCardPad + static_cast<float>(index) * (w + kCardPad), stripY + std::floor((kStatusH - kActionBtnH) * 0.5f),
+                  w, kActionBtnH};
+}
+
+bool BrowserWidget::patternSelected(const BrowserState& s) noexcept {
+    return s.cardSelected >= 0 && static_cast<std::size_t>(s.cardSelected) < s.patternCards;
+}
+
+void BrowserWidget::beginEdit(BrowserState& s, int card) noexcept {
+    if (card < 0 || static_cast<std::size_t>(card) >= s.patternCards) return;
+    s.editCard = card;
+    s.editText = s.cards[static_cast<std::size_t>(card)].name;
+    s.editAnchor = 0;                    // everything selected: typing replaces the old name
+    s.editCursor = s.editText.size();
+}
+
 int BrowserWidget::cardAt(const BrowserState& s, RectPx body, float x, float y) noexcept {
     if (!pointInRect(listRect(body), x, y)) return -1;
     for (int i = 0; i < static_cast<int>(s.cards.size()); ++i) {
@@ -324,9 +345,49 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
     if (!visible) {   // hidden (folded, or too small): let go of anything in progress
         s.pressRow = -1;
         s.pressCard = -1;
+        s.editCard = -1;
         s.dragging = false;
         s.dragPatternId = -1;
         return;
+    }
+
+    // Renaming a pattern: the box owns the keyboard until Enter, Esc or a click elsewhere.
+    if (s.editCard >= 0) {
+        namespace te = textedit;
+        const bool stale = s.tab != BrowserState::Tab::Clips || static_cast<std::size_t>(s.editCard) >= s.patternCards;
+        const bool inBox = !stale && pointInRect(cardRect(s, body, s.editCard), mouse.x, mouse.y);
+        const bool commit = rawMouse.enterKey || (mouse.leftPressed && !inBox);
+        if (stale || rawMouse.deselectPressed) {   // Esc (or the card vanished): cancel
+            s.editCard = -1;
+            s.pressCard = -1;
+        } else if (commit) {
+            const ClipCard& c = s.cards[static_cast<std::size_t>(s.editCard)];
+            if (s.editText.find_first_not_of(' ') != std::string::npos && s.editText != c.name) {
+                s.renameReady = true;
+                s.renamePatternId = c.patternId;
+                s.renameText = s.editText;
+            }
+            s.editCard = -1;
+        } else {
+            std::string& txt = s.editText;
+            std::size_t& cur = s.editCursor;
+            std::size_t& anc = s.editAnchor;
+            cur = std::min(cur, txt.size());
+            anc = std::min(anc, txt.size());
+            const bool extend = rawMouse.shiftHeld;
+            if (rawMouse.selectAllPressed) te::selectAll(txt, cur, anc);
+            if (rawMouse.text[0] != '\0') te::insert(txt, cur, anc, rawMouse.text, kMaxNameBytes);
+            if (rawMouse.backspaceKey) te::backspace(txt, cur, anc);
+            if (rawMouse.deleteKey) te::del(txt, cur, anc);
+            if (rawMouse.leftKey) te::moveLeft(txt, cur, anc, extend);
+            if (rawMouse.rightKey) te::moveRight(txt, cur, anc, extend);
+            if (rawMouse.homeKey) te::moveHome(cur, anc, extend);
+            if (rawMouse.endKey) te::moveEnd(txt, cur, anc, extend);
+            s.pressCard = -1;   // the click that opened the box must not turn into a drag later
+            return;   // a click inside the box does nothing more; everything else waits
+        }
+        if (stale || rawMouse.deselectPressed || rawMouse.enterKey) return;
+        // (a click elsewhere committed: it still acts below)
     }
 
     // A drag in progress is followed with the raw mouse, even outside the panel.
@@ -387,6 +448,7 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
                 s.tab = static_cast<BrowserState::Tab>(t);
                 s.pressRow = -1;
                 s.pressCard = -1;
+                s.editCard = -1;
                 s.scrollY = 0.0f;
                 s.sinceCards = 1000.0f;   // fresh cards next frame
                 if (s.tab == BrowserState::Tab::Files) rescan(s);
@@ -406,12 +468,22 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
                 } else {
                     const int card = cardAt(s, body, mouse.x, mouse.y);
                     if (card >= 0) {
+                        const bool again = (s.cardSelected == card);
                         s.cardSelected = card;
+                        if (again && mouse.leftDoubleClicked) beginEdit(s, card);   // patterns only
                         s.pressCard = card;
                         s.pressX = mouse.x;
                         s.pressY = mouse.y;
                     }
                 }
+            }
+        }
+        // Rename / Duplicate act on the selected pattern.
+        if (mouse.leftPressed && patternSelected(s)) {
+            if (pointInRect(actionRect(body, 0), mouse.x, mouse.y)) beginEdit(s, s.cardSelected);
+            else if (pointInRect(actionRect(body, 1), mouse.x, mouse.y)) {
+                s.duplicateReady = true;
+                s.duplicatePatternId = s.cards[static_cast<std::size_t>(s.cardSelected)].patternId;
             }
         }
         return;
@@ -482,8 +554,33 @@ void renderCards(const Painter& paint, const TextPainter& words, const FontAtlas
         const RectPx pv{r.x + r.w - prevW - 5.0f, r.y + 4.0f, prevW, r.h - 8.0f};
         const float textW = std::max(0.0f, r.w - prevW - (preview ? 16.0f : 12.0f));
         const RectPx textClip{r.x, std::max(r.y, list.y), textW + 6.0f, r.h};
-        words.text(c.name.c_str(), r.x + 6.0f, r.y + 5.0f, textClip, theme::kInk);
-        words.text(c.info.c_str(), r.x + 6.0f, r.y + 5.0f + lineH + 3.0f, textClip, theme::kSoft);
+        const bool linked = !c.audio && c.uses > 1;
+        if (i == s.editCard) {
+            // The name as a text box: selection, text, cursor.
+            const RectPx box{r.x + 3.0f, r.y + 3.0f, std::max(10.0f, textW), lineH + 4.0f};
+            paint.fill(box, list, theme::kPaper);
+            paint.outline(box, list, theme::kInk);
+            const RectPx inner{box.x + 1.0f, box.y, box.w - 2.0f, box.h};
+            const std::size_t lo = std::min(s.editCursor, s.editAnchor), hi = std::max(s.editCursor, s.editAnchor);
+            const float x0 = box.x + 4.0f;
+            const float selA = font.measureTextWidth(s.editText.substr(0, lo).c_str());
+            const float selB = font.measureTextWidth(s.editText.substr(0, hi).c_str());
+            if (hi > lo) paint.fill(RectPx{x0 + selA, box.y + 2.0f, selB - selA, box.h - 4.0f}, inner, theme::kGrid);
+            words.text(s.editText.c_str(), x0, box.y + 2.0f, inner, theme::kInk);
+            const float cx = x0 + font.measureTextWidth(s.editText.substr(0, std::min(s.editCursor, s.editText.size())).c_str());
+            paint.vLine(std::floor(cx), box.y + 2.0f, box.h - 4.0f, inner, theme::kInk);
+        } else {
+            words.text(c.name.c_str(), r.x + 6.0f, r.y + 5.0f, textClip, theme::kInk);
+        }
+        words.text(c.info.c_str(), r.x + 6.0f, r.y + 5.0f + lineH + 3.0f + (i == s.editCard ? 2.0f : 0.0f),
+                   textClip, theme::kSoft);
+        if (linked) {   // two linked squares, like on the timeline clips
+            const ColorRgb ic = theme::kInk;
+            const float ix = r.x + r.w - (preview ? W::kPreviewW + 5.0f : 0.0f) - 22.0f;
+            const float iy = r.y + r.h - 12.0f;
+            paint.outline(RectPx{ix, iy, 7.0f, 6.0f}, list, ic);
+            paint.outline(RectPx{ix + 4.0f, iy, 7.0f, 6.0f}, list, ic);
+        }
         if (!preview) continue;
 
         paint.outline(pv, list, theme::kGrid);
@@ -505,6 +602,20 @@ void renderCards(const Painter& paint, const TextPainter& words, const FontAtlas
                 const float h = std::max(1.0f, std::floor(p * half));
                 paint.vLine(pv.x + 2.0f + x, mid - h, h * 2.0f, list, theme::kInk);
             }
+        }
+    }
+
+    // The strip under the list: Rename and Duplicate (they act on the selected pattern).
+    {
+        const RectPx st{body.x, body.y + body.h - W::kStatusH, body.w, W::kStatusH};
+        paint.fill(st, body, theme::kPaper);
+        paint.hLine(st.x, st.y, st.w, body, theme::kGrid);
+        const bool on = W::patternSelected(s);
+        static const char* const kNames[2] = {"Rename", "Duplicate"};
+        for (int b = 0; b < 2; ++b) {
+            const RectPx br = W::actionRect(body, b);
+            paint.outline(br, body, on ? theme::kInk : theme::kGrid);
+            words.centred(kNames[b], br, body, on ? theme::kInk : theme::kSoft);
         }
     }
 
