@@ -499,6 +499,22 @@ void TimelineWidget::update(
     UndoStack* undo,
     MidiPatternStore* patterns
 ) noexcept {
+    // The snap list, while it is open, gets the mouse first: a click picks a row or closes it, and goes no further.
+    s.snapHot = -1;
+    if (s.snapOpen) {
+        const TitleBar tb = titleBar(bounds);
+        if (tb.snapButton.w <= 0.0f || m.deselectPressed) s.snapOpen = false;
+        for (int i = 0; i < kSnapChoices && s.snapOpen; ++i) {
+            if (pointInRect(tb.snapList[i], m.x, m.y)) s.snapHot = i;
+        }
+        if (s.snapOpen && (m.leftPressed || m.rightPressed)) {
+            if (m.leftPressed && s.snapHot >= 0) s.snapIndex = s.snapHot;
+            s.snapOpen = false;
+            s.snapHot = -1;
+            return;
+        }
+    }
+
     // Clip editing works in frames; the screen is in pixels (s.pxPerBeat per beat).
     const double sr = sampleRate > 0 ? static_cast<double>(sampleRate) : 48000.0;
 
@@ -564,12 +580,10 @@ void TimelineWidget::update(
             s.targetScrollX = s.scrollX;
         }
     }
-    // Title-row toolbar: pick a snap, toggle follow.
+    // Title-row toolbar: open the snap list, toggle follow.
     if (s.drag == TimelineState::Drag::None && !s.zoomSliderDrag && m.leftPressed) {
         const TitleBar tb = titleBar(bounds);
-        for (int i = 0; i < kSnapChoices; ++i) {
-            if (tb.snap[i].w > 0.0f && pointInRect(tb.snap[i], m.x, m.y)) s.snapIndex = i;
-        }
+        if (tb.snapButton.w > 0.0f && pointInRect(tb.snapButton, m.x, m.y)) s.snapOpen = true;
         if (tb.follow.w > 0.0f && pointInRect(tb.follow, m.x, m.y)) {
             s.follow = !s.follow;
             s.followPaused = false;
@@ -1442,12 +1456,13 @@ void TimelineWidget::render(
             {
                 const TitleBar tb = titleBar(bounds);
                 if (tb.snapLabel.w > 0.0f) smallWords.centred("SNAP", tb.snapLabel, bounds, theme::kSoft);
-                for (int i = 0; i < kSnapChoices; ++i) {
-                    if (tb.snap[i].w <= 0.0f) continue;
-                    const bool on = (i == state.snapIndex);
-                    if (on) paint.fill(tb.snap[i], bounds, theme::kInk);
-                    paint.outline(tb.snap[i], bounds, theme::kInk);
-                    smallWords.centred(snapName(i), tb.snap[i], bounds, on ? theme::kPaper : theme::kInk);
+                if (tb.snapButton.w > 0.0f) {   // the current snap, and a small arrow
+                    paint.outline(tb.snapButton, bounds, theme::kInk);
+                    smallWords.centred(snapName(state.snapIndex),
+                                       RectPx{tb.snapButton.x, tb.snapButton.y, tb.snapButton.w - 16.0f, tb.snapButton.h},
+                                       bounds, theme::kInk);
+                    drawFoldArrow(paint, RectPx{tb.snapButton.x + tb.snapButton.w - 18.0f, tb.snapButton.y, 14.0f, tb.snapButton.h},
+                                  bounds, false, theme::kInk);
                 }
                 if (tb.follow.w > 0.0f) {
                     if (state.follow) paint.fill(tb.follow, bounds, theme::kInk);
@@ -1493,12 +1508,13 @@ void TimelineWidget::render(
                                view, theme::kSelTint);
                 }
                 if (state.hasLoop) {
-                    const float lx1 = beatToX(state.loopStartBeat);
-                    const float lx2 = beatToX(state.loopEndBeat);
-                    if (state.loopOn) paint.fill(RectPx{lx1, view.y, lx2 - lx1, view.h}, view, theme::kLoopTint);
+                    // Whole pixels, 1 px edges: the same rule as the grid lines.
+                    const float lx1 = std::floor(beatToX(state.loopStartBeat));
+                    const float lx2 = std::floor(beatToX(state.loopEndBeat));
+                    if (state.loopOn) paint.fill(RectPx{lx1, view.y, lx2 - lx1 + 1.0f, view.h}, view, theme::kLoopTint);
                     const ColorRgb edge = state.loopOn ? theme::kInk : theme::kSoft;
-                    paint.fill(RectPx{lx1, view.y, 2.0f, view.h}, view, edge);
-                    paint.fill(RectPx{lx2 - 2.0f, view.y, 2.0f, view.h}, view, edge);
+                    fillHairlineV(paint, lx1, view.y, view.h, view, edge);
+                    fillHairlineV(paint, lx2, view.y, view.h, view, edge);
                 }
 
                 for (std::size_t i = 0; i < tracks; ++i) {
@@ -1663,15 +1679,16 @@ void TimelineWidget::render(
                                ruler, theme::kSelTint);
                 }
                 // The strip above the ruler: markers / flags will go here (placeholder, a quiet bar for now).
-                paint.fill(g.marker, g.marker, theme::kBar);
+                // (from the second row down: the first one is the line under the title)
+                paint.fill(RectPx{g.marker.x, g.marker.y + 1.0f, g.marker.w, g.marker.h - 1.0f}, g.marker, theme::kBar);
                 fillHairlineH(paint, g.marker.x, g.marker.y + kMarkerH - 1.0f, g.marker.w, g.marker, theme::kSoft);
 
                 // The strip below the ruler: the loop band, solid when on, outlined when off.
                 fillHairlineH(paint, g.loop.x, g.loop.y, g.loop.w, g.loop, theme::kSoft);
                 if (state.hasLoop) {
-                    const RectPx band{rulerX(state.loopStartBeat), g.loop.y + 3.0f,
-                                      static_cast<float>((state.loopEndBeat - state.loopStartBeat) * static_cast<double>(beatPx)),
-                                      kLoopH - 6.0f};
+                    const float bx1 = std::floor(rulerX(state.loopStartBeat));
+                    const float bx2 = std::floor(rulerX(state.loopEndBeat));
+                    const RectPx band{bx1, g.loop.y + 3.0f, bx2 - bx1 + 1.0f, kLoopH - 6.0f};   // whole pixels, like the lane edges
                     if (state.loopOn) paint.fill(band, g.loop, theme::kInk);
                     else paint.outline(band, g.loop, theme::kSoft);
                 }
@@ -1808,6 +1825,26 @@ void TimelineWidget::render(
 
             // 6. Line between the names and the lanes
             fillHairlineV(paint, bounds.x + kHeadW, bounds.y + kTitleH, bounds.h - kTitleH, bounds, theme::kInk);   // (not through the title row)
+
+            // 7. The snap list, on top of everything
+            if (state.snapOpen) {
+                const TitleBar tb = titleBar(bounds);
+                if (tb.snapButton.w > 0.0f) {
+                    const RectPx first = tb.snapList[0];
+                    const RectPx last = tb.snapList[kSnapChoices - 1];
+                    const RectPx panel{first.x, first.y, first.w, last.y + last.h - first.y};
+                    paint.fill(RectPx{panel.x + 3.0f, panel.y + 3.0f, panel.w, panel.h}, bounds, theme::kSoft);   // offset shadow
+                    paint.fill(panel, bounds, theme::kPaper);
+                    for (int i = 0; i < kSnapChoices; ++i) {
+                        const bool current = (i == state.snapIndex);
+                        const bool hot = (i == state.snapHot);
+                        if (current) paint.fill(tb.snapList[i], bounds, theme::kInk);
+                        else if (hot) paint.fill(tb.snapList[i], bounds, theme::kGrid);
+                        smallWords.centred(snapName(i), tb.snapList[i], bounds, current ? theme::kPaper : theme::kInk);
+                    }
+                    paint.outline(panel, bounds, theme::kInk);
+                }
+            }
         }
     );
 }
@@ -1862,17 +1899,18 @@ double TimelineWidget::snapStepBeats(int index, double beatsPerBar) noexcept {
 TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
     TitleBar t;
     if (bounds.w < kHeadW + 8.0f || bounds.h < kLanesTop + 8.0f) return t;
-    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSegW = 34.0f, kGap = 12.0f, kFollowW = 62.0f, kLoopW = 68.0f, kReadoutW = 84.0f;
+    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSnapW = 64.0f, kRowH = 20.0f, kGap = 12.0f, kFollowW = 62.0f, kLoopW = 68.0f, kReadoutW = 84.0f;
     const float y = bounds.y + 3.0f, h = kTitleH - 6.0f;
     const float right = bounds.x + bounds.w - kPad;   // nothing past here
     float x = bounds.x + kHeadW + kPad;
-    if (x + kLabelW + kSegW * kSnapChoices > right) return t;   // not even the snap fits
+    if (x + kLabelW + kSnapW > right) return t;   // not even the snap fits
     t.snapLabel = RectPx{x, y, kLabelW, h};
     x += kLabelW;
+    t.snapButton = RectPx{x, y, kSnapW, h};
     for (int i = 0; i < kSnapChoices; ++i) {
-        t.snap[i] = RectPx{x, y, kSegW, h};
-        x += kSegW;
+        t.snapList[i] = RectPx{x, y + h + 1.0f + static_cast<float>(i) * kRowH, kSnapW, kRowH};
     }
+    x += kSnapW;
     x += kGap;
     if (x + kFollowW > right) return t;
     t.follow = RectPx{x, y, kFollowW, h};
