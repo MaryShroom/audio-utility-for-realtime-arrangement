@@ -1775,6 +1775,9 @@ void TimelineWidget::render(
                     paint.fill(RectPx{lineX - half, ruler.y + 12.0f + static_cast<float>(row), 2.0f * half + 1.0f, 1.0f},
                                ruler, theme::kPlayhead);
                 }
+                // The line goes on through the loop strip, over the loop band (drawn above).   // <- new
+                paint.fill(RectPx{lineX, g.loop.y, 1.0f, kLoopH}, RectPx{ruler.x, g.loop.y, ruler.w, kLoopH},   // <- new
+                           theme::kPlayhead);
             }
             fillHairlineH(paint, bounds.x, bounds.y + kLanesTop, bounds.w, bounds, theme::kInk);
 
