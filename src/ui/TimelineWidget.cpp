@@ -3,7 +3,9 @@
 //   +---------------------------------------------+
 //   |            TIMELINE / ARRANGEMENT VIEW      |  title   (kTitleH)
 //   +--------------+------------------------------+
+//   |              | (markers, placeholder)       |  markers (kMarkerH)
 //   |              | 1    2    3    4              |  ruler   (kRulerH)
+//   |              | ====== loop band ======      |  loop    (kLoopH)
 //   +--------------+------------------------------+
 //   | Track names  | clips, grid, playhead      | |  lanes   (kLaneH per track, kCollapsedH when folded)
 //   |              |                            | |
@@ -77,7 +79,9 @@ bool pointInRectPad(const RectPx& r, float x, float y, float pad) noexcept {
 struct Geo {
     RectPx outer{};   // lanes plus scrollbars
     RectPx lanes{};   // the visible part of the lanes (clips are drawn here)
+    RectPx marker{};  // strip above the ruler: markers / flags (placeholder)
     RectPx ruler{};
+    RectPx loop{};    // strip below the ruler: the loop band
     RectPx heads{};   // track names column
     RectPx corner{};  // under the names, beside the horizontal scrollbar (empty for now)
     RectPx vbar{};    // vertical scrollbar track
@@ -124,9 +128,9 @@ Geo computeGeo(RectPx b, std::size_t trackCount, float beatPx, const Mixer* mixe
 
     g.outer = RectPx{
         b.x + TimelineWidget::kHeadW,
-        b.y + TimelineWidget::kTitleH + TimelineWidget::kRulerH,
+        b.y + TimelineWidget::kLanesTop,
         std::max(0.0f, b.w - TimelineWidget::kHeadW - 1.0f),
-        std::max(0.0f, b.h - TimelineWidget::kTitleH - TimelineWidget::kRulerH - 1.0f),
+        std::max(0.0f, b.h - TimelineWidget::kLanesTop - 1.0f),
     };
 
     g.totalW = static_cast<float>(TimelineWidget::kBeats) * beatPx;
@@ -138,7 +142,9 @@ Geo computeGeo(RectPx b, std::size_t trackCount, float beatPx, const Mixer* mixe
     const float viewH = std::max(0.0f, g.outer.h - (g.hasH ? sb : 0.0f));
 
     g.lanes = RectPx{g.outer.x, g.outer.y, viewW, viewH};
-    g.ruler = RectPx{g.outer.x, b.y + TimelineWidget::kTitleH, viewW, TimelineWidget::kRulerH};
+    g.marker = RectPx{g.outer.x, b.y + TimelineWidget::kTitleH, viewW, TimelineWidget::kMarkerH};
+    g.ruler = RectPx{g.outer.x, g.marker.y + TimelineWidget::kMarkerH, viewW, TimelineWidget::kRulerH};
+    g.loop = RectPx{g.outer.x, g.ruler.y + TimelineWidget::kRulerH, viewW, TimelineWidget::kLoopH};
     g.heads = RectPx{b.x, g.outer.y, TimelineWidget::kHeadW, viewH};
     if (g.hasH) g.corner = RectPx{b.x + 1.0f, g.outer.y + viewH, TimelineWidget::kHeadW - 1.0f, sb};
     g.vbar = RectPx{g.outer.x + viewW, g.outer.y, std::min(sb, g.outer.w), viewH};
@@ -673,7 +679,7 @@ void TimelineWidget::update(
 
     // Right-click on the ruler or on empty lane space: ask for the region menu.
     if (m.rightPressed && s.drag == Drag::None) {
-        bool empty = pointInRect(g.ruler, m.x, m.y);
+        bool empty = pointInRect(g.ruler, m.x, m.y) || pointInRect(g.marker, m.x, m.y) || pointInRect(g.loop, m.x, m.y);
         if (!empty && pointInRect(g.lanes, m.x, m.y)) {
             empty = true;
             const int row = mixer != nullptr ? laneAt(mixer, editTracks, m.y - g.lanes.y + scrollYc) : -1;
@@ -752,12 +758,15 @@ void TimelineWidget::update(
                 s.selClip = -1;
                 if (m.leftDoubleClicked && s.renameTrack != ti) { s.renameRequest = ti; s.renameInMixer = false; }   // double-click on the name: rename
             }
-        } else if (pointInRect(g.ruler, m.x, m.y)) {
+        } else if (pointInRect(g.marker, m.x, m.y)) {
+            // Markers / flags will live here. Nothing yet; the click is used up.
+        } else if (pointInRect(g.ruler, m.x, m.y) || pointInRect(g.loop, m.x, m.y)) {
             const float startX = g.ruler.x + static_cast<float>(s.loopStartBeat * beatPx) - scrollXc;
             const float endX   = g.ruler.x + static_cast<float>(s.loopEndBeat   * beatPx) - scrollXc;
-            if (s.hasLoop && std::fabs(m.x - startX) <= kLoopEdgePx && std::fabs(m.x - startX) <= std::fabs(m.x - endX)) {
+            const bool inLoopStrip = pointInRect(g.loop, m.x, m.y);   // the loop edges are grabbed in their own strip
+            if (inLoopStrip && s.hasLoop && std::fabs(m.x - startX) <= kLoopEdgePx && std::fabs(m.x - startX) <= std::fabs(m.x - endX)) {
                 s.drag = Drag::LoopStart;
-            } else if (s.hasLoop && std::fabs(m.x - endX) <= kLoopEdgePx) {
+            } else if (inLoopStrip && s.hasLoop && std::fabs(m.x - endX) <= kLoopEdgePx) {
                 s.drag = Drag::LoopEnd;
             } else if (m.ctrlHeld) {
                 s.drag = Drag::Region;          // Ctrl+drag: select a range
@@ -1138,7 +1147,7 @@ void TimelineWidget::update(
     // Resize cursor: over a clip's start or end (where a drag trims it), or while trimming.
     s.trimCursor = (s.drag == Drag::ClipTrimStart || s.drag == Drag::ClipTrimEnd ||
                     s.drag == Drag::LoopStart || s.drag == Drag::LoopEnd);
-    if (s.drag == Drag::None && s.hasLoop && pointInRect(g.ruler, m.x, m.y) && !m.ctrlHeld) {
+    if (s.drag == Drag::None && s.hasLoop && pointInRect(g.loop, m.x, m.y) && !m.ctrlHeld) {
         const float startX = g.ruler.x + static_cast<float>(s.loopStartBeat * beatPx) - scrollXc;
         const float endX = g.ruler.x + static_cast<float>(s.loopEndBeat * beatPx) - scrollXc;
         if (std::fabs(m.x - startX) <= kLoopEdgePx || std::fabs(m.x - endX) <= kLoopEdgePx) s.trimCursor = true;
@@ -1653,11 +1662,18 @@ void TimelineWidget::render(
                     paint.fill(RectPx{rulerX(state.selStartBeat), ruler.y, static_cast<float>((state.selEndBeat - state.selStartBeat) * static_cast<double>(beatPx)), kRulerH},
                                ruler, theme::kSelTint);
                 }
-                if (state.hasLoop) {   // a band along the bottom of the ruler: solid when on, outlined when off
-                    const RectPx band{rulerX(state.loopStartBeat), ruler.y + kRulerH - 7.0f,
-                                      static_cast<float>((state.loopEndBeat - state.loopStartBeat) * static_cast<double>(beatPx)), 6.0f};
-                    if (state.loopOn) paint.fill(band, ruler, theme::kInk);
-                    else paint.outline(band, ruler, theme::kSoft);
+                // The strip above the ruler: markers / flags will go here (placeholder, a quiet bar for now).
+                paint.fill(g.marker, g.marker, theme::kBar);
+                fillHairlineH(paint, g.marker.x, g.marker.y + kMarkerH - 1.0f, g.marker.w, g.marker, theme::kSoft);
+
+                // The strip below the ruler: the loop band, solid when on, outlined when off.
+                fillHairlineH(paint, g.loop.x, g.loop.y, g.loop.w, g.loop, theme::kSoft);
+                if (state.hasLoop) {
+                    const RectPx band{rulerX(state.loopStartBeat), g.loop.y + 3.0f,
+                                      static_cast<float>((state.loopEndBeat - state.loopStartBeat) * static_cast<double>(beatPx)),
+                                      kLoopH - 6.0f};
+                    if (state.loopOn) paint.fill(band, g.loop, theme::kInk);
+                    else paint.outline(band, g.loop, theme::kSoft);
                 }
 
                 // Zoomed out, only every 2nd / 4th / 8th ... bar gets a number.
@@ -1683,7 +1699,7 @@ void TimelineWidget::render(
                                ruler, theme::kPlayhead);
                 }
             }
-            fillHairlineH(paint, bounds.x, bounds.y + kTitleH + kRulerH, bounds.w, bounds, theme::kInk);
+            fillHairlineH(paint, bounds.x, bounds.y + kLanesTop, bounds.w, bounds, theme::kInk);
 
             // 5. Track names, following the vertical scroll
             for (std::size_t i = 0; i < tracks; ++i) {
@@ -1797,10 +1813,10 @@ void TimelineWidget::render(
 }
 
 RectPx TimelineWidget::addButtonRect(RectPx bounds) noexcept {
-    if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return RectPx{};
+    if (bounds.w < kHeadW + 8.0f || bounds.h < kLanesTop + 8.0f) return RectPx{};
     // Two buttons share the cell: "+ Track" on the left, "- Track" on the right.
     const float half = (kHeadW - 12.0f - kButtonGap) * 0.5f;
-    return RectPx{bounds.x + 6.0f, bounds.y + kTitleH + 3.0f, half, kRulerH - 6.0f};
+    return RectPx{bounds.x + 6.0f, bounds.y + kTitleH + kMarkerH + 3.0f, half, kRulerH - 6.0f};   // level with the ruler
 }
 
 RectPx TimelineWidget::removeButtonRect(RectPx bounds) noexcept {
@@ -1845,7 +1861,7 @@ double TimelineWidget::snapStepBeats(int index, double beatsPerBar) noexcept {
 
 TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
     TitleBar t;
-    if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return t;
+    if (bounds.w < kHeadW + 8.0f || bounds.h < kLanesTop + 8.0f) return t;
     constexpr float kPad = 8.0f, kLabelW = 34.0f, kSegW = 34.0f, kGap = 12.0f, kFollowW = 62.0f, kLoopW = 68.0f, kReadoutW = 84.0f;
     const float y = bounds.y + 3.0f, h = kTitleH - 6.0f;
     const float right = bounds.x + bounds.w - kPad;   // nothing past here
@@ -1870,7 +1886,7 @@ TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
 }
 
 RectPx TimelineWidget::zoomSliderRect(RectPx bounds) noexcept {
-    if (bounds.w < kHeadW + 8.0f || bounds.h < kTitleH + kRulerH + 8.0f) return RectPx{};
+    if (bounds.w < kHeadW + 8.0f || bounds.h < kLanesTop + 8.0f) return RectPx{};
     return RectPx{bounds.x + 6.0f, bounds.y + 2.0f, kHeadW - 12.0f, kTitleH - 4.0f};
 }
 

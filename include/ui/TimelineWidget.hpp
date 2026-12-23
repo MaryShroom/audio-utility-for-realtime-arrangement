@@ -25,7 +25,10 @@ class TimelineWidget {
 public:
     // Sizes in pixels. Same numbers as AuraUi.
     static constexpr float kTitleH = 22.0f;
+    static constexpr float kMarkerH = 14.0f;     // strip above the ruler for markers / flags (placeholder)
     static constexpr float kRulerH = 24.0f;
+    static constexpr float kLoopH = 12.0f;       // strip below the ruler for the loop band
+    static constexpr float kLanesTop = kTitleH + kMarkerH + kRulerH + kLoopH;   // where the lanes start
     static constexpr float kLaneH = 54.0f;       // height of one track
     static constexpr float kCollapsedH = 26.0f;  // height of a collapsed track: name and fold arrow only
     static constexpr float kHeadW = 156.0f;      // width of the track names column
