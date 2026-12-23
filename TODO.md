@@ -129,7 +129,7 @@
 - [ ] **Timeline track controls (corner under track list)**
   - [x] Add `+ Track` button and menu (Add audio track, Add MIDI track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
     - [x] `- Track` button beside `+ Track` (empty track goes at once, one with clips asks first in a menu under the button; no flash of the main menu). `+ Track` opens as its own window when menus are set to own window
-    - [ ] Per-track fold arrow (built, not yet tried): lane folds to a 26 px strip, saved as `collapsed` in the project; lane heights go through `laneHeight` / `laneOffset` / `laneAt` in `TimelineWidget.cpp`
+    - [x] Per-track fold arrow: lane folds to a 26 px strip (clips draw as plain bars), saved as `collapsed` in the project; lane heights go through `laneHeight` / `laneOffset` / `laneAt` in `TimelineWidget.cpp`. Checked in the app
     - [ ] Collapse all / Expand all
     - [ ] Drag a lane's bottom edge to resize a track (the lane helpers are ready for per-track heights)
   - [x] Horizontal zoom slider above `+ Track` (log scale, double-click resets; keyboard and wheel zoom work too)
@@ -159,7 +159,7 @@
   - [x] Replace the per-pattern 3 x 4096-note reserve in `MidiPatternBridge` (384 KB each) with snapshots sized to the pattern's real note count, built on the UI thread and swapped in the way `MidiTrack` swaps its clip list
   - [x] Raise `kMaxPatterns` (256 or 999, as in FL Studio) once memory per pattern follows its note count; the store itself is only an array of pointers
   - [ ] 4096-note cap is `kMaxSnapshotNotes`, enforced by the piano roll; the truncation in the bridge is only a backstop. Decide whether to lift the cap.
-  - [ ] Do this when patterns can be created from the UI (CLIPS browser or "new MIDI clip"), since nothing makes a second pattern yet
+  - [x] Patterns can now be created from the UI (CLIPS tab "+ new pattern" and Duplicate, double-click on an empty MIDI lane)
 - [ ] **Notification popup (toast)**
   - [x] App-wide toasts (`ToastState` / `ToastWidget`): levels info / warning / error, errors stay until clicked and the click is used up, wrapped text kept inside the window; Save / Open / drop / track errors / "could not save settings" use them
   - [x] Checked in the app: Save, a 44.1 kHz WAV drop (error), a 70 MB WAV loading without freezing the UI
@@ -181,14 +181,20 @@
   - [x] Look through Dark and Blueprint in the real app: text on track colours, selected / hover states, the accent colour, icons, roll grid, mixer, toasts
   - [x] Move the layout numbers (`kTopBarH`, `kLaneH`, ...) from `AuraTheme.hpp` next to the widgets that use them
   - [ ] Maybe: a user theme from a `.json` file (later)
+- [x] **Transport bar: Undo / Redo buttons**
+  - [x] Two arrow buttons left of the theme button (grey when there is nothing to undo / redo); same as Ctrl+Z / Ctrl+Shift+Z. They hide below about 720 px of bar width (the keys still work)
+
 - [ ] **Timeline title-row toolbar**
-  - [x] Snap selector (OFF / BAR / 1/4 / 1/8 / 1/16), FOLLOW playhead toggle, px/beat readout; hides right-to-left when narrow; saved in settings
+  - [x] Snap selector (a dropdown under the button: OFF / BAR / 1/4 / 1/8 / 1/16), FOLLOW playhead toggle, px/beat readout; hides right-to-left when narrow; saved in settings
+  - [x] Marker strip (placeholder, above the ruler) and loop strip (below the ruler) with small gaps; loop edges are 1 px lines, the playhead is an orange 1 px line
+  - [ ] Markers / flags themselves (the strip only reserves the space)
   - [ ] Snap step follows zoom level
 - [ ] **Browser panel (left side panel)**
   - [x] FILES tab: lists the folder the app was started in (folders first, then `.wav`), expand / collapse, wheel scroll, auto rescan
   - [x] Drag a `.wav` onto an audio lane to add an undoable clip (refuses MIDI lanes, other sample rates, files over 256 MB)
   - [ ] Scrollbar dragging
-  - [ ] CLIPS and PLUGINS tabs (placeholders now)
+  - [x] CLIPS tab: pattern and audio cards, + new pattern, drag onto lanes, rename / duplicate / delete (see Patterns and MIDI tracks)
+  - [ ] PLUGINS tab (placeholder now)
   - [ ] Resample files with a non-project sample rate instead of refusing them
   - [ ] Load WAVs off the UI thread (a big file freezes the UI while it loads)
   - [ ] Free loaded clip data that no clip uses any more (kept until exit now) 
@@ -243,7 +249,10 @@
 - [ ] **Recording**
   - [ ] Wire the record-arm button and a record transport button to `AudioRecorder`
 - [ ] **Export**
-  - [ ] "Render…" menu item (`OfflineRenderer`) with progress
+  - [x] Render... button in the transport bar: bounces the project to `<name> render.wav` next to the project (never over a file), a slice per frame on the UI thread with a percentage on the button; the engine is stopped meanwhile and restarts after; click again to cancel (no half file left). Checked in the app (spectrum looks right, engine restarts, cancel leaves no file)
+  - [ ] Listen to a render: audio clips with fades, MIDI tracks, sends, mute / solo
+  - [ ] Render dialog: file name and folder, whole project or loop region, FLAC / 24-bit, tail length. The button hides below about 800 px of bar width
+  - [ ] Render keeps the loop region and the metronome out (by design for now); hosted CLAP plugins are not checked in a render
 - [ ] **Sends and plugins**
   - [ ] Send knobs on mixer strips and return-bus strips
   - [ ] Plugin chain in the inspector (add, bypass, open CLAP plugin)
