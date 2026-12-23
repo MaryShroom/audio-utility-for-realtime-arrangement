@@ -42,6 +42,7 @@
 #include <vector>
 #include <array>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <span>
 #include <exception>
@@ -1481,6 +1482,15 @@ int main() {
             }
             const aura::ui::MouseInputState& bm =
                 (leftPanelState.floating && floatOwner == FloatOwner::Left) ? floatMouse : mouse;
+            // CLIPS tab: the cards are rebuilt from the project a few times a second.
+            if (browserState.tab == aura::ui::BrowserState::Tab::Clips && body.w > 8.0f) {
+                browserState.sinceCards += dtSec;
+                if (browserState.sinceCards >= aura::ui::BrowserWidget::kRebuildSec) {
+                    aura::ui::BrowserWidget::rebuildCards(
+                        browserState, patternStore, mixer, audioPool, std::max(1.0, static_cast<double>(transport.beatsPerBar())),
+                        static_cast<double>(transport.beatsToFrames(1.0, static_cast<double>(engine.sampleRate()))));
+                }
+            }
             aura::ui::BrowserWidget::update(browserState, bm, rawMouse, dtSec, body);
 
             // Where a dragged file would land (shown on the timeline), and the drop itself.
@@ -1491,9 +1501,57 @@ int main() {
             if (browserState.dragging && floatOwner == FloatOwner::None) {
                 const auto t = aura::ui::TimelineWidget::dropTargetAt(
                     timelineState, layout.timeline, mixer.trackCount(), &mixer, rawMouse.x, rawMouse.y);
-                if (t.valid && !t.midi) {
+                // An audio file or audio card shows on audio lanes, a pattern card on MIDI lanes.
+                const bool patternDrag = browserState.dragPatternId >= 0;
+                if (t.valid && t.midi == patternDrag) {
                     timelineState.dropTrack = static_cast<int>(t.track);
                     timelineState.dropBeat = snapped(t.beat);
+                }
+            }
+            // "+ new pattern": an empty pattern in the list (no undo: patterns are never freed).
+            if (browserState.newPatternReady) {
+                browserState.newPatternReady = false;
+                const std::uint32_t id = patternStore.add("Pattern " + std::to_string(patternStore.count() + 1));
+                if (id == kNoPattern) {
+                    toastState.push("No room for more patterns.", aura::ui::ToastLevel::Warning);
+                } else {
+                    patternStore.publish(id);
+                    browserState.sinceCards = 1000.0f;   // show it at once
+                }
+            }
+            // A pattern card let go over a MIDI lane: a clip of that pattern, as long as the pattern.
+            if (browserState.dropPatternReady) {
+                browserState.dropPatternReady = false;
+                const auto t = aura::ui::TimelineWidget::dropTargetAt(
+                    timelineState, layout.timeline, mixer.trackCount(), &mixer, browserState.dropX, browserState.dropY);
+                const auto pid = static_cast<std::uint32_t>(std::max(0, browserState.dropPatternId));
+                if (floatOwner == FloatOwner::None && t.valid && patternStore.valid(pid)) {
+                    if (!t.midi) {
+                        toastState.push("Patterns go on MIDI tracks, not audio tracks.", aura::ui::ToastLevel::Warning);
+                    } else {
+                        MidiTrack& mt = *mixer.trackAt(t.track).midi;
+                        const std::vector<MidiClipInstance> before = mt.instances();
+                        const double start = snapped(t.beat);
+                        double room = std::numeric_limits<double>::max();   // up to the next clip
+                        bool inside = false;
+                        for (const MidiClipInstance& c : before) {
+                            if (start >= c.startBeat && start < c.endBeat()) inside = true;
+                            else if (c.startBeat > start) room = std::min(room, c.startBeat - start);
+                        }
+                        const double len = std::min(
+                            aura::ui::BrowserWidget::patternBars(patternStore.pattern(pid), beatsPerBar) * beatsPerBar, room);
+                        constexpr double kMinDropBeats = 0.25;
+                        if (inside || len < kMinDropBeats) {
+                            toastState.push("No room for the pattern there.", aura::ui::ToastLevel::Warning);
+                        } else {
+                            std::vector<MidiClipInstance> after = before;
+                            after.push_back(MidiClipInstance{pid, start, len, 0.0});
+                            undoStack.execute(std::make_unique<SetMidiInstancesCommand>(mt, before, std::move(after), "Add Clip"));
+                            timelineState.selTrack = static_cast<int>(t.track);
+                            timelineState.selClip = static_cast<int>(before.size());
+                            toastState.push("Added " + patternStore.name(pid));
+                        }
+                    }
                 }
             }
             // A dropped audio file becomes a clip on a track (its samples are in the pool).

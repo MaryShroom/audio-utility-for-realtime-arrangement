@@ -1,5 +1,9 @@
 #include "ui/BrowserWidget.hpp"
 
+#include "MidiTrack.hpp"
+#include "Mixer.hpp"
+#include "ProjectIO.hpp"
+
 #include "ui/PaintKit.hpp"
 #include "ui/TextWrap.hpp"
 
@@ -90,6 +94,47 @@ void scanDir(const BrowserState& s, const fs::path& dir, int depth, std::vector<
     }
 }
 
+
+// The thumbnail of a file: the loudest sample in each of `columns` equal slices (0..1).
+std::vector<float> computePeaks(const AudioClipData& d, int columns) {
+    std::vector<float> out(static_cast<std::size_t>(columns), 0.0f);
+    const std::size_t frames = d.frameCount();
+    if (frames == 0 || d.channels() == 0 || columns <= 0) return out;
+    for (int c = 0; c < columns; ++c) {
+        const std::size_t a = frames * static_cast<std::size_t>(c) / static_cast<std::size_t>(columns);
+        const std::size_t b = std::max(a + 1, frames * static_cast<std::size_t>(c + 1) / static_cast<std::size_t>(columns));
+        float m = 0.0f;
+        for (std::size_t f = a; f < b && f < frames; ++f) {
+            for (unsigned ch = 0; ch < d.channels(); ++ch) m = std::max(m, std::fabs(d.sampleAt(f, ch)));
+        }
+        out[static_cast<std::size_t>(c)] = std::min(1.0f, m);
+    }
+    return out;
+}
+
+// A dashed rectangle outline (the "+ new pattern" button).
+void dashedOutline(const Painter& paint, RectPx r, const RectPx& clip, ColorRgb c) {
+    constexpr float kDash = 3.0f, kStep = 6.0f;
+    for (float x = 0.0f; x < r.w; x += kStep) {
+        const float w = std::min(kDash, r.w - x);
+        paint.hLine(r.x + x, r.y, w, clip, c);
+        paint.hLine(r.x + x, r.y + r.h - 1.0f, w, clip, c);
+    }
+    for (float y = 0.0f; y < r.h; y += kStep) {
+        const float h = std::min(kDash, r.h - y);
+        paint.vLine(r.x, r.y + y, h, clip, c);
+        paint.vLine(r.x + r.w - 1.0f, r.y + y, h, clip, c);
+    }
+}
+
+// Section header: "PATTERNS (MIDI)" with a thin line under it.
+void sectionHead(const Painter& paint, const TextPainter& words, const FontAtlas& font, const char* text,
+                 float x, float y, float w, const RectPx& clip) {
+    const float lineH = font.ascent() - font.descent();
+    words.text(text, x, y + (BrowserWidget::kHeadH - lineH) * 0.5f - 1.0f, clip, theme::kSoft);
+    paint.hLine(x, y + BrowserWidget::kHeadH - 2.0f, w, clip, theme::kGrid);
+}
+
 } // namespace
 
 void BrowserWidget::rescan(BrowserState& s) noexcept {
@@ -135,7 +180,137 @@ RectPx BrowserWidget::listRect(RectPx body) noexcept {
 }
 
 float BrowserWidget::maxScroll(const BrowserState& s, RectPx body) noexcept {
-    return std::max(0.0f, static_cast<float>(s.rows.size()) * kRowH - listRect(body).h);
+    const float content = s.tab == BrowserState::Tab::Clips ? cardsHeight(s) : static_cast<float>(s.rows.size()) * kRowH;
+    return std::max(0.0f, content - listRect(body).h);
+}
+
+int BrowserWidget::patternBars(const MidiPattern& pattern, double beatsPerBar) noexcept {
+    const double bar = std::max(1.0, beatsPerBar);
+    double end = 0.0;
+    for (const MidiNote& n : pattern.notes()) end = std::max(end, n.startBeat + n.durationBeats);
+    return std::max(1, static_cast<int>(std::ceil(end / bar - 1e-9)));
+}
+
+void BrowserWidget::rebuildCards(BrowserState& s, const MidiPatternStore& patterns, const Mixer& mixer,
+                                 const AudioPool& pool, double beatsPerBar, double framesPerBeat) noexcept {
+    try {
+        s.sinceCards = 0.0f;
+        std::vector<ClipCard> cards;
+        const std::size_t np = patterns.count();
+        cards.reserve(np + pool.size());
+
+        std::vector<int> used(np, 0);   // how many clip instances use each pattern
+        for (std::size_t t = 0; t < mixer.trackCount(); ++t) {
+            const MixerTrack& mt = mixer.trackAt(t);
+            if (mt.isRemoved() || !mt.isMidi()) continue;
+            for (const MidiClipInstance& ci : mt.midi->instances()) {
+                if (ci.patternId < np) ++used[ci.patternId];
+            }
+        }
+
+        for (std::size_t id = 0; id < np; ++id) {
+            const auto pid = static_cast<std::uint32_t>(id);
+            ClipCard c;
+            c.patternId = pid;
+            c.name = patterns.name(pid);
+            const MidiPattern& pat = patterns.pattern(pid);
+            const int bars = patternBars(pat, beatsPerBar);
+            c.info = std::to_string(bars) + (bars == 1 ? " bar" : " bars") + " - used x" + std::to_string(used[id]);
+
+            const std::vector<MidiNote>& notes = pat.notes();
+            if (!notes.empty()) {
+                const double len = static_cast<double>(bars) * std::max(1.0, beatsPerBar);
+                int lo = 127, hi = 0;
+                for (const MidiNote& n : notes) {
+                    lo = std::min<int>(lo, n.pitch);
+                    hi = std::max<int>(hi, n.pitch);
+                }
+                const std::size_t take = std::min(notes.size(), kMaxPreviewNotes);   // a huge pattern: every n-th note
+                for (std::size_t i = 0; i < take; ++i) {
+                    const MidiNote& n = notes[i * notes.size() / take];
+                    MiniNote m;
+                    m.x0 = static_cast<float>(std::clamp(n.startBeat / len, 0.0, 1.0));
+                    m.x1 = static_cast<float>(std::clamp((n.startBeat + n.durationBeats) / len, 0.0, 1.0));
+                    m.y = hi > lo ? static_cast<float>(n.pitch - lo) / static_cast<float>(hi - lo) : 0.5f;
+                    c.notes.push_back(m);
+                }
+            }
+            cards.push_back(std::move(c));
+        }
+        s.patternCards = cards.size();
+
+        for (const auto& e : pool.entries()) {
+            if (e.second == nullptr) continue;
+            ClipCard c;
+            c.audio = true;
+            c.path = e.first;
+            c.name = e.second->name().empty() ? std::filesystem::path(e.first).filename().string() : e.second->name();
+            const double beats = framesPerBeat > 0.0 ? static_cast<double>(e.second->frameCount()) / framesPerBeat : 0.0;
+            char buf[48];
+            std::snprintf(buf, sizeof buf, beats < 10.0 ? "%.1f beats" : "%.0f beats", beats);
+            c.info = buf;
+            // Thumbnail: scanned once per file.
+            auto it = std::find_if(s.peakCache.begin(), s.peakCache.end(), [&](const BrowserState::PeakEntry& p) {
+                return p.path == e.first && p.frames == e.second->frameCount();
+            });
+            if (it == s.peakCache.end()) {
+                s.peakCache.push_back(BrowserState::PeakEntry{e.first, e.second->frameCount(), computePeaks(*e.second, kPeakColumns)});
+                it = s.peakCache.end() - 1;
+            }
+            c.peaks = it->peaks;
+            cards.push_back(std::move(c));
+        }
+        s.cards = std::move(cards);
+        if (s.cardSelected >= static_cast<int>(s.cards.size())) s.cardSelected = -1;
+        if (s.pressCard >= static_cast<int>(s.cards.size())) s.pressCard = -1;
+    } catch (...) {
+        s.cards.clear();
+        s.patternCards = 0;
+        s.cardSelected = -1;
+        s.pressCard = -1;
+    }
+}
+
+// Content-coordinate top of a card: patterns, the "+ new pattern" button, then the audio section.
+namespace {
+float patternsTop() { return BrowserWidget::kHeadH; }
+float newBtnTop(const BrowserState& s) {
+    return patternsTop() + static_cast<float>(s.patternCards) * (BrowserWidget::kPatCardH + BrowserWidget::kCardGap);
+}
+float audioHeadTop(const BrowserState& s) { return newBtnTop(s) + BrowserWidget::kNewBtnH + BrowserWidget::kSectionGap; }
+float cardTop(const BrowserState& s, int card) {
+    const auto i = static_cast<std::size_t>(card);
+    if (i < s.patternCards) return patternsTop() + static_cast<float>(i) * (BrowserWidget::kPatCardH + BrowserWidget::kCardGap);
+    return audioHeadTop(s) + BrowserWidget::kHeadH +
+           static_cast<float>(i - s.patternCards) * (BrowserWidget::kAudCardH + BrowserWidget::kCardGap);
+}
+float cardHeight(const BrowserState& s, int card) {
+    return static_cast<std::size_t>(card) < s.patternCards ? BrowserWidget::kPatCardH : BrowserWidget::kAudCardH;
+}
+} // namespace
+
+float BrowserWidget::cardsHeight(const BrowserState& s) noexcept {
+    const std::size_t na = s.cards.size() - std::min(s.cards.size(), s.patternCards);
+    return audioHeadTop(s) + kHeadH + static_cast<float>(na) * (kAudCardH + kCardGap) + kCardPad;
+}
+
+RectPx BrowserWidget::cardRect(const BrowserState& s, RectPx body, int card) noexcept {
+    const RectPx list = listRect(body);
+    return RectPx{list.x + kCardPad, list.y + cardTop(s, card) - s.scrollY, list.w - 2.0f * kCardPad - kScrollbarW,
+                  cardHeight(s, card)};
+}
+
+RectPx BrowserWidget::newPatternRect(const BrowserState& s, RectPx body) noexcept {
+    const RectPx list = listRect(body);
+    return RectPx{list.x + kCardPad, list.y + newBtnTop(s) - s.scrollY, list.w - 2.0f * kCardPad - kScrollbarW, kNewBtnH};
+}
+
+int BrowserWidget::cardAt(const BrowserState& s, RectPx body, float x, float y) noexcept {
+    if (!pointInRect(listRect(body), x, y)) return -1;
+    for (int i = 0; i < static_cast<int>(s.cards.size()); ++i) {
+        if (pointInRect(cardRect(s, body, i), x, y)) return i;
+    }
+    return -1;
 }
 
 void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const MouseInputState& rawMouse,
@@ -148,22 +323,46 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
     const bool visible = body.w > 8.0f && body.h > kTabH + kRowH;
     if (!visible) {   // hidden (folded, or too small): let go of anything in progress
         s.pressRow = -1;
+        s.pressCard = -1;
         s.dragging = false;
+        s.dragPatternId = -1;
         return;
     }
 
     // A drag in progress is followed with the raw mouse, even outside the panel.
-    if (s.dragging || s.pressRow >= 0) {
+    if (s.dragging || s.pressRow >= 0 || s.pressCard >= 0) {
         if (!rawMouse.leftDown) {   // let go
             if (s.dragging) {
-                s.dropReady = true;
-                s.dropPath = s.dragPath;
+                if (s.dragPatternId >= 0) {
+                    s.dropPatternReady = true;
+                    s.dropPatternId = s.dragPatternId;
+                } else {
+                    s.dropReady = true;
+                    s.dropPath = s.dragPath;
+                }
                 s.dropX = rawMouse.x;
                 s.dropY = rawMouse.y;
             }
             s.dragging = false;
+            s.dragPatternId = -1;
             s.pressRow = -1;
+            s.pressCard = -1;
             return;
+        }
+        if (!s.dragging && s.pressCard >= 0 && s.pressCard < static_cast<int>(s.cards.size())) {
+            const float dx = rawMouse.x - s.pressX, dy = rawMouse.y - s.pressY;
+            if (dx * dx + dy * dy >= kDragStartPx * kDragStartPx) {
+                const ClipCard& c = s.cards[static_cast<std::size_t>(s.pressCard)];
+                s.dragging = true;
+                s.dragName = c.name;
+                if (c.audio) {
+                    s.dragPath = c.path;   // an audio card drags like a file: UiMain finds it in the pool
+                    s.dragPatternId = -1;
+                } else {
+                    s.dragPath.clear();
+                    s.dragPatternId = static_cast<int>(c.patternId);
+                }
+            }
         }
         if (!s.dragging && s.pressRow >= 0 && s.pressRow < static_cast<int>(s.rows.size())) {
             const float dx = rawMouse.x - s.pressX, dy = rawMouse.y - s.pressY;
@@ -187,9 +386,35 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
             if (pointInRect(tabRect(body, t), mouse.x, mouse.y)) {
                 s.tab = static_cast<BrowserState::Tab>(t);
                 s.pressRow = -1;
+                s.pressCard = -1;
+                s.scrollY = 0.0f;
+                s.sinceCards = 1000.0f;   // fresh cards next frame
                 if (s.tab == BrowserState::Tab::Files) rescan(s);
             }
         }
+    }
+    if (s.tab == BrowserState::Tab::Clips) {
+        const RectPx list = listRect(body);
+        s.scrollY = std::clamp(s.scrollY, 0.0f, maxScroll(s, body));
+        if (pointInRect(list, mouse.x, mouse.y)) {
+            if (mouse.wheelY != 0.0f && !mouse.ctrlHeld) {
+                s.scrollY = std::clamp(s.scrollY - mouse.wheelY * kRowH * 3.0f, 0.0f, maxScroll(s, body));
+            }
+            if (mouse.leftPressed) {
+                if (pointInRect(newPatternRect(s, body), mouse.x, mouse.y)) {
+                    s.newPatternReady = true;
+                } else {
+                    const int card = cardAt(s, body, mouse.x, mouse.y);
+                    if (card >= 0) {
+                        s.cardSelected = card;
+                        s.pressCard = card;
+                        s.pressX = mouse.x;
+                        s.pressY = mouse.y;
+                    }
+                }
+            }
+        }
+        return;
     }
     if (s.tab != BrowserState::Tab::Files) return;
 
@@ -227,6 +452,74 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
     }
 }
 
+namespace {
+
+// The CLIPS tab: PATTERNS (MIDI) cards, the dashed "+ new pattern" button, AUDIO CLIPS cards.
+void renderCards(const Painter& paint, const TextPainter& words, const FontAtlas& font, const BrowserState& s, RectPx body) {
+    using W = BrowserWidget;
+    const RectPx list = W::listRect(body);
+    const float lineH = font.ascent() - font.descent();
+    const bool preview = list.w >= W::kMinPreviewPanelW;
+    const float headX = list.x + W::kCardPad;
+    const float headW = list.w - 2.0f * W::kCardPad - W::kScrollbarW;
+
+    sectionHead(paint, words, font, "PATTERNS (MIDI)", headX, list.y - s.scrollY, headW, list);
+    const RectPx nb = W::newPatternRect(s, body);
+    dashedOutline(paint, nb, list, theme::kSoft);
+    words.centred("+ new pattern", nb, list, theme::kSoft);
+    sectionHead(paint, words, font, "AUDIO CLIPS", headX,
+                list.y + audioHeadTop(s) - s.scrollY, headW, list);
+
+    for (int i = 0; i < static_cast<int>(s.cards.size()); ++i) {
+        const RectPx r = W::cardRect(s, body, i);
+        if (r.y + r.h < list.y) continue;
+        if (r.y > list.y + list.h) break;
+        const ClipCard& c = s.cards[static_cast<std::size_t>(i)];
+        if (i == s.cardSelected) paint.fill(r, list, theme::kGrid);
+        paint.outline(r, list, theme::kInk);
+
+        const float prevW = preview ? W::kPreviewW : 0.0f;
+        const RectPx pv{r.x + r.w - prevW - 5.0f, r.y + 4.0f, prevW, r.h - 8.0f};
+        const float textW = std::max(0.0f, r.w - prevW - (preview ? 16.0f : 12.0f));
+        const RectPx textClip{r.x, std::max(r.y, list.y), textW + 6.0f, r.h};
+        words.text(c.name.c_str(), r.x + 6.0f, r.y + 5.0f, textClip, theme::kInk);
+        words.text(c.info.c_str(), r.x + 6.0f, r.y + 5.0f + lineH + 3.0f, textClip, theme::kSoft);
+        if (!preview) continue;
+
+        paint.outline(pv, list, theme::kGrid);
+        if (!c.audio) {
+            const float inner = pv.h - 4.0f;
+            const float noteH = std::clamp(inner / 12.0f, 1.0f, 3.0f);
+            for (const MiniNote& n : c.notes) {
+                const float x0 = std::floor(pv.x + 2.0f + n.x0 * (pv.w - 4.0f));
+                const float x1 = std::floor(pv.x + 2.0f + n.x1 * (pv.w - 4.0f));
+                const float y = std::floor(pv.y + 2.0f + (1.0f - n.y) * (inner - noteH));
+                paint.fill(RectPx{x0, y, std::max(1.0f, x1 - x0), noteH}, list, theme::kInk);
+            }
+        } else if (!c.peaks.empty()) {
+            const float mid = pv.y + pv.h * 0.5f;
+            const float half = pv.h * 0.5f - 2.0f;
+            const std::size_t n = c.peaks.size();
+            for (float x = 0.0f; x < pv.w - 4.0f; x += 1.0f) {
+                const float p = c.peaks[std::min(n - 1, static_cast<std::size_t>(x / (pv.w - 4.0f) * static_cast<float>(n)))];
+                const float h = std::max(1.0f, std::floor(p * half));
+                paint.vLine(pv.x + 2.0f + x, mid - h, h * 2.0f, list, theme::kInk);
+            }
+        }
+    }
+
+    // Scroll bar (wheel only)
+    const float maxS = W::maxScroll(s, body);
+    if (maxS > 0.0f) {
+        const float total = W::cardsHeight(s);
+        const float len = std::max(14.0f, list.h * list.h / total);
+        const float top = list.y + (list.h - len) * (s.scrollY / maxS);
+        paint.fill(RectPx{list.x + list.w - W::kScrollbarW, top, W::kScrollbarW - 1.0f, len}, list, theme::kSoft);
+    }
+}
+
+} // namespace
+
 void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAtlas& font, const IconAtlas& icons,
                            std::vector<GlyphQuadPx>& glyphScratch, RectPx body, int viewportW, int viewportH,
                            ScissorGuard::GlEnableFn glEnableFn, ScissorGuard::GlDisableFn glDisableFn,
@@ -249,8 +542,12 @@ void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAt
                 words.centred(kTabNames[t], r, body, on ? theme::kPaper : theme::kInk);
             }
 
+            if (s.tab == BrowserState::Tab::Clips) {
+                renderCards(paint, words, font, s, body);
+                return;
+            }
             if (s.tab != BrowserState::Tab::Files) {
-                drawWrapped(words, font, s.tab == BrowserState::Tab::Clips ? "MIDI patterns will be listed here." : "Plugins will be listed here.",
+                drawWrapped(words, font, "Plugins will be listed here.",
                             RectPx{body.x, body.y + kTabH, body.w, std::max(0.0f, body.h - kTabH)}, body, theme::kSoft, true, 6);
                 return;
             }

@@ -9,6 +9,12 @@
 #include <string>
 #include <vector>
 
+// The engine types live in the global namespace.
+class Mixer;
+class MidiPatternStore;
+class MidiPattern;
+class AudioPool;
+
 namespace aura::ui {
 
 class QuadBatch;
@@ -20,6 +26,23 @@ struct BrowserRow {
     bool isDir{false};
     int depth{0};
     std::uintmax_t bytes{0};
+};
+
+// A tiny note for the pattern preview: all three numbers are 0..1 inside the preview box
+// (y = 1 is the highest pitch).
+struct MiniNote {
+    float x0{0.0f}, x1{0.0f}, y{0.0f};
+};
+
+// One card of the CLIPS tab: a MIDI pattern or an audio file that is in the project.
+struct ClipCard {
+    bool audio{false};
+    std::uint32_t patternId{0};      // patterns only
+    std::string name;
+    std::string info;                // "2 bars - used x3" / "8 beats"
+    std::string path;                // audio only: the key in the AudioPool
+    std::vector<MiniNote> notes;     // patterns: the preview
+    std::vector<float> peaks;        // audio: 0..1 per column of the thumbnail
 };
 
 // What the browser remembers between frames. UiMain owns one.
@@ -51,6 +74,23 @@ struct BrowserState {
     bool openReady{false};
     std::string openPath;
 
+    // CLIPS tab. `cards` is rebuilt by BrowserWidget::rebuildCards: patterns first, then audio.
+    std::vector<ClipCard> cards;
+    std::size_t patternCards{0};
+    float sinceCards{1000.0f};           // seconds since the last rebuild
+    int cardSelected{-1};
+    int pressCard{-1};
+    int dragPatternId{-1};               // >= 0 while a pattern card is dragged (an audio card drags like a file)
+    bool newPatternReady{false};         // one frame: "+ new pattern" was clicked
+    bool dropPatternReady{false};        // one frame: a pattern card was let go at (dropX, dropY)
+    int dropPatternId{-1};
+    struct PeakEntry {
+        std::string path;
+        std::size_t frames{0};
+        std::vector<float> peaks;
+    };
+    std::vector<PeakEntry> peakCache;    // thumbnails, so a long file is scanned once
+
     // A short message under the list ("Not a 48 kHz file", ...).
     std::string status;
     float statusSec{0.0f};
@@ -74,6 +114,19 @@ public:
     static constexpr float kScrollbarW = 5.0f;
     static constexpr float kDragStartPx = 6.0f;
     static constexpr float kRescanSec = 1.5f;
+    // CLIPS tab layout (content coordinates: y = 0 is the top of the scrolled list).
+    static constexpr float kCardPad = 6.0f;
+    static constexpr float kHeadH = 18.0f;
+    static constexpr float kPatCardH = 46.0f;
+    static constexpr float kAudCardH = 40.0f;
+    static constexpr float kCardGap = 4.0f;
+    static constexpr float kNewBtnH = 22.0f;
+    static constexpr float kSectionGap = 10.0f;
+    static constexpr float kPreviewW = 56.0f;
+    static constexpr float kMinPreviewPanelW = 150.0f;   // narrower than this: no preview
+    static constexpr int kPeakColumns = 48;
+    static constexpr std::size_t kMaxPreviewNotes = 64;
+    static constexpr float kRebuildSec = 0.25f;
     static constexpr std::size_t kMaxRows = 2000;   // a huge folder must not stall the UI
 
     // Rebuilds `rows` from the disk (folders first, then .wav files, both A-Z). Keeps the selection by path.
@@ -90,6 +143,18 @@ public:
     [[nodiscard]] static RectPx tabRect(RectPx body, int tab) noexcept;
     [[nodiscard]] static RectPx listRect(RectPx body) noexcept;
     [[nodiscard]] static float maxScroll(const BrowserState& s, RectPx body) noexcept;
+
+    // CLIPS tab. Whole bars a pattern covers (at least 1), from its last note end.
+    [[nodiscard]] static int patternBars(const MidiPattern& pattern, double beatsPerBar) noexcept;
+    // Rebuilds `cards` from the project (UI thread). Call when the tab is shown, about every kRebuildSec.
+    static void rebuildCards(BrowserState& s, const MidiPatternStore& patterns, const Mixer& mixer,
+                             const AudioPool& pool, double beatsPerBar, double framesPerBeat) noexcept;
+    // Cards' content height, and each card / the "+ new pattern" button in content coordinates.
+    [[nodiscard]] static float cardsHeight(const BrowserState& s) noexcept;
+    [[nodiscard]] static RectPx cardRect(const BrowserState& s, RectPx body, int card) noexcept;   // on screen
+    [[nodiscard]] static RectPx newPatternRect(const BrowserState& s, RectPx body) noexcept;       // on screen
+    // The card under (x, y), or -1.
+    [[nodiscard]] static int cardAt(const BrowserState& s, RectPx body, float x, float y) noexcept;
 
     void render(QuadBatch& batch, const BrowserState& s, const FontAtlas& font, const IconAtlas& icons,
                 std::vector<GlyphQuadPx>& glyphScratch, RectPx body, int viewportW, int viewportH,

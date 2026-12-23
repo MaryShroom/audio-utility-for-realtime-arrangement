@@ -46,6 +46,10 @@ public:
 
     [[nodiscard]] const std::string* pathOf(const AudioClipData* data) const noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+    // Every loaded file: its key (the path) and samples. For the CLIPS tab.
+    [[nodiscard]] const std::vector<std::pair<std::string, std::shared_ptr<const AudioClipData>>>& entries() const noexcept {
+        return entries_;
+    }
 
 private:
     std::vector<std::pair<std::string, std::shared_ptr<const AudioClipData>>> entries_;
