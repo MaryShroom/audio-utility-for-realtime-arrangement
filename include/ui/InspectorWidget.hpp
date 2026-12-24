@@ -43,7 +43,9 @@ struct InspectorState {
     enum Field : int { None = -1, Name = 0, Start = 1, Length = 2, FadeIn = 3, FadeOut = 4 };
 
     InspectorView view;
-    float scrollY{0.0f};   // how far the content is scrolled up (the wheel)
+    float scrollY{0.0f};         // how far the content is scrolled up (glides to targetScrollY)
+    float targetScrollY{0.0f};   // where the wheel wants it
+    std::array<bool, 2> folded{};   // TRACK, CLIP: heading clicked shut
 
     // The text box being edited (the track name or one of the four numbers).
     int editField{None};
@@ -55,6 +57,7 @@ struct InspectorState {
     // A slider being dragged: 0 none, 1 volume, 2 pan.
     int drag{0};
     int dragTrack{-1};
+    float dragFrom{0.0f};   // the slider's value when the drag began (for undo)
 
     bool gainReady{false};
     float newGain{1.0f};
@@ -62,6 +65,12 @@ struct InspectorState {
     float newPan{0.0f};
     bool muteReady{false};
     bool soloReady{false};
+    // One finished slider drag (or a double-click reset): UiMain makes it one undo step.
+    // `commitKind` 1 = volume, 2 = pan; the value already is `commitTo` on the track.
+    bool commitReady{false};
+    int commitKind{0};
+    float commitFrom{0.0f};
+    float commitTo{0.0f};
     bool renameReady{false};
     std::string renameText;
     bool colourReady{false};
@@ -84,22 +93,36 @@ public:
     static constexpr float kSwatch = 16.0f;
     static constexpr float kMinBodyW = 150.0f;
     static constexpr float kScrollbarW = 4.0f;
+    static constexpr std::size_t kSectionCount = 2;   // TRACK, CLIP
+    enum Section : std::size_t { SecTrack = 0, SecClip = 1 };
     static constexpr float kWheelPx = 36.0f;
     static constexpr std::size_t kMaxNameBytes = 31;
     static constexpr std::size_t kMaxNumberBytes = 10;
     static constexpr float kPanSnap = 0.03f;   // a pan this close to the middle snaps to it
 
     // Where everything sits for a body rectangle. `audioClip` decides where the buttons go.
+    // What decides the layout: which sections are open and what the clip section holds.
+    struct Mode {
+        bool hasTrack{false};
+        bool hasClip{false};
+        bool audioClip{false};
+        std::array<bool, kSectionCount> folded{};
+    };
+    [[nodiscard]] static Mode modeOf(const InspectorState& s) noexcept;
+
     struct Geo {
+        float bottom{0.0f};                // where the content ends (pad included)
+        RectPx noTrack{};                  // the "No track selected." line
         RectPx trackHead{}, name{}, type{}, vol{}, pan{}, mute{}, solo{}, clipHead{}, clipName{}, clipInfo{};
         std::array<RectPx, 9> swatch{};
         std::array<RectPx, 4> field{};     // start, length, fade in, fade out
         RectPx btnA{}, btnB{};             // MIDI: Make unique, Duplicate. Audio: Duplicate (btnA)
     };
-    [[nodiscard]] static Geo geo(RectPx body, bool audioClip, float scrollY = 0.0f) noexcept;
+    // A rectangle of a section that is folded (or missing) is empty: nothing hits it.
+    [[nodiscard]] static Geo geo(RectPx body, const Mode& m, float scrollY = 0.0f) noexcept;
     // Height of everything, so the panel knows how far it can scroll.
-    [[nodiscard]] static float contentHeight(RectPx body, const InspectorView& v) noexcept;
-    [[nodiscard]] static float maxScroll(RectPx body, const InspectorView& v) noexcept;
+    [[nodiscard]] static float contentHeight(RectPx body, const Mode& m) noexcept;
+    [[nodiscard]] static float maxScroll(RectPx body, const Mode& m) noexcept;
 
     // Text shown in a number box.
     [[nodiscard]] static std::string numberText(double seconds);
@@ -110,7 +133,7 @@ public:
     // `mouse` drives clicks (it can be blanked while another panel is in front); `rawMouse` follows a
     // drag that left the panel and carries the typed keys. `body` is empty when the panel is hidden.
     static void update(InspectorState& s, const MouseInputState& mouse, const MouseInputState& rawMouse,
-                       RectPx body) noexcept;
+                       float dtSec, RectPx body) noexcept;
 
     void render(QuadBatch& batch, const InspectorState& s, const FontAtlas& font, std::vector<GlyphQuadPx>& glyphScratch,
                 RectPx body, int viewportW, int viewportH, ScissorGuard::GlEnableFn glEnableFn,

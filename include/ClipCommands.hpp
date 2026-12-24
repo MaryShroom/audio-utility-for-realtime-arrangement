@@ -145,6 +145,45 @@ private:
     std::uint8_t after_;
 };
 
+// Sets one of a track's mixer values: volume, pan, mute or solo (a bool is 0 or 1). The value
+// may already be set when the command runs (a slider drag); executing it again is harmless. The
+// track must outlive the command: clear the undo stack when tracks are removed.
+class SetTrackMixCommand final : public Command {
+public:
+    enum class Kind { Volume, Pan, Mute, Solo };
+
+    SetTrackMixCommand(MixerTrack& track, Kind kind, float before, float after)
+        : track_(&track), kind_(kind), before_(before), after_(after) {}
+
+    [[nodiscard]] std::string label() const override {
+        switch (kind_) {
+            case Kind::Volume: return "Track Volume";
+            case Kind::Pan: return "Track Pan";
+            case Kind::Mute: return "Mute Track";
+            case Kind::Solo: return "Solo Track";
+        }
+        return "Track";
+    }
+    void execute() override { apply(after_); }
+    void undo() override { apply(before_); }
+
+private:
+    void apply(float v) noexcept {
+        if (!track_) return;
+        switch (kind_) {
+            case Kind::Volume: track_->setGain(v); break;
+            case Kind::Pan: track_->setPan(v); break;
+            case Kind::Mute: track_->setMute(v != 0.0f); break;
+            case Kind::Solo: track_->setSolo(v != 0.0f); break;
+        }
+    }
+
+    MixerTrack* track_;
+    Kind kind_;
+    float before_;
+    float after_;
+};
+
 // Deletes a pattern from the CLIPS list (it is only hidden: see MidiPatternStore::setRemoved).
 // The store must outlive the command.
 class RemovePatternCommand final : public Command {

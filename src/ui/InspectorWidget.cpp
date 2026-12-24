@@ -2,6 +2,7 @@
 
 #include "ui/PaintKit.hpp"
 #include "ui/TextEdit.hpp"
+#include "ui/SmoothScroll.hpp"
 #include "ui/TrackColours.hpp"
 
 #include <algorithm>
@@ -21,7 +22,16 @@ bool visible(RectPx body) noexcept {
 
 } // namespace
 
-InspectorWidget::Geo InspectorWidget::geo(RectPx body, bool audioClip, float scrollY) noexcept {
+InspectorWidget::Mode InspectorWidget::modeOf(const InspectorState& s) noexcept {
+    Mode m;
+    m.hasTrack = s.view.hasTrack;
+    m.hasClip = s.view.hasTrack && s.view.hasClip;
+    m.audioClip = m.hasClip && !s.view.clipMidi;
+    m.folded = s.folded;
+    return m;
+}
+
+InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scrollY) noexcept {
     Geo g;
     const float x = body.x + kPad;
     const float w = std::max(0.0f, body.w - 2.0f * kPad);
@@ -31,55 +41,66 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, bool audioClip, float scr
 
     g.trackHead = RectPx{x, y, w, kHeadH};
     y += kHeadH + 4.0f;
-    g.name = RectPx{boxX, y, boxW, kBoxH};
-    y += kBoxH + 6.0f;
-    const float sw = std::min(kSwatch, boxW / static_cast<float>(g.swatch.size()));
-    for (std::size_t i = 0; i < g.swatch.size(); ++i) {
-        g.swatch[i] = RectPx{boxX + static_cast<float>(i) * sw, y, sw - 1.0f, kSwatch};
+    if (!m.folded[SecTrack]) {
+        if (m.hasTrack) {
+            g.name = RectPx{boxX, y, boxW, kBoxH};
+            y += kBoxH + 6.0f;
+            const float sw = std::min(kSwatch, boxW / static_cast<float>(g.swatch.size()));
+            for (std::size_t i = 0; i < g.swatch.size(); ++i) {
+                g.swatch[i] = RectPx{boxX + static_cast<float>(i) * sw, y, sw - 1.0f, kSwatch};
+            }
+            y += kSwatch + 8.0f;
+            g.type = RectPx{x, y, w, 16.0f};
+            y += 16.0f + 6.0f;
+            g.vol = RectPx{boxX, y, boxW, kBoxH};
+            y += kBoxH + 6.0f;
+            g.pan = RectPx{boxX, y, boxW, kBoxH};
+            y += kBoxH + 8.0f;
+            g.mute = RectPx{boxX, y, 30.0f, kBtnH};
+            g.solo = RectPx{boxX + 36.0f, y, 30.0f, kBtnH};
+            y += kBtnH;
+        } else {
+            g.noTrack = RectPx{x, y, w, 16.0f};
+            y += 16.0f;
+        }
+        y += 14.0f;
+    } else {
+        y += 6.0f;
     }
-    y += kSwatch + 8.0f;
-    g.type = RectPx{x, y, w, 16.0f};
-    y += 16.0f + 6.0f;
-    g.vol = RectPx{boxX, y, boxW, kBoxH};
-    y += kBoxH + 6.0f;
-    g.pan = RectPx{boxX, y, boxW, kBoxH};
-    y += kBoxH + 8.0f;
-    g.mute = RectPx{boxX, y, 30.0f, kBtnH};
-    g.solo = RectPx{boxX + 36.0f, y, 30.0f, kBtnH};
-    y += kBtnH + 14.0f;
 
     g.clipHead = RectPx{x, y, w, kHeadH};
     y += kHeadH + 4.0f;
-    g.clipName = RectPx{x, y, w, 16.0f};
-    y += 18.0f;
-    g.clipInfo = RectPx{x, y, w, 16.0f};
-    y += 22.0f;
-    if (audioClip) {
-        for (RectPx& f : g.field) {
-            f = RectPx{boxX, y, boxW, kBoxH};
-            y += kBoxH + 4.0f;
+    if (!m.folded[SecClip]) {
+        g.clipName = RectPx{x, y, w, 16.0f};
+        y += 18.0f;
+        if (m.hasClip) {
+            g.clipInfo = RectPx{x, y, w, 16.0f};
+            y += 22.0f;
+            if (m.audioClip) {
+                for (RectPx& f : g.field) {
+                    f = RectPx{boxX, y, boxW, kBoxH};
+                    y += kBoxH + 4.0f;
+                }
+                y += 4.0f;
+                g.btnA = RectPx{x, y, std::min(w, 90.0f), kBtnH};
+            } else {
+                const float half = std::max(0.0f, (w - 4.0f) * 0.5f);
+                g.btnA = RectPx{x, y, half, kBtnH};
+                g.btnB = RectPx{x + half + 4.0f, y, half, kBtnH};
+            }
+            y += kBtnH;
         }
-        y += 4.0f;
-        g.btnA = RectPx{x, y, std::min(w, 90.0f), kBtnH};
-    } else {
-        const float half = std::max(0.0f, (w - 4.0f) * 0.5f);
-        g.btnA = RectPx{x, y, half, kBtnH};
-        g.btnB = RectPx{x + half + 4.0f, y, half, kBtnH};
     }
+    g.bottom = y + kPad;
     return g;
 }
 
-float InspectorWidget::contentHeight(RectPx body, const InspectorView& v) noexcept {
-    const Geo g = geo(body, v.hasClip && !v.clipMidi);
-    float bottom = g.clipHead.y + g.clipHead.h;
-    if (v.hasTrack) bottom = g.mute.y + g.mute.h + 14.0f + kHeadH;   // (down to the CLIP heading)
-    if (v.hasTrack && v.hasClip) bottom = g.btnA.y + kBtnH;
-    else if (v.hasTrack) bottom = g.clipName.y + g.clipName.h;
-    return bottom + kPad - body.y;
+float InspectorWidget::contentHeight(RectPx body, const Mode& m) noexcept {
+    return geo(body, m, 0.0f).bottom - body.y;
 }
 
-float InspectorWidget::maxScroll(RectPx body, const InspectorView& v) noexcept {
-    return std::max(0.0f, contentHeight(body, v) - body.h);
+float InspectorWidget::maxScroll(RectPx body, const Mode& m) noexcept {
+    return std::max(0.0f, contentHeight(body, m) - body.h);
 }
 
 std::string InspectorWidget::numberText(double seconds) {
@@ -116,19 +137,23 @@ void InspectorWidget::beginEdit(InspectorState& s, int field) noexcept {
 }
 
 void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, const MouseInputState& rawMouse,
-                             RectPx body) noexcept {
+                             float dtSec, RectPx body) noexcept {
     const InspectorView& v = s.view;
     if (!visible(body)) {   // hidden (folded, or too small): let go of anything in progress
         s.editField = InspectorState::None;
         s.drag = 0;
         return;
     }
-    s.scrollY = std::clamp(s.scrollY, 0.0f, maxScroll(body, v));
+    const Mode mode = modeOf(s);
+    const float most = maxScroll(body, mode);
     const bool overBody = pointInRect(body, mouse.x, mouse.y);
     if (overBody && mouse.wheelY != 0.0f && !mouse.ctrlHeld && s.editField == InspectorState::None && s.drag == 0) {
-        s.scrollY = std::clamp(s.scrollY - mouse.wheelY * kWheelPx, 0.0f, maxScroll(body, v));
+        s.targetScrollY -= mouse.wheelY * scrollStep(kWheelPx, body.h);
     }
-    const Geo g = geo(body, v.hasClip && !v.clipMidi, s.scrollY);
+    s.targetScrollY = std::clamp(s.targetScrollY, 0.0f, most);
+    glideTo(s.scrollY, s.targetScrollY, dtSec);
+    s.scrollY = std::clamp(s.scrollY, 0.0f, most);
+    const Geo g = geo(body, mode, s.scrollY);
 
     // A box being edited owns the keyboard until Enter, Esc or a click elsewhere.
     if (s.editField != InspectorState::None) {
@@ -183,6 +208,14 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
     // A slider being dragged follows the raw mouse, even outside the panel.
     if (s.drag != 0) {
         if (!rawMouse.leftDown || !v.hasTrack || v.track != s.dragTrack) {
+            const bool gone = !v.hasTrack || v.track != s.dragTrack;
+            const float now = s.drag == 1 ? v.gain : v.pan;
+            if (!gone && now != s.dragFrom) {   // the finished drag is one undo step
+                s.commitReady = true;
+                s.commitKind = s.drag;
+                s.commitFrom = s.dragFrom;
+                s.commitTo = now;
+            }
             s.drag = 0;
             return;
         }
@@ -200,13 +233,30 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
         return;
     }
 
+    const auto at = [&](RectPx r) { return overBody && r.w > 0.0f && pointInRect(r, mouse.x, mouse.y); };
+
+    if (mouse.leftPressed) {   // a heading folds or opens its section
+        if (at(g.trackHead)) { s.folded[SecTrack] = !s.folded[SecTrack]; return; }
+        if (at(g.clipHead)) { s.folded[SecClip] = !s.folded[SecClip]; return; }
+    }
     if (!v.hasTrack) return;
-    const auto at = [&](RectPx r) { return overBody && pointInRect(r, mouse.x, mouse.y); };
 
     if (mouse.leftDoubleClicked) {
         if (at(g.name)) { beginEdit(s, InspectorState::Name); return; }
-        if (at(g.vol)) { s.gainReady = true; s.newGain = 1.0f; return; }
-        if (at(g.pan)) { s.panReady = true; s.newPan = 0.0f; return; }
+        if (at(g.vol) || at(g.pan)) {   // back to full volume / centre, one undo step
+            const bool isVol = at(g.vol);
+            const float from = isVol ? v.gain : v.pan;
+            const float to = isVol ? 1.0f : 0.0f;
+            (isVol ? s.gainReady : s.panReady) = true;
+            (isVol ? s.newGain : s.newPan) = to;
+            if (from != to) {
+                s.commitReady = true;
+                s.commitKind = isVol ? 1 : 2;
+                s.commitFrom = from;
+                s.commitTo = to;
+            }
+            return;
+        }
     }
     if (!mouse.leftPressed) return;
 
@@ -222,6 +272,7 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
     if (at(g.vol) || at(g.pan)) {
         s.drag = at(g.vol) ? 1 : 2;
         s.dragTrack = v.track;
+        s.dragFrom = s.drag == 1 ? v.gain : v.pan;
         const RectPx r = s.drag == 1 ? g.vol : g.pan;
         const float f = r.w > 0.0f ? std::clamp((mouse.x - r.x) / r.w, 0.0f, 1.0f) : 0.0f;
         if (s.drag == 1) {
@@ -256,8 +307,9 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                              ScissorGuard::GlScissorFn glScissorFn) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || !visible(body)) return;
     const InspectorView& v = s.view;
-    const float scroll = std::clamp(s.scrollY, 0.0f, maxScroll(body, v));
-    const Geo g = geo(body, v.hasClip && !v.clipMidi, scroll);
+    const Mode mode = modeOf(s);
+    const float scroll = std::clamp(s.scrollY, 0.0f, maxScroll(body, mode));
+    const Geo g = geo(body, mode, scroll);
 
     drawClippedRegion(batch, body, viewportW, viewportH, glEnableFn, glDisableFn, glScissorFn,
         [&](QuadBatch& b) noexcept {
@@ -266,8 +318,18 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
             const float lineH = font.ascent() - font.descent();
             paint.fill(body, body, theme::kPaper);
 
-            const auto head = [&](RectPx r, const char* title) {
-                words.text(title, r.x, r.y + (r.h - lineH) * 0.5f - 2.0f, body, theme::kInk);
+            // A heading: a little triangle (down = open, right = folded), the title, a line under it.
+            const auto head = [&](RectPx r, const char* title, bool folded) {
+                const float cy = r.y + (r.h - 1.0f) * 0.5f - 1.0f;
+                for (int i = 0; i < 4; ++i) {
+                    const float fi = static_cast<float>(i);
+                    if (folded) {
+                        paint.fill(RectPx{r.x + fi, cy - 3.0f + fi, 1.0f, 7.0f - 2.0f * fi}, body, theme::kInk);
+                    } else {
+                        paint.fill(RectPx{r.x + fi, cy - 2.0f + fi, 7.0f - 2.0f * fi, 1.0f}, body, theme::kInk);
+                    }
+                }
+                words.text(title, r.x + 12.0f, r.y + (r.h - lineH) * 0.5f - 2.0f, body, theme::kInk);
                 paint.hLine(r.x, r.y + r.h - 1.0f, r.w, body, theme::kInk);
             };
             const auto label = [&](RectPx box, const char* text) {
@@ -297,21 +359,7 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 words.centred(text, r, body, on ? theme::kPaper : (enabled ? theme::kInk : theme::kSoft));
             };
 
-            // A thin bar on the right edge when the content is taller than the panel.
-            const float most = maxScroll(body, v);
-            if (most > 0.0f) {
-                const float total = body.h + most;
-                const float len = std::max(12.0f, body.h * body.h / total);
-                const float top = body.y + (body.h - len) * (scroll / most);
-                paint.fill(RectPx{body.x + body.w - kScrollbarW, top, kScrollbarW - 1.0f, len}, body, theme::kSoft);
-            }
-
-            head(g.trackHead, "TRACK");
-            if (!v.hasTrack) {
-                words.text("No track selected.", g.name.x - kLabelW, g.name.y + 2.0f, body, theme::kSoft);
-                return;
-            }
-
+            const auto drawTrack = [&](const Geo& g) {
             label(g.name, "Name");
             textBox(g.name, s.editField == InspectorState::Name ? s.editText : v.trackName,
                     s.editField == InspectorState::Name, true);
@@ -353,12 +401,8 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
 
             button(g.mute, "M", v.mute, true);
             button(g.solo, "S", v.solo, true);
-
-            head(g.clipHead, "CLIP");
-            if (!v.hasClip) {
-                words.text("No clip selected.", g.clipName.x, g.clipName.y, body, theme::kSoft);
-                return;
-            }
+            };
+            const auto drawClip = [&](const Geo& g) {
             words.text(v.clipName.c_str(), g.clipName.x, g.clipName.y, RectPx{g.clipName.x, g.clipName.y, g.clipName.w, g.clipName.h}, theme::kInk);
             words.text(v.clipInfo.c_str(), g.clipInfo.x, g.clipInfo.y, RectPx{g.clipInfo.x, g.clipInfo.y, g.clipInfo.w, g.clipInfo.h}, theme::kSoft);
             if (v.clipMidi) {
@@ -374,6 +418,34 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                     words.text("s", f.x + f.w - 10.0f, f.y + (f.h - lineH) * 0.5f, f, theme::kSoft);   // the unit: seconds
                 }
                 button(g.btnA, "Duplicate", false, true);
+            }
+            };
+
+            // A thin bar on the right edge when the content is taller than the panel.
+            const float most = maxScroll(body, mode);
+            if (most > 0.0f) {
+                const float total = body.h + most;
+                const float len = std::max(12.0f, body.h * body.h / total);
+                const float top = body.y + (body.h - len) * (scroll / most);
+                paint.fill(RectPx{body.x + body.w - kScrollbarW, top, kScrollbarW - 1.0f, len}, body, theme::kSoft);
+            }
+
+            head(g.trackHead, "TRACK", s.folded[SecTrack]);
+            if (!s.folded[SecTrack]) {
+                if (!v.hasTrack) {
+                    words.text("No track selected.", g.noTrack.x, g.noTrack.y, body, theme::kSoft);
+                } else {
+                    drawTrack(g);
+                }
+            }
+
+            head(g.clipHead, "CLIP", s.folded[SecClip]);
+            if (!s.folded[SecClip]) {
+                if (!v.hasClip) {
+                    words.text("No clip selected.", g.clipName.x, g.clipName.y, body, theme::kSoft);
+                } else {
+                    drawClip(g);
+                }
             }
         });
 }

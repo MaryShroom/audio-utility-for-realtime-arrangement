@@ -56,7 +56,8 @@ struct BrowserState {
     std::vector<std::string> expanded;   // full paths of the folders that are open
     std::vector<BrowserRow> rows;        // the visible lines, rebuilt by BrowserWidget::rescan
     float sinceScan{1000.0f};            // seconds since the last rescan
-    float scrollY{0.0f};
+    float scrollY{0.0f};         // glides to targetScrollY
+    float targetScrollY{0.0f};   // where the wheel wants it
     int selected{-1};                    // index into rows
 
     // Dragging a file out of the list.

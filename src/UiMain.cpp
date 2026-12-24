@@ -1384,7 +1384,7 @@ int main() {
                 }
             }
 
-            ui::InspectorWidget::update(inspectorState, im, rawMouse, body);
+            ui::InspectorWidget::update(inspectorState, im, rawMouse, dtSec, body);
 
             // The name and number boxes need typed characters.
             const bool wantTyping = inspectorState.editField != ui::InspectorState::None;
@@ -1400,8 +1400,20 @@ int main() {
                 MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(iv.track));
                 if (is.gainReady) t.setGain(is.newGain);
                 if (is.panReady) t.setPan(is.newPan);
-                if (is.muteReady) t.setMute(!t.isMuted());
-                if (is.soloReady) t.setSolo(!t.isSolo());
+                // M and S are undo steps; a finished slider drag or a reset is one step too (the value is already set).
+                if (is.muteReady) {
+                    undoStack.execute(std::make_unique<SetTrackMixCommand>(
+                        t, SetTrackMixCommand::Kind::Mute, t.isMuted() ? 1.0f : 0.0f, t.isMuted() ? 0.0f : 1.0f));
+                }
+                if (is.soloReady) {
+                    undoStack.execute(std::make_unique<SetTrackMixCommand>(
+                        t, SetTrackMixCommand::Kind::Solo, t.isSolo() ? 1.0f : 0.0f, t.isSolo() ? 0.0f : 1.0f));
+                }
+                if (is.commitReady) {
+                    undoStack.execute(std::make_unique<SetTrackMixCommand>(
+                        t, is.commitKind == 1 ? SetTrackMixCommand::Kind::Volume : SetTrackMixCommand::Kind::Pan,
+                        is.commitFrom, is.commitTo));
+                }
                 if (is.renameReady && is.renameText != t.track->name()) {
                     undoStack.execute(std::make_unique<RenameTrackCommand>(*t.track, t.track->name(), is.renameText));
                 }
@@ -1442,7 +1454,7 @@ int main() {
                 inspectorUnique = is.uniqueReady;
                 inspectorDuplicate = is.duplicateReady;
             }
-            is.gainReady = is.panReady = is.muteReady = is.soloReady = false;
+            is.gainReady = is.panReady = is.muteReady = is.soloReady = is.commitReady = false;
             is.renameReady = is.colourReady = is.fieldReady = false;
             is.uniqueReady = is.duplicateReady = false;
         }

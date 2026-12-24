@@ -5,6 +5,7 @@
 #include "ProjectIO.hpp"
 
 #include "ui/PaintKit.hpp"
+#include "ui/SmoothScroll.hpp"
 #include "ui/TextEdit.hpp"
 #include "ui/TextWrap.hpp"
 
@@ -468,17 +469,21 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
                 s.pressCard = -1;
                 s.editCard = -1;
                 s.scrollY = 0.0f;
+                s.targetScrollY = 0.0f;
                 s.sinceCards = 1000.0f;   // fresh cards next frame
                 if (s.tab == BrowserState::Tab::Files) rescan(s);
             }
         }
     }
+    // The wheel sets a target; the view glides to it.
+    s.targetScrollY = std::clamp(s.targetScrollY, 0.0f, maxScroll(s, body));
+    glideTo(s.scrollY, s.targetScrollY, dtSec);
     if (s.tab == BrowserState::Tab::Clips) {
         const RectPx list = listRect(body);
         s.scrollY = std::clamp(s.scrollY, 0.0f, maxScroll(s, body));
         if (pointInRect(list, mouse.x, mouse.y)) {
             if (mouse.wheelY != 0.0f && !mouse.ctrlHeld) {
-                s.scrollY = std::clamp(s.scrollY - mouse.wheelY * kRowH * 3.0f, 0.0f, maxScroll(s, body));
+                s.targetScrollY -= mouse.wheelY * scrollStep(kRowH * 3.0f, list.h);
             }
             if (mouse.leftPressed) {
                 if (pointInRect(newPatternRect(s, body), mouse.x, mouse.y)) {
@@ -515,7 +520,7 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
     s.scrollY = std::clamp(s.scrollY, 0.0f, maxScroll(s, body));
     if (pointInRect(list, mouse.x, mouse.y)) {
         if (mouse.wheelY != 0.0f && !mouse.ctrlHeld) {
-            s.scrollY = std::clamp(s.scrollY - mouse.wheelY * kRowH * 3.0f, 0.0f, maxScroll(s, body));
+            s.targetScrollY -= mouse.wheelY * scrollStep(kRowH * 3.0f, list.h);
         }
         if (mouse.leftPressed) {
             const float rel = mouse.y - list.y + s.scrollY;
