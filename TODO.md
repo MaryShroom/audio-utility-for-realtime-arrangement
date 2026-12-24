@@ -196,6 +196,7 @@
   - [x] CLIPS tab: pattern and audio cards, + new pattern, drag onto lanes, rename / duplicate / delete (see Patterns and MIDI tracks)
   - [ ] PLUGINS tab (placeholder now)
   - [ ] Inspector (right panel, follows the selected track and clip). Built, not yet tried: TRACK (name by double-click, colour swatches, volume and pan sliders with double-click reset, M / S) and CLIP (MIDI: pattern name, bars, used xK, Make unique, Duplicate; audio: file name, start / length / fade in / fade out in seconds, each edit one undo step). The panel scrolls with the mouse wheel (smooth, like the timeline) when it is taller than the window; the TRACK and CLIP headings fold and open on a click (built, not yet tried; fold state is not saved in settings); docked side panels are at least 160 px wide
+  - [ ] Undo / redo keep the selected clip when it is still in the list (built, not yet tried; used to deselect). After an undo that adds or removes clips the selection can land on a neighbour clip: give clips an id if that bothers
   - [ ] Browser lists scroll smoothly with the wheel (built, not yet tried)
   - [ ] Inspector: SENDS knobs for the selected track (level, pre / post fader)
   - [ ] Inspector: clip gain (needs a gain field on `AudioClip`, the audio thread, an optional field in the project file)

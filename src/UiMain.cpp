@@ -1491,12 +1491,25 @@ int main() {
 
         // Ctrl+Z / Ctrl+Shift+Z, asked for by the timeline. Done here, not inside update(), because
         // an undo can add or take out a whole track.
+        // The selected clip stays selected when it is still there (same track, same place in the list);
+        // otherwise nothing is selected. (It can be a neighbour after an undo that adds or takes out clips.)
+        const auto dropSelClipIfGone = [&]() {
+            const int st = timelineState.selTrack;
+            const int sc = timelineState.selClip;
+            bool ok = st >= 0 && sc >= 0 && static_cast<std::size_t>(st) < mixer.trackCount();
+            if (ok) {
+                const MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(st));
+                const std::size_t n = t.isRemoved() ? 0 : (t.isMidi() ? t.midi->instances().size() : t.track->clips().size());
+                ok = static_cast<std::size_t>(sc) < n;
+            }
+            if (!ok) timelineState.selClip = -1;
+        };
         if (timelineState.undoRequested) {
-            if (undoStack.undo()) timelineState.selClip = -1;
+            if (undoStack.undo()) dropSelClipIfGone();
             timelineState.undoRequested = false;
         }
         if (timelineState.redoRequested) {
-            if (undoStack.redo()) timelineState.selClip = -1;
+            if (undoStack.redo()) dropSelClipIfGone();
             timelineState.redoRequested = false;
         }
 

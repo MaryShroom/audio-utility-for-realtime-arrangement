@@ -395,7 +395,10 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
             const float pv = std::clamp(v.pan, -1.0f, 1.0f);
             const float mid = g.pan.x + g.pan.w * 0.5f;
             const float edge = g.pan.x + g.pan.w * (pv * 0.5f + 0.5f);
-            paint.fill(RectPx{std::min(mid, edge), g.pan.y + 1.0f, std::abs(edge - mid), g.pan.h - 2.0f}, body, theme::kGrid);
+            // (the bar stays inside the border: at full left or right it stops one pixel short)
+            const float lo = std::clamp(std::min(mid, edge), g.pan.x + 1.0f, g.pan.x + g.pan.w - 1.0f);
+            const float hi = std::clamp(std::max(mid, edge), g.pan.x + 1.0f, g.pan.x + g.pan.w - 1.0f);
+            paint.fill(RectPx{lo, g.pan.y + 1.0f, hi - lo, g.pan.h - 2.0f}, body, theme::kGrid);
             paint.vLine(std::floor(mid), g.pan.y + 1.0f, g.pan.h - 2.0f, body, theme::kInk);
             words.centred(panText(pv).c_str() + 5, g.pan, body, theme::kInk);   // skip the "Pan  " prefix
 
