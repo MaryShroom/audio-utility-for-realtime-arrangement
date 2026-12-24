@@ -195,7 +195,7 @@
   - [ ] Scrollbar dragging
   - [x] CLIPS tab: pattern and audio cards, + new pattern, drag onto lanes, rename / duplicate / delete (see Patterns and MIDI tracks)
   - [ ] PLUGINS tab (placeholder now)
-  - [ ] Inspector (right panel, follows the selected track and clip). Built, not yet tried: TRACK (name by double-click, colour swatches, volume and pan sliders with double-click reset, M / S) and CLIP (MIDI: pattern name, bars, used xK, Make unique, Duplicate; audio: file name, start / length / fade in / fade out in seconds, each edit one undo step)
+  - [ ] Inspector (right panel, follows the selected track and clip). Built, not yet tried: TRACK (name by double-click, colour swatches, volume and pan sliders with double-click reset, M / S) and CLIP (MIDI: pattern name, bars, used xK, Make unique, Duplicate; audio: file name, start / length / fade in / fade out in seconds, each edit one undo step). The panel scrolls with the mouse wheel when it is taller than the window (built, not yet tried); docked side panels are at least 160 px wide
   - [ ] Inspector: SENDS knobs for the selected track (level, pre / post fader)
   - [ ] Inspector: clip gain (needs a gain field on `AudioClip`, the audio thread, an optional field in the project file)
   - [ ] Inspector: clip pitch / transpose (audio needs a pitch shifter; a MIDI clip could shift its notes)

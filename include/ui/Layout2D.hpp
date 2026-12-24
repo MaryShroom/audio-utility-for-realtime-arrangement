@@ -213,7 +213,7 @@ inline void addRectPx(
     constexpr float kMinExpandedPanelH = 156.0f;
     constexpr float kPanelShare = 0.34f;
     constexpr float kSideCollapsedW = 28.0f;
-    constexpr float kMinExpandedSideW = 120.0f;
+    constexpr float kMinExpandedSideW = 160.0f;
     constexpr float kPreferredSideDefaultW = 170.0f;
     constexpr float kSideShare = 0.18f;
     constexpr float kMinTimelineW = 400.0f;

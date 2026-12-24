@@ -43,6 +43,7 @@ struct InspectorState {
     enum Field : int { None = -1, Name = 0, Start = 1, Length = 2, FadeIn = 3, FadeOut = 4 };
 
     InspectorView view;
+    float scrollY{0.0f};   // how far the content is scrolled up (the wheel)
 
     // The text box being edited (the track name or one of the four numbers).
     int editField{None};
@@ -81,7 +82,9 @@ public:
     static constexpr float kBoxH = 20.0f;
     static constexpr float kBtnH = 22.0f;
     static constexpr float kSwatch = 16.0f;
-    static constexpr float kMinBodyW = 120.0f;
+    static constexpr float kMinBodyW = 150.0f;
+    static constexpr float kScrollbarW = 4.0f;
+    static constexpr float kWheelPx = 36.0f;
     static constexpr std::size_t kMaxNameBytes = 31;
     static constexpr std::size_t kMaxNumberBytes = 10;
     static constexpr float kPanSnap = 0.03f;   // a pan this close to the middle snaps to it
@@ -93,7 +96,10 @@ public:
         std::array<RectPx, 4> field{};     // start, length, fade in, fade out
         RectPx btnA{}, btnB{};             // MIDI: Make unique, Duplicate. Audio: Duplicate (btnA)
     };
-    [[nodiscard]] static Geo geo(RectPx body, bool audioClip) noexcept;
+    [[nodiscard]] static Geo geo(RectPx body, bool audioClip, float scrollY = 0.0f) noexcept;
+    // Height of everything, so the panel knows how far it can scroll.
+    [[nodiscard]] static float contentHeight(RectPx body, const InspectorView& v) noexcept;
+    [[nodiscard]] static float maxScroll(RectPx body, const InspectorView& v) noexcept;
 
     // Text shown in a number box.
     [[nodiscard]] static std::string numberText(double seconds);

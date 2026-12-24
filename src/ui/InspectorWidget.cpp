@@ -21,13 +21,13 @@ bool visible(RectPx body) noexcept {
 
 } // namespace
 
-InspectorWidget::Geo InspectorWidget::geo(RectPx body, bool audioClip) noexcept {
+InspectorWidget::Geo InspectorWidget::geo(RectPx body, bool audioClip, float scrollY) noexcept {
     Geo g;
     const float x = body.x + kPad;
     const float w = std::max(0.0f, body.w - 2.0f * kPad);
     const float boxX = x + kLabelW;
     const float boxW = std::max(0.0f, w - kLabelW);
-    float y = body.y + kPad;
+    float y = body.y + kPad - scrollY;
 
     g.trackHead = RectPx{x, y, w, kHeadH};
     y += kHeadH + 4.0f;
@@ -67,6 +67,19 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, bool audioClip) noexcept 
         g.btnB = RectPx{x + half + 4.0f, y, half, kBtnH};
     }
     return g;
+}
+
+float InspectorWidget::contentHeight(RectPx body, const InspectorView& v) noexcept {
+    const Geo g = geo(body, v.hasClip && !v.clipMidi);
+    float bottom = g.clipHead.y + g.clipHead.h;
+    if (v.hasTrack) bottom = g.mute.y + g.mute.h + 14.0f + kHeadH;   // (down to the CLIP heading)
+    if (v.hasTrack && v.hasClip) bottom = g.btnA.y + kBtnH;
+    else if (v.hasTrack) bottom = g.clipName.y + g.clipName.h;
+    return bottom + kPad - body.y;
+}
+
+float InspectorWidget::maxScroll(RectPx body, const InspectorView& v) noexcept {
+    return std::max(0.0f, contentHeight(body, v) - body.h);
 }
 
 std::string InspectorWidget::numberText(double seconds) {
@@ -110,7 +123,12 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
         s.drag = 0;
         return;
     }
-    const Geo g = geo(body, v.hasClip && !v.clipMidi);
+    s.scrollY = std::clamp(s.scrollY, 0.0f, maxScroll(body, v));
+    const bool overBody = pointInRect(body, mouse.x, mouse.y);
+    if (overBody && mouse.wheelY != 0.0f && !mouse.ctrlHeld && s.editField == InspectorState::None && s.drag == 0) {
+        s.scrollY = std::clamp(s.scrollY - mouse.wheelY * kWheelPx, 0.0f, maxScroll(body, v));
+    }
+    const Geo g = geo(body, v.hasClip && !v.clipMidi, s.scrollY);
 
     // A box being edited owns the keyboard until Enter, Esc or a click elsewhere.
     if (s.editField != InspectorState::None) {
@@ -183,7 +201,7 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
     }
 
     if (!v.hasTrack) return;
-    const auto at = [&](RectPx r) { return pointInRect(r, mouse.x, mouse.y); };
+    const auto at = [&](RectPx r) { return overBody && pointInRect(r, mouse.x, mouse.y); };
 
     if (mouse.leftDoubleClicked) {
         if (at(g.name)) { beginEdit(s, InspectorState::Name); return; }
@@ -238,7 +256,8 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                              ScissorGuard::GlScissorFn glScissorFn) const noexcept {
     if (viewportW <= 0 || viewportH <= 0 || !visible(body)) return;
     const InspectorView& v = s.view;
-    const Geo g = geo(body, v.hasClip && !v.clipMidi);
+    const float scroll = std::clamp(s.scrollY, 0.0f, maxScroll(body, v));
+    const Geo g = geo(body, v.hasClip && !v.clipMidi, scroll);
 
     drawClippedRegion(batch, body, viewportW, viewportH, glEnableFn, glDisableFn, glScissorFn,
         [&](QuadBatch& b) noexcept {
@@ -277,6 +296,15 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 paint.outline(r, body, enabled ? theme::kInk : theme::kSoft);
                 words.centred(text, r, body, on ? theme::kPaper : (enabled ? theme::kInk : theme::kSoft));
             };
+
+            // A thin bar on the right edge when the content is taller than the panel.
+            const float most = maxScroll(body, v);
+            if (most > 0.0f) {
+                const float total = body.h + most;
+                const float len = std::max(12.0f, body.h * body.h / total);
+                const float top = body.y + (body.h - len) * (scroll / most);
+                paint.fill(RectPx{body.x + body.w - kScrollbarW, top, kScrollbarW - 1.0f, len}, body, theme::kSoft);
+            }
 
             head(g.trackHead, "TRACK");
             if (!v.hasTrack) {
