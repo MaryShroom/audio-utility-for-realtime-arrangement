@@ -196,7 +196,8 @@ void UiRenderer::render(
     const BrowserState* browser,
     const ToastState* toasts,
     TransportExtras transportExtras,
-    const InspectorState* inspector
+    const InspectorState* inspector,
+    const ProjectDialogState* projectDialog
 ) noexcept {
     if (!window.isValid()) return;
 
@@ -576,6 +577,13 @@ void UiRenderer::render(
         browserWidget_.renderDragGhost(
             quadBatch_, *browser, smallFontAtlas_, glyphScratch_, mouse.x, mouse.y, w, h,
             enableFn, disableFn, scissorFn);
+    }
+
+    // The Save As / Open box: over the program, under the messages.
+    if (projectDialog != nullptr && projectDialog->mode != ProjectDialogState::Mode::None) {
+        quadBatch_.begin();
+        ProjectDialog::render(quadBatch_, *projectDialog, fontAtlas_, glyphScratch_, w, h);
+        quadBatch_.flush();
     }
 
     // App-wide messages: over everything, even a dragged file.

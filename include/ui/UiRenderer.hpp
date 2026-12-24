@@ -13,6 +13,7 @@
 #include "ui/SidePanel.hpp"
 #include "ui/BrowserWidget.hpp"
 #include "ui/InspectorWidget.hpp"
+#include "ui/ProjectDialog.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
@@ -91,7 +92,8 @@ public:
         const BrowserState* browser = nullptr,   // the left panel's content (and the file being dragged)
         const ToastState* toasts = nullptr,      // app-wide messages, drawn over everything
         TransportExtras transportExtras = {},    // undo / redo / render button state
-        const InspectorState* inspector = nullptr   // the right panel's content
+        const InspectorState* inspector = nullptr,  // the right panel's content
+        const ProjectDialogState* projectDialog = nullptr   // the Save As / Open box
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }

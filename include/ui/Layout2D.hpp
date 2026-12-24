@@ -831,6 +831,8 @@ struct MouseInputState {
     bool windowRightPressed{false};   // Shift+F3
     bool undoPressed{false};       // Ctrl+Z
     bool savePressed{false};       // Ctrl+S
+    bool saveAsPressed{false};     // Ctrl+Shift+S
+    bool openPressed{false};       // Ctrl+O
     bool redoPressed{false};       // Ctrl+Shift+Z or Ctrl+Y
     bool splitPressed{false};      // S
     bool duplicatePressed{false};  // Ctrl+D: duplicate. A MIDI clip gets its own copy of the notes.

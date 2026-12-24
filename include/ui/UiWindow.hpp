@@ -29,6 +29,8 @@ public:
 
     [[nodiscard]] bool isValid() const noexcept { return window_ != nullptr && glContext_ != nullptr; }
     [[nodiscard]] bool shouldClose() const noexcept { return shouldClose_; }
+    // Takes back a close request (the program asked the user first and the answer was to stay).
+    void cancelClose() noexcept { shouldClose_ = false; }
     [[nodiscard]] int width() const noexcept { return width_; }
     [[nodiscard]] int height() const noexcept { return height_; }
     [[nodiscard]] int drawableWidth() const noexcept { return drawableWidth_; }

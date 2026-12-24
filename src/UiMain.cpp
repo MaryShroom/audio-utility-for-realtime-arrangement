@@ -27,6 +27,7 @@
 #include "ui/SidePanel.hpp"
 #include "ui/BrowserWidget.hpp"
 #include "ui/InspectorWidget.hpp"
+#include "ui/ProjectDialog.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
@@ -418,6 +419,11 @@ int main() {
     std::string savedJson;
     std::string pendingOpen;     // a project the user asked to open while there were unsaved changes
     float pendingOpenSec = 0.0f;
+    bool projectDirty = false;   // changed since the last save / open (checked every second or so: title "*")
+    float dirtyCheckSec = 0.0f;
+    float quitConfirmSec = 0.0f; // the window was closed with unsaved changes: closing again within this time quits
+    aura::ui::ProjectDialogState projectDialog;   // the Save As / Open box
+    bool projectDialogTyping = false;
     const auto projectDir = [&]() -> std::string {
         return projectPath.empty() ? browserState.root : std::filesystem::path(projectPath).parent_path().string();
     };
@@ -485,9 +491,10 @@ int main() {
     };
     const auto showProjectTitle = [&]() {
         const std::string label = projectPath.empty() ? "untitled" : std::filesystem::path(projectPath).filename().string();
-        window.setTitle(label + " - AURA v" + std::string(aura::versionString()));
+        window.setTitle(label + (projectDirty ? "*" : "") + " - AURA v" + std::string(aura::versionString()));
     };
     savedJson = projectToJson(captureNow());
+    projectDirty = false;
     showProjectTitle();
     aura::ui::SidePanelState rightPanelState;
     aura::ui::PianoRollState rollState;
@@ -602,7 +609,19 @@ int main() {
     std::uint64_t seenXruns = 0;
     int reportedAudioError = 0;
 
-    while (window.isValid() && window.pollEvents(pollTimeoutMs)) {
+    while (window.isValid()) {
+        if (!window.pollEvents(pollTimeoutMs)) {
+            // Closing the window with unsaved changes: the first request only warns; closing again
+            // within a few seconds quits. (A render in progress is cancelled on the way out.)
+            if (renderJob == nullptr && quitConfirmSec <= 0.0f && projectToJson(captureNow()) != savedJson) {
+                quitConfirmSec = 6.0f;
+                window.cancelClose();
+                toastState.push("Unsaved changes. Close the window again to quit without saving, or press Ctrl+S first.",
+                                aura::ui::ToastLevel::Warning, 6.0f);
+            } else {
+                break;
+            }
+        }
         const std::uint64_t frameStartMs = SDL_GetTicks64();
         if (frameStartMs - audioCheckMs >= 1000) {
             audioCheckMs = frameStartMs;
@@ -720,12 +739,39 @@ int main() {
             aura::ui::BrowserWidget::rescan(browserState);
         }
         const bool blockInput = renderJob != nullptr || settingsWasOpen || settingsState.open ||
+            projectDialog.mode != aura::ui::ProjectDialogState::Mode::None ||
             (settingsHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
         settingsHoldsMouse = blockInput && rawMouse.leftDown;
         if (blockInput) {
             mouse = aura::ui::MouseInputState{};
             mouse.x = -10000.0f;
             mouse.y = -10000.0f;
+        }
+
+        // Save As (Ctrl+Shift+S) and Open (Ctrl+O): a box in the middle of the window that owns the
+        // mouse and keyboard until it is closed.
+        {
+            using PD = aura::ui::ProjectDialog;
+            using PDMode = aura::ui::ProjectDialogState::Mode;
+            const bool typingElsewhere = timelineState.renameTrack >= 0 || browserState.editCard >= 0 ||
+                                         inspectorState.editField != aura::ui::InspectorState::None;
+            if (projectDialog.mode == PDMode::None) {
+                if (renderJob == nullptr && !settingsState.open && !typingElsewhere) {
+                    if (rawMouse.saveAsPressed) {
+                        PD::openSaveAs(projectDialog, projectDir().empty() ? std::string(".") : projectDir(),
+                                       projectPath.empty() ? std::string("untitled") : projectName);
+                    } else if (rawMouse.openPressed) {
+                        PD::openOpen(projectDialog, PD::scan({projectDir(), browserState.root}));
+                    }
+                }
+            } else {
+                PD::update(projectDialog, rawMouse, window.drawableWidth(), window.drawableHeight());
+            }
+            const bool wantTyping = projectDialog.mode == PDMode::SaveAs;
+            if (wantTyping != projectDialogTyping) {
+                projectDialogTyping = wantTyping;
+                window.setTextInput(wantTyping);
+            }
         }
 
         // Menus from the main window open in it, or as their own window when the setting says so
@@ -1965,7 +2011,30 @@ int main() {
                 }
             }
         }
-        // ---- Save (Ctrl+S) and open (double-click a .aura file in the browser) ----
+        // ---- Save (Ctrl+S), Save As (Ctrl+Shift+S) and open (Ctrl+O, or double-click a .aura file) ----
+        // Writes the project to `target`. On failure nothing about the project changes.
+        const auto saveTo = [&](const std::filesystem::path& target) -> bool {
+            const std::string oldPath = projectPath, oldName = projectName;
+            projectPath = target.string();
+            projectName = target.stem().string();
+            std::size_t skipped = 0;
+            const ProjectSession session = captureNow(&skipped);
+            const ProjectSaveResult saved = saveProjectToFile(session, projectPath);
+            if (saved) {
+                savedJson = projectToJson(session);
+                projectDirty = false;
+                showProjectTitle();
+                toastState.push("Saved " + target.filename().string() +
+                                (skipped > 0 ? " (" + std::to_string(skipped) + " clip(s) could not be saved)" : ""),
+                                skipped > 0 ? aura::ui::ToastLevel::Warning : aura::ui::ToastLevel::Info);
+                aura::ui::BrowserWidget::rescan(browserState);
+                return true;
+            }
+            projectPath = oldPath;
+            projectName = oldName;
+            toastState.push("Could not save: " + saved.error, aura::ui::ToastLevel::Error);
+            return false;
+        };
         if (mouse.savePressed) {
             namespace fs = std::filesystem;
             fs::path target = projectPath;
@@ -1977,24 +2046,38 @@ int main() {
                     target = fs::absolute(base / ("untitled " + std::to_string(n) + ".aura"));
                 }
             }
-            const std::string oldPath = projectPath, oldName = projectName;
-            projectPath = target.string();
-            projectName = target.stem().string();
-            std::size_t skipped = 0;
-            const ProjectSession session = captureNow(&skipped);
-            const ProjectSaveResult saved = saveProjectToFile(session, projectPath);
-            if (saved) {
-                savedJson = projectToJson(session);
-                showProjectTitle();
-                toastState.push("Saved " + target.filename().string() +
-                                (skipped > 0 ? " (" + std::to_string(skipped) + " clip(s) could not be saved)" : ""),
-                                skipped > 0 ? aura::ui::ToastLevel::Warning : aura::ui::ToastLevel::Info);
-                aura::ui::BrowserWidget::rescan(browserState);
+            (void)saveTo(target);
+        }
+        if (projectDialog.mode == aura::ui::ProjectDialogState::Mode::SaveAs && projectDialog.saveReady) {
+            namespace fs = std::filesystem;
+            projectDialog.saveReady = false;
+            std::string name = projectDialog.text;
+            while (!name.empty() && name.back() == ' ') name.pop_back();
+            while (!name.empty() && name.front() == ' ') name.erase(name.begin());
+            if (name.size() > 5 && name.compare(name.size() - 5, 5, ".aura") == 0) name.resize(name.size() - 5);
+            if (name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos) {
+                projectDialog.error = "Type a name without / in it.";
             } else {
-                projectPath = oldPath;
-                projectName = oldName;
-                toastState.push("Could not save: " + saved.error, aura::ui::ToastLevel::Error);
+                const fs::path target = fs::absolute(fs::path(projectDialog.dir) / (name + ".aura"));
+                std::error_code ec;
+                const bool exists = fs::exists(target, ec);
+                const bool sameFile = exists && !projectPath.empty() && fs::equivalent(target, projectPath, ec);
+                if (exists && !sameFile && !(projectDialog.overwriteAsk && projectDialog.askedName == name)) {
+                    projectDialog.overwriteAsk = true;   // ask once: Enter again replaces it
+                    projectDialog.askedName = name;
+                    projectDialog.error = name + ".aura exists. Press Enter again to replace it.";
+                } else if (saveTo(target)) {
+                    aura::ui::ProjectDialog::close(projectDialog);
+                }
             }
+        }
+        if (projectDialog.mode == aura::ui::ProjectDialogState::Mode::Open && projectDialog.openReady) {
+            projectDialog.openReady = false;
+            if (projectDialog.selected >= 0 && static_cast<std::size_t>(projectDialog.selected) < projectDialog.items.size()) {
+                browserState.openPath = projectDialog.items[static_cast<std::size_t>(projectDialog.selected)].path;
+                browserState.openReady = true;   // the same path as a double-click in the browser
+            }
+            aura::ui::ProjectDialog::close(projectDialog);
         }
 
         if (browserState.openReady) {
@@ -2006,7 +2089,7 @@ int main() {
                 // Opening replaces everything: ask once (the same double-click again confirms).
                 pendingOpen = path;
                 pendingOpenSec = 6.0f;
-                toastState.push("Unsaved changes. Double-click " + name + " again to discard them, or press Ctrl+S first.", aura::ui::ToastLevel::Warning);
+                toastState.push("Unsaved changes. Open " + name + " again (double-click it, or Ctrl+O) to discard them, or press Ctrl+S first.", aura::ui::ToastLevel::Warning);
             } else {
                 pendingOpen.clear();
                 const OpenProjectResult opened = openProject(
@@ -2029,10 +2112,24 @@ int main() {
                     projectPath = path;
                     projectName = std::filesystem::path(path).stem().string();
                     savedJson = projectToJson(captureNow());
+                    projectDirty = false;
                     showProjectTitle();
                     toastState.push("Opened " + name + (opened.warning.empty() ? "" : ": " + opened.warning),
                                     opened.warning.empty() ? aura::ui::ToastLevel::Info : aura::ui::ToastLevel::Warning);
                 }
+            }
+        }
+        if (quitConfirmSec > 0.0f) quitConfirmSec -= dtSec;
+        // The title shows "*" while there are unsaved changes. Looked at every second or so (building the
+        // project description costs a little), and not in the middle of a drag, a render or the Save/Open box.
+        dirtyCheckSec -= dtSec;
+        if (dirtyCheckSec <= 0.0f && !rawMouse.leftDown && renderJob == nullptr &&
+            projectDialog.mode == aura::ui::ProjectDialogState::Mode::None) {
+            dirtyCheckSec = 1.5f;
+            const bool dirty = projectToJson(captureNow()) != savedJson;
+            if (dirty != projectDirty) {
+                projectDirty = dirty;
+                showProjectTitle();
             }
         }
         if (pendingOpenSec > 0.0f) {
@@ -2319,7 +2416,7 @@ int main() {
                         trackMenuInOs ? nullptr : &trackMenuState, trackMenuItems, &browserState, &toastState,
                         aura::ui::TransportExtras{undoStack.canUndo(), undoStack.canRedo(),
                                                   renderJob ? renderJob->fraction() : -1.0f},
-                        &inspectorState);
+                        &inspectorState, &projectDialog);
         window.endFrame();
         if (rollWindow.isOpen()) {
             renderer.renderRollWindow(rollWindow, snapshot, rollState, rollPattern,

@@ -134,6 +134,8 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.toggleRightPressed = false;
     mouse_.undoPressed = false;
     mouse_.savePressed = false;
+    mouse_.saveAsPressed = false;
+    mouse_.openPressed = false;
     mouse_.windowLeftPressed = mouse_.windowBottomPressed = mouse_.windowRightPressed = false;
     mouse_.redoPressed = false;
     mouse_.splitPressed = false;
@@ -275,7 +277,11 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                                 else mouse_.undoPressed = true;           // Ctrl+Z
                             }
                             if (ev.key.keysym.sym == SDLK_y) mouse_.redoPressed = true;        // Ctrl+Y
-                            if (ev.key.keysym.sym == SDLK_s && !shift) mouse_.savePressed = true;   // Ctrl+S
+                            if (ev.key.keysym.sym == SDLK_s) {
+                                if (shift) mouse_.saveAsPressed = true;   // Ctrl+Shift+S
+                                else mouse_.savePressed = true;           // Ctrl+S
+                            }
+                            if (ev.key.keysym.sym == SDLK_o) mouse_.openPressed = true;   // Ctrl+O
                             if (ev.key.keysym.sym == SDLK_d) {
                                 if (shift) mouse_.duplicateSharedPressed = true;   // Ctrl+Shift+D
                                 else mouse_.duplicatePressed = true;               // Ctrl+D
