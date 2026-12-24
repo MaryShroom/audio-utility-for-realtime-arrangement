@@ -498,8 +498,23 @@ int main(int argc, char** argv) {
     showProjectTitle();
     // `aura some.aura` (what a double-click in the file manager runs): open it on the first frame.
     if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
-        browserState.openPath = std::filesystem::absolute(argv[1]).string();
+        std::string arg = argv[1];
+        if (arg.rfind("file://", 0) == 0) {   // some file managers pass a URL: file:///home/me/my%20song.aura
+            std::string plain;
+            for (std::size_t i = 7; i < arg.size(); ++i) {
+                const auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+                if (arg[i] == '%' && i + 2 < arg.size() && hex(arg[i + 1]) >= 0 && hex(arg[i + 2]) >= 0) {
+                    plain += static_cast<char>(hex(arg[i + 1]) * 16 + hex(arg[i + 2]));
+                    i += 2;
+                } else {
+                    plain += arg[i];
+                }
+            }
+            arg = plain;
+        }
+        browserState.openPath = std::filesystem::absolute(arg).string();
         browserState.openReady = true;
+        std::cerr << "AURA: asked to open " << browserState.openPath << "\n";
     }
     aura::ui::SidePanelState rightPanelState;
     aura::ui::PianoRollState rollState;
@@ -2088,6 +2103,7 @@ int main(int argc, char** argv) {
         if (browserState.openReady) {
             browserState.openReady = false;
             const std::string path = browserState.openPath;
+            std::cerr << "AURA: opening " << path << "\n";
             const std::string name = std::filesystem::path(path).filename().string();
             const bool dirty = projectToJson(captureNow()) != savedJson;
             if (dirty && pendingOpen != path) {
@@ -2101,6 +2117,7 @@ int main(int argc, char** argv) {
                     path, mixer, patternStore, transport, audioPool, engine.sampleRate(),
                     [&engine]() { engine.stop(); }, [&engine]() { engine.start(); });
                 if (!opened.ok) {
+                    std::cerr << "AURA: could not open: " << opened.error << "\n";
                     toastState.push(opened.error, aura::ui::ToastLevel::Error);
                 } else {
                     // Everything the UI remembered about the old tracks is stale.
