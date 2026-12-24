@@ -144,7 +144,7 @@
   - [x] Double-click a MIDI clip opens the piano roll on that clip's pattern (replaces the demo pattern)
   - [x] CLIPS tab (section 3): pattern and audio cards, + new pattern, drag onto lanes, rename, duplicate, delete, linked marker. All checked in the app.
   - [x] Short clips can be trimmed (grab zone is at most a third of the clip; clips under 9 px only move)
-  - [ ] Move a MIDI clip to another MIDI track by dragging (built, not yet tried: over an audio lane it stays on the last MIDI track; one undo step, "Move MIDI Clip To Track")
+  - [x] Move a MIDI clip to another MIDI track by dragging (over an audio lane it stays on the last MIDI track; one undo step, "Move MIDI Clip To Track")
   - [ ] CLIPS: delete a pattern together with its clips, or free its slot; undo for rename, new and duplicate; copy, paste and mouse placement in the rename box
   - [ ] CLIPS: remove or relink audio files from the AUDIO CLIPS list
   - [ ] PLUGINS tab (still a placeholder)
@@ -195,6 +195,13 @@
   - [ ] Scrollbar dragging
   - [x] CLIPS tab: pattern and audio cards, + new pattern, drag onto lanes, rename / duplicate / delete (see Patterns and MIDI tracks)
   - [ ] PLUGINS tab (placeholder now)
+  - [ ] Inspector (right panel, follows the selected track and clip). Built, not yet tried: TRACK (name by double-click, colour swatches, volume and pan sliders with double-click reset, M / S) and CLIP (MIDI: pattern name, bars, used xK, Make unique, Duplicate; audio: file name, start / length / fade in / fade out in seconds, each edit one undo step)
+  - [ ] Inspector: SENDS knobs for the selected track (level, pre / post fader)
+  - [ ] Inspector: clip gain (needs a gain field on `AudioClip`, the audio thread, an optional field in the project file)
+  - [ ] Inspector: clip pitch / transpose (audio needs a pitch shifter; a MIDI clip could shift its notes)
+  - [ ] Inspector: FX chain of the track (needs effect slots per track; built-in effects first, CLAP from the PLUGINS tab later)
+  - [ ] Inspector: track Input / Output (input needs recording; output needs routing to a bus)
+  - [ ] Inspector: undo for volume, pan, mute and solo (not undoable now, like the mixer faders)
   - [ ] Resample files with a non-project sample rate instead of refusing them
   - [ ] Load WAVs off the UI thread (a big file freezes the UI while it loads)
   - [ ] Free loaded clip data that no clip uses any more (kept until exit now) 

@@ -195,7 +195,8 @@ void UiRenderer::render(
     std::span<const PopupMenuItem> trackMenuItems,
     const BrowserState* browser,
     const ToastState* toasts,
-    TransportExtras transportExtras
+    TransportExtras transportExtras,
+    const InspectorState* inspector
 ) noexcept {
     if (!window.isValid()) return;
 
@@ -415,8 +416,13 @@ void UiRenderer::render(
 
     if (layout.rightPanelVisible) {
         rightPanel_.render(
-            quadBatch_, rightState, "RIGHT", fontAtlas_, iconAtlas_, glyphScratch_,
+            quadBatch_, rightState, "INSPECTOR", fontAtlas_, iconAtlas_, glyphScratch_,
             layout.rightPanel, w, h, enableFn, disableFn, scissorFn);
+        if (inspector != nullptr && !rightState.collapsed) {
+            inspectorWidget_.render(
+                quadBatch_, *inspector, smallFontAtlas_, glyphScratch_,
+                SidePanel::contentRect(layout.rightPanel, false), w, h, enableFn, disableFn, scissorFn);
+        }
     }
 
     auto drawSideGrip = [&](RectPx hr, bool resizing) noexcept {
@@ -511,7 +517,7 @@ void UiRenderer::render(
 
     // Floating side panels, then the floating bottom panel on top of them.
     auto drawFloatingSide = [&](const SidePanelState* st, SidePanel::Side side, const SidePanel& panelObj,
-                                const char* title, bool withBrowser) noexcept {
+                                const char* title, bool withBrowser, bool withInspector = false) noexcept {
         if (st == nullptr || !st->floating) return;
         const RectPx frame = SidePanel::floatingRect(*st, side, w, h);
         panelObj.renderFloating(
@@ -522,12 +528,17 @@ void UiRenderer::render(
                 quadBatch_, *browser, smallFontAtlas_, iconAtlas_, glyphScratch_,
                 SidePanel::floatingBodyRect(frame), w, h, enableFn, disableFn, scissorFn);
         }
+        if (withInspector && inspector != nullptr) {
+            inspectorWidget_.render(
+                quadBatch_, *inspector, smallFontAtlas_, glyphScratch_,
+                SidePanel::floatingBodyRect(frame), w, h, enableFn, disableFn, scissorFn);
+        }
         panelObj.renderFloating(   // the border last, so nothing drawn in the body can cover it
             quadBatch_, *st, title, smallFontAtlas_, iconAtlas_, glyphScratch_, frame, w, h,
             enableFn, disableFn, scissorFn, /*borderOnly=*/true);
     };
     drawFloatingSide(leftPanelState, SidePanel::Side::Left, leftPanel_, "BROWSER", true);
-    drawFloatingSide(rightPanelState, SidePanel::Side::Right, rightPanel_, "RIGHT", false);
+    drawFloatingSide(rightPanelState, SidePanel::Side::Right, rightPanel_, "INSPECTOR", false, true);
 
     // Floating bottom panel tabs: the one clicked last is in front.
     if (panelState != nullptr && panelState->anyFloating()) {

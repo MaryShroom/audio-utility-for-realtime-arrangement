@@ -26,6 +26,7 @@
 #include "ui/BottomPanel.hpp"
 #include "ui/SidePanel.hpp"
 #include "ui/BrowserWidget.hpp"
+#include "ui/InspectorWidget.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
@@ -398,6 +399,10 @@ int main() {
     // never freed while the clips may still play.
     aura::ui::BrowserState browserState;
     bool browserTyping = false;   // the pattern-name box has the keyboard (text input is on)
+
+    // The inspector (right panel): the selected track and clip.
+    aura::ui::InspectorState inspectorState;
+    bool inspectorTyping = false;   // one of its boxes has the keyboard (text input is on)
     aura::ui::ToastState toastState;   // app-wide messages (bottom right)
     {
         std::error_code ec;
@@ -971,6 +976,9 @@ int main() {
             timelineState.renameRequest = -1;
             timelineState.renameTrack = -1;
             browserState.editCard = -1;
+            inspectorState.editField = aura::ui::InspectorState::None;
+            inspectorState.drag = 0;
+            inspectorTyping = false;
             window.setTextInput(false);
             mixerState.drag = aura::ui::MixerState::Drag::None;
             mixerState.activeTrack = 0;
@@ -1283,7 +1291,8 @@ int main() {
 
         // Renaming a track: the text box owns the keyboard, so shortcuts (Delete, S, Ctrl+Z ...) are
         // switched off while it is open.
-        if (timelineState.renameTrack >= 0 || browserState.editCard >= 0) {
+        if (timelineState.renameTrack >= 0 || browserState.editCard >= 0 ||
+            inspectorState.editField != aura::ui::InspectorState::None) {
             mouse.deletePressed = mouse.splitPressed = mouse.duplicatePressed = false;
             mouse.copyPressed = mouse.cutPressed = mouse.pastePressed = false;
             mouse.selectAllPressed = mouse.deselectPressed = false;
@@ -1301,6 +1310,143 @@ int main() {
             mouse.selectAllPressed = mouse.deselectPressed = false;
         }
 
+        // Inspector (right panel): shows the selected track and clip. Its buttons for a clip act through
+        // the same code as the keys (Ctrl+D, U), so they are handed to the timeline below.
+        bool inspectorDuplicate = false;
+        bool inspectorUnique = false;
+        {
+            using aura::ui::RectPx;
+            namespace ui = aura::ui;
+            RectPx body{};
+            if (rightPanelState.floating) {
+                body = SidePanel::floatingBodyRect(SidePanel::floatingRect(rightPanelState, SidePanel::Side::Right, viewW, viewH));
+            } else if (layout.rightPanelVisible && !layout.rightCollapsed) {
+                body = SidePanel::contentRect(layout.rightPanel, false);
+            }
+            const ui::MouseInputState& im =
+                (rightPanelState.floating && floatOwner == FloatOwner::Right) ? floatMouse : mouse;
+
+            ui::InspectorView& iv = inspectorState.view;
+            iv = ui::InspectorView{};
+            const int st = timelineState.selTrack;
+            if (st >= 0 && static_cast<std::size_t>(st) < mixer.trackCount() &&
+                !mixer.trackAt(static_cast<std::size_t>(st)).isRemoved()) {
+                const MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(st));
+                iv.hasTrack = true;
+                iv.track = st;
+                iv.trackName = t.track->name();
+                iv.colour = t.colour;
+                iv.midi = t.isMidi();
+                iv.gain = t.getGain();
+                iv.pan = t.getPan();
+                iv.mute = t.isMuted();
+                iv.solo = t.isSolo();
+                const int sc = timelineState.selClip;
+                if (t.isMidi()) {
+                    const std::vector<MidiClipInstance>& inst = t.midi->instances();
+                    iv.clipCount = static_cast<int>(inst.size());
+                    if (sc >= 0 && static_cast<std::size_t>(sc) < inst.size() &&
+                        patternStore.valid(inst[static_cast<std::size_t>(sc)].patternId)) {
+                        const std::uint32_t pid = inst[static_cast<std::size_t>(sc)].patternId;
+                        iv.hasClip = true;
+                        iv.clip = sc;
+                        iv.clipMidi = true;
+                        iv.clipName = patternStore.name(pid);
+                        for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
+                            const MixerTrack& o = mixer.trackAt(i);
+                            if (o.isRemoved() || !o.isMidi()) continue;
+                            for (const MidiClipInstance& c : o.midi->instances()) {
+                                if (c.patternId == pid) ++iv.uses;
+                            }
+                        }
+                        const int bars = aura::ui::BrowserWidget::patternBars(
+                            patternStore.pattern(pid), std::max(1.0, static_cast<double>(transport.beatsPerBar())));
+                        iv.clipInfo = std::to_string(bars) + (bars == 1 ? " bar - used x" : " bars - used x") +
+                                      std::to_string(iv.uses);
+                    }
+                } else {
+                    const std::vector<AudioClip>& clips = t.track->clips();
+                    iv.clipCount = static_cast<int>(clips.size());
+                    if (sc >= 0 && static_cast<std::size_t>(sc) < clips.size() &&
+                        clips[static_cast<std::size_t>(sc)].data != nullptr) {
+                        const AudioClip& c = clips[static_cast<std::size_t>(sc)];
+                        const double sr = std::max(1.0, static_cast<double>(engine.sampleRate()));
+                        iv.hasClip = true;
+                        iv.clip = sc;
+                        iv.clipMidi = false;
+                        iv.clipName = c.data->name();
+                        iv.clipInfo = "audio clip";
+                        iv.seconds = {static_cast<double>(c.timelineStartFrame) / sr,
+                                      static_cast<double>(c.lengthFrames) / sr,
+                                      static_cast<double>(c.fadeInFrames) / sr,
+                                      static_cast<double>(c.fadeOutFrames) / sr};
+                    }
+                }
+            }
+
+            ui::InspectorWidget::update(inspectorState, im, rawMouse, body);
+
+            // The name and number boxes need typed characters.
+            const bool wantTyping = inspectorState.editField != ui::InspectorState::None;
+            if (wantTyping != inspectorTyping) {
+                inspectorTyping = wantTyping;
+                if (inspectorTyping || (timelineState.renameTrack < 0 && browserState.editCard < 0)) {
+                    window.setTextInput(inspectorTyping);
+                }
+            }
+
+            ui::InspectorState& is = inspectorState;
+            if (iv.hasTrack) {
+                MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(iv.track));
+                if (is.gainReady) t.setGain(is.newGain);
+                if (is.panReady) t.setPan(is.newPan);
+                if (is.muteReady) t.setMute(!t.isMuted());
+                if (is.soloReady) t.setSolo(!t.isSolo());
+                if (is.renameReady && is.renameText != t.track->name()) {
+                    undoStack.execute(std::make_unique<RenameTrackCommand>(*t.track, t.track->name(), is.renameText));
+                }
+                if (is.colourReady && is.newColour != t.colour && is.newColour < aura::ui::kTrackColourCount) {
+                    undoStack.execute(std::make_unique<SetTrackColourCommand>(t, t.colour, is.newColour));
+                }
+                if (is.fieldReady && !t.isMidi() && iv.hasClip && !iv.clipMidi) {
+                    // A typed number: start, length, fade in or fade out, in seconds. Each edit is one undo step.
+                    const double sr = std::max(1.0, static_cast<double>(engine.sampleRate()));
+                    const std::size_t maxFrame = static_cast<std::size_t>(
+                        transport.beatsToFrames(static_cast<double>(aura::ui::TimelineWidget::kBeats), sr));
+                    const std::size_t frames = static_cast<std::size_t>(std::llround(std::min(is.fieldSeconds, 1.0e7) * sr));
+                    std::vector<AudioClip> before = t.track->clips();
+                    std::vector<AudioClip> after = before;
+                    AudioClip& c = after[static_cast<std::size_t>(iv.clip)];
+                    switch (is.fieldIndex) {
+                        case ui::InspectorState::Start:
+                            c.timelineStartFrame = std::min(frames, maxFrame > c.lengthFrames ? maxFrame - c.lengthFrames : 0);
+                            break;
+                        case ui::InspectorState::Length:
+                            if (frames > 0) (void)c.trimEndTo(std::min(c.timelineStartFrame + frames, maxFrame));
+                            break;
+                        case ui::InspectorState::FadeIn:
+                            c.fadeInFrames = std::min(frames, c.lengthFrames - std::min(c.fadeOutFrames, c.lengthFrames));
+                            break;
+                        case ui::InspectorState::FadeOut:
+                            c.fadeOutFrames = std::min(frames, c.lengthFrames - std::min(c.fadeInFrames, c.lengthFrames));
+                            break;
+                        default: break;
+                    }
+                    const AudioClip& o = before[static_cast<std::size_t>(iv.clip)];
+                    if (c.timelineStartFrame != o.timelineStartFrame || c.lengthFrames != o.lengthFrames ||
+                        c.fadeInFrames != o.fadeInFrames || c.fadeOutFrames != o.fadeOutFrames) {
+                        undoStack.execute(std::make_unique<SetTrackClipsCommand>(
+                            *t.track, std::move(before), std::move(after), "Edit Clip"));
+                    }
+                }
+                inspectorUnique = is.uniqueReady;
+                inspectorDuplicate = is.duplicateReady;
+            }
+            is.gainReady = is.panReady = is.muteReady = is.soloReady = false;
+            is.renameReady = is.colourReady = is.fieldReady = false;
+            is.uniqueReady = is.duplicateReady = false;
+        }
+
         // Clip editing keys go to whatever is under the mouse: the timeline, or the piano roll.
         // Undo / redo are global.
         const bool overTimeline = aura::ui::pointInRect(layout.timeline, mouse.x, mouse.y);
@@ -1314,6 +1460,8 @@ int main() {
         } else {
             mouse.deletePressed = false;   // not for the piano roll
         }
+        if (inspectorDuplicate) timelineMouse.duplicatePressed = true;   // the inspector's buttons
+        if (inspectorUnique) timelineMouse.makeUniquePressed = true;
 
         // No undo / redo while a note is being dragged: finish the gesture first.
         if (rollState.drag != aura::ui::PianoRollState::Drag::None) {
@@ -2092,7 +2240,8 @@ int main() {
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
                         trackMenuInOs ? nullptr : &trackMenuState, trackMenuItems, &browserState, &toastState,
                         aura::ui::TransportExtras{undoStack.canUndo(), undoStack.canRedo(),
-                                                  renderJob ? renderJob->fraction() : -1.0f});
+                                                  renderJob ? renderJob->fraction() : -1.0f},
+                        &inspectorState);
         window.endFrame();
         if (rollWindow.isOpen()) {
             renderer.renderRollWindow(rollWindow, snapshot, rollState, rollPattern,

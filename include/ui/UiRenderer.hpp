@@ -12,6 +12,7 @@
 #include "ui/BottomPanel.hpp"
 #include "ui/SidePanel.hpp"
 #include "ui/BrowserWidget.hpp"
+#include "ui/InspectorWidget.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
@@ -89,7 +90,8 @@ public:
         std::span<const PopupMenuItem> trackMenuItems = {},
         const BrowserState* browser = nullptr,   // the left panel's content (and the file being dragged)
         const ToastState* toasts = nullptr,      // app-wide messages, drawn over everything
-        TransportExtras transportExtras = {}     // undo / redo / render button state
+        TransportExtras transportExtras = {},    // undo / redo / render button state
+        const InspectorState* inspector = nullptr   // the right panel's content
     ) noexcept;
 
     [[nodiscard]] const RenderStats& stats() const noexcept { return stats_; }
@@ -101,6 +103,7 @@ private: // Draw UI
 
     TransportIndicator transportIndicator_{};
     BrowserWidget browserWidget_{};
+    InspectorWidget inspectorWidget_{};
     SidePanel leftPanel_{SidePanel::Side::Left};
     SidePanel rightPanel_{SidePanel::Side::Right};
     TimelineWidget timelineWidget_{};
