@@ -27,6 +27,9 @@ InspectorWidget::Mode InspectorWidget::modeOf(const InspectorState& s) noexcept 
     m.hasTrack = s.view.hasTrack;
     m.hasClip = s.view.hasTrack && s.view.hasClip;
     m.audioClip = m.hasClip && !s.view.clipMidi;
+    m.sendSlots = std::clamp(s.view.sendSlots, 1, static_cast<int>(kSends));
+    m.addSendOk = s.view.sendSlots < static_cast<int>(kSends);
+    m.addBusOk = s.view.buses < kBuses;
     m.folded = s.folded;
     return m;
 }
@@ -72,7 +75,8 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
     y += kHeadH + 4.0f;
     if (!m.folded[SecSends]) {
         if (m.hasTrack) {
-            for (auto& row : g.send) {
+            for (int i = 0; i < m.sendSlots; ++i) {
+                auto& row = g.send[static_cast<std::size_t>(i)];
                 row.on = RectPx{x, y, 26.0f, kBtnH};
                 const float preW = 36.0f;
                 const float busX = x + 26.0f + 4.0f;
@@ -83,7 +87,10 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
                 row.level = RectPx{x, y, w, kBoxH};
                 y += kBoxH + 8.0f;
             }
-            y += 6.0f;
+            const float half = std::max(0.0f, (w - 4.0f) * 0.5f);
+            g.addSend = RectPx{x, y, half, kBtnH};
+            g.addBus = RectPx{x + half + 4.0f, y, half, kBtnH};
+            y += kBtnH + 6.0f;
         } else {
             g.noSends = RectPx{x, y, w, 16.0f};
             y += 16.0f + 14.0f;
@@ -331,6 +338,8 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
         }
         return;
     }
+    if (at(g.addSend) && mode.addSendOk) { s.addSendReady = true; return; }
+    if (at(g.addBus) && mode.addBusOk) { s.addBusReady = true; return; }
     for (std::size_t i = 0; i < kSends; ++i) {
         const int idx = static_cast<int>(i);
         if (at(g.send[i].level)) {
@@ -509,7 +518,7 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 if (!v.hasTrack) {
                     words.text("No track selected.", g.noSends.x, g.noSends.y, body, theme::kSoft);
                 } else {
-                    for (std::size_t i = 0; i < kSends; ++i) {
+                    for (std::size_t i = 0; i < static_cast<std::size_t>(mode.sendSlots); ++i) {
                         const InspectorView::Send& sd = v.sends[i];
                         const auto& row = g.send[i];
                         char txt[24];
@@ -525,6 +534,8 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                         std::snprintf(txt, sizeof txt, "%d%%", static_cast<int>(std::lround(lv * 100.0f)));
                         words.centred(txt, row.level, body, sd.enabled ? theme::kInk : theme::kSoft);
                     }
+                    button(g.addSend, "+ Send", false, mode.addSendOk);
+                    button(g.addBus, "+ Bus", false, mode.addBusOk);
                 }
             }
 

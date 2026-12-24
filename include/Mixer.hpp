@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include "AudioTrack.hpp"
 #include "MidiTrack.hpp"
 #include "ClapHost.hpp"
@@ -16,8 +18,12 @@
 #include <cstdint>
 #include <stdexcept>
 
-static constexpr std::size_t kMaxSendsPerTrack = 4;
-static constexpr std::size_t kMaxReturnBuses = 4;
+// Sends and return buses are fixed arrays (nothing is allocated on the audio thread); how many of them
+// are in use is a count that starts at the default and grows when the user adds one.
+static constexpr std::size_t kMaxSendsPerTrack = 16;
+static constexpr std::size_t kDefaultSendSlots = 4;
+static constexpr std::size_t kMaxReturnBuses = 16;
+static constexpr std::size_t kDefaultReturnBuses = 4;
 static constexpr std::size_t kMaxTracks = 32;
 
 struct SendSlot {
@@ -111,6 +117,9 @@ struct MixerTrack {
     std::unique_ptr<MidiTrack> midi;
     [[nodiscard]] bool isMidi() const noexcept { return kind == TrackKind::Midi && midi != nullptr; }
     std::array<SendSlot, kMaxSendsPerTrack> sends{};
+    // How many send slots the UI shows (UI thread only). The audio thread looks at all of them: an
+    // unused slot is off.
+    std::size_t sendSlots{kDefaultSendSlots};
 
     std::atomic<float> gain{1.0f};
     std::atomic<float> pan{0.0f}; // -1.0f (left) .. 0.0f (center) .. +1.0f (right)
@@ -252,7 +261,12 @@ public:
     [[nodiscard]] float masterPeakLeft() const noexcept { return masterMeter_.peakLeft(); }
     [[nodiscard]] float masterPeakRight() const noexcept { return masterMeter_.peakRight(); }
 
-    [[nodiscard]] std::size_t returnBusCount() const noexcept { return returnBuses_.size(); }
+    // The return buses in use (the audio thread only runs these). Starts at kDefaultReturnBuses.
+    [[nodiscard]] std::size_t returnBusCount() const noexcept { return returnBusesInUse_.load(std::memory_order_acquire); }
+    // Clamped to kDefaultReturnBuses..kMaxReturnBuses. A new bus's buffers are ready since prepare().
+    void setReturnBusCount(std::size_t count) noexcept {
+        returnBusesInUse_.store(std::clamp(count, kDefaultReturnBuses, kMaxReturnBuses), std::memory_order_release);
+    }
 
     [[nodiscard]] ReturnBus& returnBusAt(std::size_t index) {
         return returnBuses_.at(index);
@@ -298,6 +312,7 @@ private:
     const Transport* midiTransport_{nullptr};
 
     std::array<ReturnBus, kMaxReturnBuses> returnBuses_{};
+    std::atomic<std::size_t> returnBusesInUse_{kDefaultReturnBuses};
 
     std::span<const MidiEvent> blockMidiEvents_{};
     const Transport* blockTransport_{nullptr};

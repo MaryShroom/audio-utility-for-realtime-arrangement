@@ -152,7 +152,7 @@ ProjectSession captureProject(const Mixer& mixer, const MidiPatternStore& patter
             }
         }
 
-        for (std::size_t s = 0; s < kMaxSendsPerTrack; ++s) {
+        for (std::size_t s = 0; s < std::min(mt.sendSlots, kMaxSendsPerTrack); ++s) {   // the slots the user can see
             const SendSlot& slot = mt.sends[s];
             pt.sends.push_back(ProjectSendSlot{slot.busIndex.load(std::memory_order_acquire),
                                                slot.level.load(std::memory_order_acquire),
@@ -232,6 +232,10 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
             patternIds.push_back(id);
         }
 
+        // The file's number of return buses (never fewer than the default four).
+        const std::size_t busesInFile = std::clamp(session.returnBuses.size(), kDefaultReturnBuses, kMaxReturnBuses);
+        mixer.setReturnBusCount(busesInFile);
+
         for (const ProjectTrack& pt : session.tracks) {
             MixerTrack& mt = pt.isMidi ? mixer.addMidiTrack(pt.name) : mixer.addTrack(pt.name);
             mt.setGain(pt.gain);
@@ -241,9 +245,13 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
             mt.colour = pt.colour;
             mt.collapsed = pt.collapsed;
 
+            mt.sendSlots = std::clamp(pt.sends.size(), kDefaultSendSlots, kMaxSendsPerTrack);
             for (std::size_t s = 0; s < pt.sends.size() && s < kMaxSendsPerTrack; ++s) {
                 const ProjectSendSlot& slot = pt.sends[s];
-                mt.sends[s].configure(std::min(slot.busIndex, kMaxReturnBuses - 1), slot.level, slot.enabled, slot.preFader);
+                // A send to a bus this file does not have is kept but switched off.
+                const bool busThere = slot.busIndex < busesInFile;
+                mt.sends[s].configure(std::min(slot.busIndex, kMaxReturnBuses - 1), slot.level, slot.enabled && busThere,
+                                      slot.preFader);
             }
 
             std::vector<AudioClip> clips;
@@ -275,11 +283,12 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
             }
         }
 
-        for (std::size_t b = 0; b < session.returnBuses.size(); ++b) {
+        for (std::size_t b = 0; b < kMaxReturnBuses; ++b) {   // buses the file does not have go back to their defaults
             ReturnBus& bus = mixer.returnBusAt(b);
-            bus.setGain(session.returnBuses[b].gain);
-            bus.setPan(session.returnBuses[b].pan);
-            bus.setMute(session.returnBuses[b].mute);
+            const bool inFile = b < session.returnBuses.size();
+            bus.setGain(inFile ? session.returnBuses[b].gain : 1.0f);
+            bus.setPan(inFile ? session.returnBuses[b].pan : 0.0f);
+            bus.setMute(inFile ? session.returnBuses[b].mute : false);
         }
 
         transport.stop();

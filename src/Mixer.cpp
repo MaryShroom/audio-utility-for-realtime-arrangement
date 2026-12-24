@@ -161,6 +161,7 @@ MixerTrack& Mixer::duplicateTrack(std::size_t index, const std::string& nameSuff
     copy->setGain(src.getGain());
     copy->setPan(src.getPan());
     copy->setMute(src.isMuted());
+    copy->sendSlots = src.sendSlots;
     for (std::size_t i = 0; i < kMaxSendsPerTrack; ++i) {
         const SendSlot& from = src.sends[i];
         copy->sends[i].configure(from.busIndex.load(std::memory_order_acquire),
@@ -253,7 +254,11 @@ void Mixer::renderMaster(
     std::fill_n(masterLeft.begin(), framesToRender, 0.0f);
     std::fill_n(masterRight.begin(), framesToRender, 0.0f);
 
-    for (auto& bus : returnBuses_) {
+    // Read once: a bus added while this block runs starts with the next block.
+    const std::size_t busCount = std::min(returnBusesInUse_.load(std::memory_order_acquire), returnBuses_.size());
+
+    for (std::size_t bi = 0; bi < busCount; ++bi) {
+        auto& bus = returnBuses_[bi];
         const std::size_t busFrames = std::min({
             framesToRender,
             bus.accumLeft.size(),
@@ -302,7 +307,7 @@ void Mixer::renderMaster(
                 if (send.enabled.load(std::memory_order_acquire) &&
                     send.preFader.load(std::memory_order_acquire) &&
                     send.level.load(std::memory_order_acquire) > 0.0f &&
-                    send.busIndex.load(std::memory_order_acquire) < returnBuses_.size()) {
+                    send.busIndex.load(std::memory_order_acquire) < busCount) {
                     hasActivePreFaderSend = true;
                     break;
                 }
@@ -344,7 +349,7 @@ void Mixer::renderMaster(
 
             const float sendLevel = send.level.load(std::memory_order_acquire);
             const std::size_t busIdx = send.busIndex.load(std::memory_order_acquire);
-            if (sendLevel <= 0.0f || busIdx >= returnBuses_.size()) continue;
+            if (sendLevel <= 0.0f || busIdx >= busCount) continue;
 
             auto& bus = returnBuses_[busIdx];
             const std::size_t busFrames = std::min({
@@ -377,7 +382,7 @@ void Mixer::renderMaster(
 
             const float sendLevel = send.level.load(std::memory_order_acquire);
             const std::size_t busIdx = send.busIndex.load(std::memory_order_acquire);
-            if (sendLevel <= 0.0f || busIdx >= returnBuses_.size()) continue;
+            if (sendLevel <= 0.0f || busIdx >= busCount) continue;
 
             auto& bus = returnBuses_[busIdx];
             const std::size_t busFrames = std::min({
@@ -397,7 +402,8 @@ void Mixer::renderMaster(
         );
     }
 
-    for (auto& bus : returnBuses_) {
+    for (std::size_t bi = 0; bi < busCount; ++bi) {
+        auto& bus = returnBuses_[bi];
         const std::size_t busFrames = std::min({
             framesToRender,
             bus.accumLeft.size(),

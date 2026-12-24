@@ -28,14 +28,17 @@ struct InspectorView {
     bool solo{false};
     int clipCount{0};
 
-    // The track's sends (4 slots): on / off, which return bus, level 0..1, before or after the fader.
+    // The track's sends: on / off, which return bus, level 0..1, before or after the fader.
+    // `sendSlots` of the 16 are shown; `buses` return buses exist.
     struct Send {
         bool enabled{false};
         int bus{0};
         float level{0.0f};
         bool pre{false};
     };
-    std::array<Send, 4> sends{};
+    std::array<Send, 16> sends{};
+    int sendSlots{4};
+    int buses{4};
 
     bool hasClip{false};
     int clip{-1};
@@ -85,6 +88,8 @@ struct InspectorState {
     bool sendLevelReady{false};   // a send's level is being dragged (not an undo step yet)
     int sendIdx{0};
     float newSendLevel{0.0f};
+    bool addSendReady{false};     // "+ Send": show one more slot (one undo step)
+    bool addBusReady{false};      // "+ Bus": one more return bus (one undo step)
     bool sendEditReady{false};    // a send's button was pressed: one undo step
     int sendEditIdx{0};
     int sendEditKind{0};          // 0 on / off, 1 next return bus, 2 pre / post fader
@@ -112,8 +117,8 @@ public:
     static constexpr float kScrollbarW = 4.0f;
     static constexpr std::size_t kSectionCount = 3;   // TRACK, SENDS, CLIP
     enum Section : std::size_t { SecTrack = 0, SecSends = 1, SecClip = 2 };
-    static constexpr std::size_t kSends = 4;          // send slots per track (kMaxSendsPerTrack)
-    static constexpr int kBuses = 4;                  // return buses (kMaxReturnBuses)
+    static constexpr std::size_t kSends = 16;         // send slots per track at most (kMaxSendsPerTrack)
+    static constexpr int kBuses = 16;                 // return buses at most (kMaxReturnBuses)
     static constexpr float kWheelPx = 36.0f;
     static constexpr std::size_t kMaxNameBytes = 31;
     static constexpr std::size_t kMaxNumberBytes = 10;
@@ -125,6 +130,9 @@ public:
         bool hasTrack{false};
         bool hasClip{false};
         bool audioClip{false};
+        int sendSlots{4};
+        bool addSendOk{false};   // below the limit of send slots / return buses
+        bool addBusOk{false};
         std::array<bool, kSectionCount> folded{};
     };
     [[nodiscard]] static Mode modeOf(const InspectorState& s) noexcept;
@@ -136,7 +144,8 @@ public:
         struct SendRow {
             RectPx on{}, bus{}, pre{}, level{};
         };
-        std::array<SendRow, 4> send{};
+        std::array<SendRow, 16> send{};
+        RectPx addSend{}, addBus{};        // "+ Send" and "+ Bus" (both stay in place; one is greyed out at its limit)
         RectPx trackHead{}, name{}, type{}, vol{}, pan{}, mute{}, solo{}, clipHead{}, clipName{}, clipInfo{};
         std::array<RectPx, 9> swatch{};
         std::array<RectPx, 4> field{};     // start, length, fade in, fade out

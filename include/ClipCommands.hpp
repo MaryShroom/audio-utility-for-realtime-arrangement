@@ -6,6 +6,7 @@
 #include "Mixer.hpp"
 #include "UndoStack.hpp"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -218,6 +219,39 @@ private:
     std::size_t slot_;
     SendSettings before_;
     SendSettings after_;
+};
+
+// Shows one more (or one fewer) send slot on a track. Undo only takes back a slot nothing was done to
+// since (the undo steps after it are taken back first), so a hidden slot is always off.
+class SetSendSlotCountCommand final : public Command {
+public:
+    SetSendSlotCountCommand(MixerTrack& track, std::size_t before, std::size_t after)
+        : track_(&track), before_(before), after_(after) {}
+
+    [[nodiscard]] std::string label() const override { return "Add Send"; }
+    void execute() override { if (track_) track_->sendSlots = std::min(after_, kMaxSendsPerTrack); }
+    void undo() override { if (track_) track_->sendSlots = std::min(before_, kMaxSendsPerTrack); }
+
+private:
+    MixerTrack* track_;
+    std::size_t before_;
+    std::size_t after_;
+};
+
+// Adds one more return bus (or takes it back). The mixer must outlive the command.
+class SetReturnBusCountCommand final : public Command {
+public:
+    SetReturnBusCountCommand(Mixer& mixer, std::size_t before, std::size_t after)
+        : mixer_(&mixer), before_(before), after_(after) {}
+
+    [[nodiscard]] std::string label() const override { return "Add Return Bus"; }
+    void execute() override { if (mixer_) mixer_->setReturnBusCount(after_); }
+    void undo() override { if (mixer_) mixer_->setReturnBusCount(before_); }
+
+private:
+    Mixer* mixer_;
+    std::size_t before_;
+    std::size_t after_;
 };
 
 // Deletes a pattern from the CLIPS list (it is only hidden: see MidiPatternStore::setRemoved).

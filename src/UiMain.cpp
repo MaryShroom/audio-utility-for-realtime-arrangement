@@ -1342,6 +1342,8 @@ int main() {
                 iv.pan = t.getPan();
                 iv.mute = t.isMuted();
                 iv.solo = t.isSolo();
+                iv.sendSlots = static_cast<int>(std::min(t.sendSlots, kMaxSendsPerTrack));
+                iv.buses = static_cast<int>(mixer.returnBusCount());
                 for (std::size_t k = 0; k < iv.sends.size(); ++k) {
                     const SendSettings cur = SendSettings::of(t.sendAt(k));
                     iv.sends[k] = {cur.enabled, static_cast<int>(cur.bus), cur.level, cur.preFader};
@@ -1432,6 +1434,13 @@ int main() {
                     after.level = is.commitTo;
                     undoStack.execute(std::make_unique<SetSendCommand>(t, slot, before, after));
                 }
+                if (is.addSendReady && t.sendSlots < kMaxSendsPerTrack) {
+                    undoStack.execute(std::make_unique<SetSendSlotCountCommand>(t, t.sendSlots, t.sendSlots + 1));
+                }
+                if (is.addBusReady && mixer.returnBusCount() < kMaxReturnBuses) {
+                    undoStack.execute(std::make_unique<SetReturnBusCountCommand>(mixer, mixer.returnBusCount(),
+                                                                                  mixer.returnBusCount() + 1));
+                }
                 if (is.sendEditReady && is.sendEditIdx >= 0 && static_cast<std::size_t>(is.sendEditIdx) < kMaxSendsPerTrack) {
                     const auto slot = static_cast<std::size_t>(is.sendEditIdx);
                     const SendSettings before = SendSettings::of(t.sendAt(slot));
@@ -1482,7 +1491,7 @@ int main() {
                 inspectorDuplicate = is.duplicateReady;
             }
             is.gainReady = is.panReady = is.muteReady = is.soloReady = is.commitReady = false;
-            is.sendLevelReady = is.sendEditReady = false;
+            is.sendLevelReady = is.sendEditReady = is.addSendReady = is.addBusReady = false;
             is.renameReady = is.colourReady = is.fieldReady = false;
             is.uniqueReady = is.duplicateReady = false;
         }
