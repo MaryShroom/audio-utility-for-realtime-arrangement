@@ -184,6 +184,42 @@ private:
     float after_;
 };
 
+// Everything one send slot holds.
+struct SendSettings {
+    std::size_t bus{0};
+    float level{0.0f};
+    bool enabled{false};
+    bool preFader{false};
+
+    [[nodiscard]] static SendSettings of(const SendSlot& slot) noexcept {
+        return SendSettings{slot.busIndex.load(std::memory_order_acquire), slot.level.load(std::memory_order_acquire),
+                            slot.enabled.load(std::memory_order_acquire), slot.preFader.load(std::memory_order_acquire)};
+    }
+};
+
+// Changes one send slot of a track (on / off, bus, level, pre / post fader). The value may already
+// be set when the command runs (a slider drag). The track must outlive the command: clear the undo
+// stack when tracks are removed.
+class SetSendCommand final : public Command {
+public:
+    SetSendCommand(MixerTrack& track, std::size_t slot, SendSettings before, SendSettings after)
+        : track_(&track), slot_(slot), before_(before), after_(after) {}
+
+    [[nodiscard]] std::string label() const override { return "Track Send"; }
+    void execute() override { apply(after_); }
+    void undo() override { apply(before_); }
+
+private:
+    void apply(const SendSettings& v) noexcept {
+        if (track_ && slot_ < kMaxSendsPerTrack) track_->sends[slot_].configure(v.bus, v.level, v.enabled, v.preFader);
+    }
+
+    MixerTrack* track_;
+    std::size_t slot_;
+    SendSettings before_;
+    SendSettings after_;
+};
+
 // Deletes a pattern from the CLIPS list (it is only hidden: see MidiPatternStore::setRemoved).
 // The store must outlive the command.
 class RemovePatternCommand final : public Command {

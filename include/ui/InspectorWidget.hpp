@@ -28,6 +28,15 @@ struct InspectorView {
     bool solo{false};
     int clipCount{0};
 
+    // The track's sends (4 slots): on / off, which return bus, level 0..1, before or after the fader.
+    struct Send {
+        bool enabled{false};
+        int bus{0};
+        float level{0.0f};
+        bool pre{false};
+    };
+    std::array<Send, 4> sends{};
+
     bool hasClip{false};
     int clip{-1};
     bool clipMidi{false};
@@ -45,7 +54,7 @@ struct InspectorState {
     InspectorView view;
     float scrollY{0.0f};         // how far the content is scrolled up (glides to targetScrollY)
     float targetScrollY{0.0f};   // where the wheel wants it
-    std::array<bool, 2> folded{};   // TRACK, CLIP: heading clicked shut
+    std::array<bool, 3> folded{};   // TRACK, SENDS, CLIP: heading clicked shut
 
     // The text box being edited (the track name or one of the four numbers).
     int editField{None};
@@ -54,9 +63,10 @@ struct InspectorState {
     std::string editText;
     std::size_t editCursor{0}, editAnchor{0};
 
-    // A slider being dragged: 0 none, 1 volume, 2 pan.
+    // A slider being dragged: 0 none, 1 volume, 2 pan, 3 a send's level (`dragSend`).
     int drag{0};
     int dragTrack{-1};
+    int dragSend{0};
     float dragFrom{0.0f};   // the slider's value when the drag began (for undo)
 
     bool gainReady{false};
@@ -66,11 +76,18 @@ struct InspectorState {
     bool muteReady{false};
     bool soloReady{false};
     // One finished slider drag (or a double-click reset): UiMain makes it one undo step.
-    // `commitKind` 1 = volume, 2 = pan; the value already is `commitTo` on the track.
+    // `commitKind` 1 = volume, 2 = pan, 3 = send level (`commitSend`); the value already is `commitTo` on the track.
     bool commitReady{false};
     int commitKind{0};
+    int commitSend{0};
     float commitFrom{0.0f};
     float commitTo{0.0f};
+    bool sendLevelReady{false};   // a send's level is being dragged (not an undo step yet)
+    int sendIdx{0};
+    float newSendLevel{0.0f};
+    bool sendEditReady{false};    // a send's button was pressed: one undo step
+    int sendEditIdx{0};
+    int sendEditKind{0};          // 0 on / off, 1 next return bus, 2 pre / post fader
     bool renameReady{false};
     std::string renameText;
     bool colourReady{false};
@@ -93,8 +110,10 @@ public:
     static constexpr float kSwatch = 16.0f;
     static constexpr float kMinBodyW = 150.0f;
     static constexpr float kScrollbarW = 4.0f;
-    static constexpr std::size_t kSectionCount = 2;   // TRACK, CLIP
-    enum Section : std::size_t { SecTrack = 0, SecClip = 1 };
+    static constexpr std::size_t kSectionCount = 3;   // TRACK, SENDS, CLIP
+    enum Section : std::size_t { SecTrack = 0, SecSends = 1, SecClip = 2 };
+    static constexpr std::size_t kSends = 4;          // send slots per track (kMaxSendsPerTrack)
+    static constexpr int kBuses = 4;                  // return buses (kMaxReturnBuses)
     static constexpr float kWheelPx = 36.0f;
     static constexpr std::size_t kMaxNameBytes = 31;
     static constexpr std::size_t kMaxNumberBytes = 10;
@@ -113,6 +132,11 @@ public:
     struct Geo {
         float bottom{0.0f};                // where the content ends (pad included)
         RectPx noTrack{};                  // the "No track selected." line
+        RectPx sendsHead{}, noSends{};
+        struct SendRow {
+            RectPx on{}, bus{}, pre{}, level{};
+        };
+        std::array<SendRow, 4> send{};
         RectPx trackHead{}, name{}, type{}, vol{}, pan{}, mute{}, solo{}, clipHead{}, clipName{}, clipInfo{};
         std::array<RectPx, 9> swatch{};
         std::array<RectPx, 4> field{};     // start, length, fade in, fade out

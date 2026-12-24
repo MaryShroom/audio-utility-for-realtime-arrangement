@@ -68,6 +68,30 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
         y += 6.0f;
     }
 
+    g.sendsHead = RectPx{x, y, w, kHeadH};
+    y += kHeadH + 4.0f;
+    if (!m.folded[SecSends]) {
+        if (m.hasTrack) {
+            for (auto& row : g.send) {
+                row.on = RectPx{x, y, 26.0f, kBtnH};
+                const float preW = 36.0f;
+                const float busX = x + 26.0f + 4.0f;
+                const float busW = std::max(0.0f, w - 26.0f - 4.0f - preW - 4.0f);
+                row.bus = RectPx{busX, y, busW, kBtnH};
+                row.pre = RectPx{busX + busW + 4.0f, y, preW, kBtnH};
+                y += kBtnH + 4.0f;
+                row.level = RectPx{x, y, w, kBoxH};
+                y += kBoxH + 8.0f;
+            }
+            y += 6.0f;
+        } else {
+            g.noSends = RectPx{x, y, w, 16.0f};
+            y += 16.0f + 14.0f;
+        }
+    } else {
+        y += 6.0f;
+    }
+
     g.clipHead = RectPx{x, y, w, kHeadH};
     y += kHeadH + 4.0f;
     if (!m.folded[SecClip]) {
@@ -209,19 +233,24 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
     if (s.drag != 0) {
         if (!rawMouse.leftDown || !v.hasTrack || v.track != s.dragTrack) {
             const bool gone = !v.hasTrack || v.track != s.dragTrack;
-            const float now = s.drag == 1 ? v.gain : v.pan;
+            const float now = s.drag == 1 ? v.gain : s.drag == 2 ? v.pan : v.sends[static_cast<std::size_t>(s.dragSend)].level;
             if (!gone && now != s.dragFrom) {   // the finished drag is one undo step
                 s.commitReady = true;
                 s.commitKind = s.drag;
+                s.commitSend = s.dragSend;
                 s.commitFrom = s.dragFrom;
                 s.commitTo = now;
             }
             s.drag = 0;
             return;
         }
-        const RectPx r = s.drag == 1 ? g.vol : g.pan;
+        const RectPx r = s.drag == 1 ? g.vol : s.drag == 2 ? g.pan : g.send[static_cast<std::size_t>(s.dragSend)].level;
         const float f = r.w > 0.0f ? std::clamp((rawMouse.x - r.x) / r.w, 0.0f, 1.0f) : 0.0f;
-        if (s.drag == 1) {
+        if (s.drag == 3) {
+            s.sendLevelReady = true;
+            s.sendIdx = s.dragSend;
+            s.newSendLevel = f;
+        } else if (s.drag == 1) {
             s.gainReady = true;
             s.newGain = f;
         } else {
@@ -237,12 +266,28 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
 
     if (mouse.leftPressed) {   // a heading folds or opens its section
         if (at(g.trackHead)) { s.folded[SecTrack] = !s.folded[SecTrack]; return; }
+        if (at(g.sendsHead)) { s.folded[SecSends] = !s.folded[SecSends]; return; }
         if (at(g.clipHead)) { s.folded[SecClip] = !s.folded[SecClip]; return; }
     }
     if (!v.hasTrack) return;
 
     if (mouse.leftDoubleClicked) {
         if (at(g.name)) { beginEdit(s, InspectorState::Name); return; }
+        for (std::size_t i = 0; i < kSends; ++i) {
+            if (at(g.send[i].level)) {   // a send's level back to 0, one undo step
+                s.sendLevelReady = true;
+                s.sendIdx = static_cast<int>(i);
+                s.newSendLevel = 0.0f;
+                if (v.sends[i].level != 0.0f) {
+                    s.commitReady = true;
+                    s.commitKind = 3;
+                    s.commitSend = static_cast<int>(i);
+                    s.commitFrom = v.sends[i].level;
+                    s.commitTo = 0.0f;
+                }
+                return;
+            }
+        }
         if (at(g.vol) || at(g.pan)) {   // back to full volume / centre, one undo step
             const bool isVol = at(g.vol);
             const float from = isVol ? v.gain : v.pan;
@@ -285,6 +330,23 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             s.newPan = p;
         }
         return;
+    }
+    for (std::size_t i = 0; i < kSends; ++i) {
+        const int idx = static_cast<int>(i);
+        if (at(g.send[i].level)) {
+            s.drag = 3;
+            s.dragSend = idx;
+            s.dragTrack = v.track;
+            s.dragFrom = v.sends[i].level;
+            const RectPx r = g.send[i].level;
+            s.sendLevelReady = true;
+            s.sendIdx = idx;
+            s.newSendLevel = r.w > 0.0f ? std::clamp((mouse.x - r.x) / r.w, 0.0f, 1.0f) : 0.0f;
+            return;
+        }
+        if (at(g.send[i].on)) { s.sendEditReady = true; s.sendEditIdx = idx; s.sendEditKind = 0; return; }
+        if (at(g.send[i].bus)) { s.sendEditReady = true; s.sendEditIdx = idx; s.sendEditKind = 1; return; }
+        if (at(g.send[i].pre)) { s.sendEditReady = true; s.sendEditIdx = idx; s.sendEditKind = 2; return; }
     }
     if (at(g.mute)) { s.muteReady = true; return; }
     if (at(g.solo)) { s.soloReady = true; return; }
@@ -439,6 +501,30 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                     words.text("No track selected.", g.noTrack.x, g.noTrack.y, body, theme::kSoft);
                 } else {
                     drawTrack(g);
+                }
+            }
+
+            head(g.sendsHead, "SENDS", s.folded[SecSends]);
+            if (!s.folded[SecSends]) {
+                if (!v.hasTrack) {
+                    words.text("No track selected.", g.noSends.x, g.noSends.y, body, theme::kSoft);
+                } else {
+                    for (std::size_t i = 0; i < kSends; ++i) {
+                        const InspectorView::Send& sd = v.sends[i];
+                        const auto& row = g.send[i];
+                        char txt[24];
+                        std::snprintf(txt, sizeof txt, "%zu", i + 1);
+                        button(row.on, txt, sd.enabled, true);
+                        std::snprintf(txt, sizeof txt, "Bus %d", sd.bus + 1);
+                        button(row.bus, txt, false, sd.enabled);
+                        button(row.pre, sd.pre ? "Pre" : "Post", false, sd.enabled);
+                        paint.outline(row.level, body, sd.enabled ? theme::kInk : theme::kSoft);
+                        const float lv = std::clamp(sd.level, 0.0f, 1.0f);
+                        paint.fill(RectPx{row.level.x + 1.0f, row.level.y + 1.0f, (row.level.w - 2.0f) * lv, row.level.h - 2.0f},
+                                   body, theme::kGrid);
+                        std::snprintf(txt, sizeof txt, "%d%%", static_cast<int>(std::lround(lv * 100.0f)));
+                        words.centred(txt, row.level, body, sd.enabled ? theme::kInk : theme::kSoft);
+                    }
                 }
             }
 

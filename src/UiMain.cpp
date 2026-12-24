@@ -402,6 +402,7 @@ int main() {
 
     // The inspector (right panel): the selected track and clip.
     aura::ui::InspectorState inspectorState;
+    static_assert(aura::ui::InspectorWidget::kSends == kMaxSendsPerTrack && aura::ui::InspectorWidget::kBuses == static_cast<int>(kMaxReturnBuses));
     bool inspectorTyping = false;   // one of its boxes has the keyboard (text input is on)
     aura::ui::ToastState toastState;   // app-wide messages (bottom right)
     {
@@ -1341,6 +1342,10 @@ int main() {
                 iv.pan = t.getPan();
                 iv.mute = t.isMuted();
                 iv.solo = t.isSolo();
+                for (std::size_t k = 0; k < iv.sends.size(); ++k) {
+                    const SendSettings cur = SendSettings::of(t.sendAt(k));
+                    iv.sends[k] = {cur.enabled, static_cast<int>(cur.bus), cur.level, cur.preFader};
+                }
                 const int sc = timelineState.selClip;
                 if (t.isMidi()) {
                     const std::vector<MidiClipInstance>& inst = t.midi->instances();
@@ -1409,10 +1414,32 @@ int main() {
                     undoStack.execute(std::make_unique<SetTrackMixCommand>(
                         t, SetTrackMixCommand::Kind::Solo, t.isSolo() ? 1.0f : 0.0f, t.isSolo() ? 0.0f : 1.0f));
                 }
-                if (is.commitReady) {
+                if (is.commitReady && is.commitKind != 3) {
                     undoStack.execute(std::make_unique<SetTrackMixCommand>(
                         t, is.commitKind == 1 ? SetTrackMixCommand::Kind::Volume : SetTrackMixCommand::Kind::Pan,
                         is.commitFrom, is.commitTo));
+                }
+                // Sends: the level follows the drag; a finished drag, a reset and every button is one undo step.
+                if (is.sendLevelReady && is.sendIdx >= 0 && static_cast<std::size_t>(is.sendIdx) < kMaxSendsPerTrack) {
+                    t.sendAt(static_cast<std::size_t>(is.sendIdx)).level.store(is.newSendLevel, std::memory_order_release);
+                }
+                if (is.commitReady && is.commitKind == 3 && is.commitSend >= 0 &&
+                    static_cast<std::size_t>(is.commitSend) < kMaxSendsPerTrack) {
+                    const auto slot = static_cast<std::size_t>(is.commitSend);
+                    SendSettings before = SendSettings::of(t.sendAt(slot));
+                    SendSettings after = before;
+                    before.level = is.commitFrom;
+                    after.level = is.commitTo;
+                    undoStack.execute(std::make_unique<SetSendCommand>(t, slot, before, after));
+                }
+                if (is.sendEditReady && is.sendEditIdx >= 0 && static_cast<std::size_t>(is.sendEditIdx) < kMaxSendsPerTrack) {
+                    const auto slot = static_cast<std::size_t>(is.sendEditIdx);
+                    const SendSettings before = SendSettings::of(t.sendAt(slot));
+                    SendSettings after = before;
+                    if (is.sendEditKind == 0) after.enabled = !before.enabled;
+                    else if (is.sendEditKind == 1) after.bus = (before.bus + 1) % std::max<std::size_t>(1, mixer.returnBusCount());
+                    else after.preFader = !before.preFader;
+                    undoStack.execute(std::make_unique<SetSendCommand>(t, slot, before, after));
                 }
                 if (is.renameReady && is.renameText != t.track->name()) {
                     undoStack.execute(std::make_unique<RenameTrackCommand>(*t.track, t.track->name(), is.renameText));
@@ -1455,6 +1482,7 @@ int main() {
                 inspectorDuplicate = is.duplicateReady;
             }
             is.gainReady = is.panReady = is.muteReady = is.soloReady = is.commitReady = false;
+            is.sendLevelReady = is.sendEditReady = false;
             is.renameReady = is.colourReady = is.fieldReady = false;
             is.uniqueReady = is.duplicateReady = false;
         }
