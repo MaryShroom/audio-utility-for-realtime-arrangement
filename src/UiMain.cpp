@@ -157,7 +157,7 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     Metronome metronome;
     metronome.setEnabled(false);
 
@@ -496,6 +496,11 @@ int main() {
     savedJson = projectToJson(captureNow());
     projectDirty = false;
     showProjectTitle();
+    // `aura some.aura` (what a double-click in the file manager runs): open it on the first frame.
+    if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
+        browserState.openPath = std::filesystem::absolute(argv[1]).string();
+        browserState.openReady = true;
+    }
     aura::ui::SidePanelState rightPanelState;
     aura::ui::PianoRollState rollState;
 

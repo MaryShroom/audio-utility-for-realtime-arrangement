@@ -201,3 +201,11 @@ ps -eLo pid,tid,cls,rtprio,comm | grep aura
 ```
 
 *(Note: Judge real-time glitches with a Debug or Release build, not an ASan build.)*
+
+## Open `.aura` files with a double-click
+
+`./build-debug/aura my.aura` opens that project. To make the file manager do it (Ubuntu and CachyOS, per user, no sudo):
+
+```
+packaging/install-file-association.sh $PWD/build-debug/aura
+```

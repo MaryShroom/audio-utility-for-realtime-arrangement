@@ -257,6 +257,7 @@
   - [ ] Open: double-click a `.aura` file in the browser FILES tab. Asks once (same double-click again) when there are unsaved changes. A bad file, a missing WAV or a WAV of another sample rate leaves the current project untouched.
   - [ ] Save As (`Ctrl+Shift+S`, a name box in the window) and Open (`Ctrl+O`, a list of the `.aura` files in the project folder and the browser folder, newest first). Built, not yet tried. Asks before replacing an existing file (Enter again). Opening with unsaved changes asks once, like the browser double-click.
   - [ ] Unsaved changes: `*` in the window title, and closing the window the first time only warns (close again within 6 seconds to quit). Built, not yet tried.
+  - [ ] Open a project from the command line (`aura my.aura`) and from the file manager (double-click) via `packaging/install-file-association.sh`. Built, not yet tried.
   - [ ] Open recent, reopen the last project on start
   - [ ] Open with a missing WAV: offer to skip that clip instead of refusing the whole project
   - [ ] The pattern store only grows: opening several projects in one run fills the 256 slots (free unused patterns)
