@@ -22,6 +22,13 @@ public:
     std::size_t fadeInFrames{0};
     std::size_t fadeOutFrames{0};
     FadeCurve fadeCurve{FadeCurve::Cosine};
+    float gain{1.0f};   // clip volume as a plain multiplier: 1 = as recorded, 0 = silent, kMaxGain = about +12 dB
+    static constexpr float kMaxGain = 4.0f;
+
+    // The gain the audio thread uses: a bad value (from a damaged file) plays as 1, one too big is cut.
+    [[nodiscard]] float safeGain() const noexcept {
+        return std::isfinite(gain) ? std::clamp(gain, 0.0f, kMaxGain) : 1.0f;
+    }
 
     [[nodiscard]] std::size_t endFrame() const noexcept {
         return timelineEndFrame();

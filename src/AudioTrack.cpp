@@ -79,6 +79,7 @@ void AudioTrack::renderStereo(
         const std::size_t overlapEnd = std::min(blockEnd, clipEnd);
         if (overlapStart >= overlapEnd) continue;
 
+        const float clipGain = clip.safeGain();
         const unsigned int srcChannels = clip.data->channels();
         const std::size_t srcFrameCount = clip.data->frameCount();
         const float* srcSamples = clip.data->samples().data();
@@ -103,7 +104,7 @@ void AudioTrack::renderStereo(
                            ? 0.5f * (1.0f - std::cos(std::numbers::pi_v<float> * t))
                            : t;
             }
-            env = std::clamp(env, 0.0f, 1.0f);
+            env = std::clamp(env, 0.0f, 1.0f) * clipGain;
             if (env <= 0.0f) continue;
 
             const std::size_t baseIdx = srcFrame * static_cast<std::size_t>(srcChannels);

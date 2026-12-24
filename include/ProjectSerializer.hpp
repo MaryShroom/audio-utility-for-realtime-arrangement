@@ -48,6 +48,7 @@ struct ProjectAudioClip {
     std::size_t fadeInFrames{0};
     std::size_t fadeOutFrames{0};
     FadeCurve fadeCurve{FadeCurve::Cosine};
+    float gain{1.0f};   // optional in the file: a file without it plays at 1
 };
 
 // One MIDI clip on a track. `pattern` is an index into ProjectSession::patterns.

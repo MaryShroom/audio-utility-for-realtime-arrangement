@@ -47,6 +47,7 @@ struct InspectorView {
     std::string clipInfo;          // MIDI: "2 bars - used x3". Audio: "stereo 48 kHz"
     int uses{0};                   // MIDI: how many clips play this pattern
     std::array<double, 4> seconds{};   // audio: start, length, fade in, fade out
+    float clipGain{1.0f};              // audio: the clip's volume multiplier (1 = as recorded)
 };
 
 // What the inspector remembers between frames, and what it asks UiMain to do (the *Ready flags
@@ -66,7 +67,7 @@ struct InspectorState {
     std::string editText;
     std::size_t editCursor{0}, editAnchor{0};
 
-    // A slider being dragged: 0 none, 1 volume, 2 pan, 3 a send's level (`dragSend`).
+    // A slider being dragged: 0 none, 1 volume, 2 pan, 3 a send's level (`dragSend`), 4 the clip's gain.
     int drag{0};
     int dragTrack{-1};
     int dragSend{0};
@@ -79,12 +80,14 @@ struct InspectorState {
     bool muteReady{false};
     bool soloReady{false};
     // One finished slider drag (or a double-click reset): UiMain makes it one undo step.
-    // `commitKind` 1 = volume, 2 = pan, 3 = send level (`commitSend`); the value already is `commitTo` on the track.
+    // `commitKind` 1 = volume, 2 = pan, 3 = send level (`commitSend`), 4 = clip gain (a multiplier); the value already is `commitTo` on the track.
     bool commitReady{false};
     int commitKind{0};
     int commitSend{0};
     float commitFrom{0.0f};
     float commitTo{0.0f};
+    bool clipGainReady{false};    // the clip's gain is being dragged (not an undo step yet)
+    float newClipGain{1.0f};
     bool sendLevelReady{false};   // a send's level is being dragged (not an undo step yet)
     int sendIdx{0};
     float newSendLevel{0.0f};
@@ -148,6 +151,7 @@ public:
         RectPx addSend{}, addBus{};        // "+ Send" and "+ Bus" (both stay in place; one is greyed out at its limit)
         RectPx trackHead{}, name{}, type{}, vol{}, pan{}, mute{}, solo{}, clipHead{}, clipName{}, clipInfo{};
         std::array<RectPx, 9> swatch{};
+        RectPx clipGain{};                 // audio clip: the gain slider
         std::array<RectPx, 4> field{};     // start, length, fade in, fade out
         RectPx btnA{}, btnB{};             // MIDI: Make unique, Duplicate. Audio: Duplicate (btnA)
     };
@@ -160,6 +164,12 @@ public:
     // Text shown in a number box.
     [[nodiscard]] static std::string numberText(double seconds);
     [[nodiscard]] static std::string panText(float pan);
+
+    // The clip gain slider works in dB: its left end is silence, then -60 dB up to +12 dB (x4).
+    // 0 dB sits at about five sixths of the way, and the slider snaps to it.
+    [[nodiscard]] static float gainToPos(float gain) noexcept;
+    [[nodiscard]] static float posToGain(float pos) noexcept;
+    [[nodiscard]] static std::string gainText(float gain);
 
     static void beginEdit(InspectorState& s, int field) noexcept;
 

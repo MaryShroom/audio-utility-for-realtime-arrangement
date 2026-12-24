@@ -132,7 +132,7 @@ ProjectSession captureProject(const Mixer& mixer, const MidiPatternStore& patter
                 out.audioSources.push_back(ProjectAudioSource{it->second, storedPath(*path, dir), nullptr});
             }
             pt.clips.push_back(ProjectAudioClip{it->second, c.timelineStartFrame, c.sourceOffsetFrame, c.lengthFrames,
-                                                c.fadeInFrames, c.fadeOutFrames, c.fadeCurve});
+                                                c.fadeInFrames, c.fadeOutFrames, c.fadeCurve, c.safeGain()});
         }
 
         if (mt.isMidi()) {
@@ -268,6 +268,7 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
                 c.fadeInFrames = pc.fadeInFrames;
                 c.fadeOutFrames = pc.fadeOutFrames;
                 c.fadeCurve = pc.fadeCurve;
+                c.gain = pc.gain;
                 if (c.lengthFrames == 0) { ++droppedClips; continue; }
                 clips.push_back(c);
             }

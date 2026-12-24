@@ -1383,6 +1383,7 @@ int main() {
                         iv.clipMidi = false;
                         iv.clipName = c.data->name();
                         iv.clipInfo = "audio clip";
+                        iv.clipGain = c.safeGain();
                         iv.seconds = {static_cast<double>(c.timelineStartFrame) / sr,
                                       static_cast<double>(c.lengthFrames) / sr,
                                       static_cast<double>(c.fadeInFrames) / sr,
@@ -1416,7 +1417,7 @@ int main() {
                     undoStack.execute(std::make_unique<SetTrackMixCommand>(
                         t, SetTrackMixCommand::Kind::Solo, t.isSolo() ? 1.0f : 0.0f, t.isSolo() ? 0.0f : 1.0f));
                 }
-                if (is.commitReady && is.commitKind != 3) {
+                if (is.commitReady && is.commitKind != 3 && is.commitKind != 4) {
                     undoStack.execute(std::make_unique<SetTrackMixCommand>(
                         t, is.commitKind == 1 ? SetTrackMixCommand::Kind::Volume : SetTrackMixCommand::Kind::Pan,
                         is.commitFrom, is.commitTo));
@@ -1456,6 +1457,21 @@ int main() {
                 if (is.colourReady && is.newColour != t.colour && is.newColour < aura::ui::kTrackColourCount) {
                     undoStack.execute(std::make_unique<SetTrackColourCommand>(t, t.colour, is.newColour));
                 }
+                // Clip gain: the slider sets it live, a finished drag or a reset is one undo step.
+                if ((is.clipGainReady || (is.commitReady && is.commitKind == 4)) && !t.isMidi() && iv.hasClip && !iv.clipMidi &&
+                    static_cast<std::size_t>(iv.clip) < t.track->clips().size()) {
+                    std::vector<AudioClip> now = t.track->clips();
+                    const auto ci = static_cast<std::size_t>(iv.clip);
+                    if (is.clipGainReady) {
+                        now[ci].gain = std::clamp(is.newClipGain, 0.0f, AudioClip::kMaxGain);
+                        t.track->setClips(now);
+                    }
+                    if (is.commitReady && is.commitKind == 4) {
+                        std::vector<AudioClip> before = now;
+                        before[ci].gain = is.commitFrom;
+                        undoStack.execute(std::make_unique<SetTrackClipsCommand>(*t.track, std::move(before), std::move(now), "Clip Gain"));
+                    }
+                }
                 if (is.fieldReady && !t.isMidi() && iv.hasClip && !iv.clipMidi) {
                     // A typed number: start, length, fade in or fade out, in seconds. Each edit is one undo step.
                     const double sr = std::max(1.0, static_cast<double>(engine.sampleRate()));
@@ -1491,7 +1507,7 @@ int main() {
                 inspectorDuplicate = is.duplicateReady;
             }
             is.gainReady = is.panReady = is.muteReady = is.soloReady = is.commitReady = false;
-            is.sendLevelReady = is.sendEditReady = is.addSendReady = is.addBusReady = false;
+            is.sendLevelReady = is.sendEditReady = is.addSendReady = is.addBusReady = is.clipGainReady = false;
             is.renameReady = is.colourReady = is.fieldReady = false;
             is.uniqueReady = is.duplicateReady = false;
         }

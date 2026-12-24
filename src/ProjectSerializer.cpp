@@ -187,6 +187,7 @@ JsonValue serializeClips(const std::vector<ProjectAudioClip>& clips) {
         obj.emplace("fadeInFrames", JsonValue(c.fadeInFrames));
         obj.emplace("fadeOutFrames", JsonValue(c.fadeOutFrames));
         obj.emplace("fadeCurve", JsonValue(fadeCurveToString(c.fadeCurve)));
+        if (c.gain != 1.0f) obj.emplace("gain", JsonValue(static_cast<double>(c.gain)));   // only when it is not the default
         arr.emplace_back(std::move(obj));
     }
     return JsonValue(std::move(arr));
@@ -497,6 +498,9 @@ ProjectLoadResult loadProjectFromFile(
                     clip.fadeOutFrames = getSizeTField(cVal, "fadeOutFrames").value_or(0);
                     if (const auto curveStr = getStringField(cVal, "fadeCurve")) {
                         clip.fadeCurve = fadeCurveFromString(*curveStr);
+                    }
+                    if (const auto g = getNumberField(cVal, "gain"); g && std::isfinite(*g)) {
+                        clip.gain = static_cast<float>(std::clamp(*g, 0.0, static_cast<double>(AudioClip::kMaxGain)));
                     }
                     track.clips.push_back(std::move(clip));
                 }

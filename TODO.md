@@ -202,7 +202,9 @@
   - [ ] More return buses: 4 to start, "+ Bus" in the SENDS section adds one, up to 16 (built, not yet tried; one undo step; the project file keeps the bus and slot counts, a send to a bus the file lacks opens switched off). More than 16 would need a bigger array (FL Studio users may want it)
   - [ ] Remove a return bus / a send slot (needs care: sends point at buses by number, and a bus can hold a plugin)
   - [ ] Return bus names / a UI for return buses (gain, pan, mute, plugin) so sends have somewhere to go
-  - [ ] Inspector: clip gain (needs a gain field on `AudioClip`, the audio thread, an optional field in the project file)
+  - [ ] Inspector: clip gain for audio clips. Built, not yet tried: a Gain slider in CLIP (dB, silence to +12 dB, snaps to 0 dB, double-click = 0 dB; one undo step per drag), `AudioClip::gain` applied by the audio thread (and the offline render), saved in the project as an optional `gain` (a file without it plays at 1). Duplicate and split keep it
+  - [ ] Draw the clip's waveform scaled by its gain on the timeline (it still shows the file as recorded)
+  - [ ] Clip gain: type a dB value into a box (the slider is the only way now)
   - [ ] Inspector: clip pitch / transpose (audio needs a pitch shifter; a MIDI clip could shift its notes)
   - [ ] Inspector: FX chain of the track (needs effect slots per track; built-in effects first, CLAP from the PLUGINS tab later)
   - [ ] Inspector: track Input / Output (input needs recording; output needs routing to a bus)

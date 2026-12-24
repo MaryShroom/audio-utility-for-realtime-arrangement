@@ -108,6 +108,8 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
             g.clipInfo = RectPx{x, y, w, 16.0f};
             y += 22.0f;
             if (m.audioClip) {
+                g.clipGain = RectPx{boxX, y, boxW, kBoxH};
+                y += kBoxH + 4.0f;
                 for (RectPx& f : g.field) {
                     f = RectPx{boxX, y, boxW, kBoxH};
                     y += kBoxH + 4.0f;
@@ -132,6 +134,35 @@ float InspectorWidget::contentHeight(RectPx body, const Mode& m) noexcept {
 
 float InspectorWidget::maxScroll(RectPx body, const Mode& m) noexcept {
     return std::max(0.0f, contentHeight(body, m) - body.h);
+}
+
+namespace {
+constexpr float kGainMinDb = -60.0f;
+constexpr float kGainMaxDb = 12.0f;
+}
+
+float InspectorWidget::gainToPos(float gain) noexcept {
+    if (!(gain > 0.0f)) return 0.0f;
+    const float db = std::clamp(20.0f * std::log10(gain), kGainMinDb, kGainMaxDb);
+    return (db - kGainMinDb) / (kGainMaxDb - kGainMinDb);
+}
+
+float InspectorWidget::posToGain(float pos) noexcept {
+    pos = std::clamp(pos, 0.0f, 1.0f);
+    if (pos < 0.005f) return 0.0f;   // the very left end: silence
+    const float zero = gainToPos(1.0f);
+    if (std::abs(pos - zero) < 0.012f) return 1.0f;   // snap to 0 dB
+    const float db = kGainMinDb + pos * (kGainMaxDb - kGainMinDb);
+    return std::pow(10.0f, db / 20.0f);
+}
+
+std::string InspectorWidget::gainText(float gain) {
+    if (!(gain > 0.0f)) return "-inf dB";
+    const float db = 20.0f * std::log10(gain);
+    char buf[24];
+    if (std::abs(db) < 0.05f) return "0.0 dB";
+    std::snprintf(buf, sizeof buf, "%+.1f dB", db);
+    return buf;
 }
 
 std::string InspectorWidget::numberText(double seconds) {
@@ -240,7 +271,9 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
     if (s.drag != 0) {
         if (!rawMouse.leftDown || !v.hasTrack || v.track != s.dragTrack) {
             const bool gone = !v.hasTrack || v.track != s.dragTrack;
-            const float now = s.drag == 1 ? v.gain : s.drag == 2 ? v.pan : v.sends[static_cast<std::size_t>(s.dragSend)].level;
+            const float now = s.drag == 1 ? v.gain : s.drag == 2 ? v.pan
+                              : s.drag == 4 ? v.clipGain
+                              : v.sends[static_cast<std::size_t>(s.dragSend)].level;
             if (!gone && now != s.dragFrom) {   // the finished drag is one undo step
                 s.commitReady = true;
                 s.commitKind = s.drag;
@@ -251,9 +284,13 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             s.drag = 0;
             return;
         }
-        const RectPx r = s.drag == 1 ? g.vol : s.drag == 2 ? g.pan : g.send[static_cast<std::size_t>(s.dragSend)].level;
+        const RectPx r = s.drag == 1 ? g.vol : s.drag == 2 ? g.pan : s.drag == 4 ? g.clipGain
+                       : g.send[static_cast<std::size_t>(s.dragSend)].level;
         const float f = r.w > 0.0f ? std::clamp((rawMouse.x - r.x) / r.w, 0.0f, 1.0f) : 0.0f;
-        if (s.drag == 3) {
+        if (s.drag == 4) {
+            s.clipGainReady = true;
+            s.newClipGain = posToGain(f);
+        } else if (s.drag == 3) {
             s.sendLevelReady = true;
             s.sendIdx = s.dragSend;
             s.newSendLevel = f;
@@ -280,6 +317,17 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
 
     if (mouse.leftDoubleClicked) {
         if (at(g.name)) { beginEdit(s, InspectorState::Name); return; }
+        if (at(g.clipGain) && v.hasClip && !v.clipMidi) {   // the clip's gain back to 0 dB, one undo step
+            s.clipGainReady = true;
+            s.newClipGain = 1.0f;
+            if (v.clipGain != 1.0f) {
+                s.commitReady = true;
+                s.commitKind = 4;
+                s.commitFrom = v.clipGain;
+                s.commitTo = 1.0f;
+            }
+            return;
+        }
         for (std::size_t i = 0; i < kSends; ++i) {
             if (at(g.send[i].level)) {   // a send's level back to 0, one undo step
                 s.sendLevelReady = true;
@@ -365,6 +413,15 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
         if (at(g.btnA) && v.uses > 1) s.uniqueReady = true;
         else if (at(g.btnB)) s.duplicateReady = true;
     } else {
+        if (at(g.clipGain)) {
+            s.drag = 4;
+            s.dragTrack = v.track;
+            s.dragFrom = v.clipGain;
+            s.clipGainReady = true;
+            const RectPx r = g.clipGain;
+            s.newClipGain = posToGain(r.w > 0.0f ? (mouse.x - r.x) / r.w : 0.0f);
+            return;
+        }
         for (int i = 0; i < 4; ++i) {
             if (at(g.field[static_cast<std::size_t>(i)])) { beginEdit(s, i + 1); return; }
         }
@@ -483,6 +540,14 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 button(g.btnA, "Make unique", false, v.uses > 1);
                 button(g.btnB, "Duplicate", false, true);
             } else {
+                label(g.clipGain, "Gain");
+                paint.outline(g.clipGain, body, theme::kInk);
+                const float gp = gainToPos(v.clipGain);
+                paint.fill(RectPx{g.clipGain.x + 1.0f, g.clipGain.y + 1.0f, (g.clipGain.w - 2.0f) * gp, g.clipGain.h - 2.0f},
+                           body, theme::kGrid);
+                const float zeroX = g.clipGain.x + 1.0f + (g.clipGain.w - 2.0f) * gainToPos(1.0f);
+                paint.vLine(std::floor(zeroX), g.clipGain.y + 1.0f, g.clipGain.h - 2.0f, body, theme::kSoft);   // 0 dB mark
+                words.centred(gainText(v.clipGain).c_str(), g.clipGain, body, theme::kInk);
                 static const char* const kNames[4] = {"Start", "Length", "Fade in", "Fade out"};
                 for (int i = 0; i < 4; ++i) {
                     const RectPx f = g.field[static_cast<std::size_t>(i)];
