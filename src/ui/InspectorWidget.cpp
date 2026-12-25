@@ -30,7 +30,7 @@ InspectorWidget::Mode InspectorWidget::modeOf(const InspectorState& s) noexcept 
     m.sendSlots = std::clamp(s.view.sendSlots, 1, static_cast<int>(kSends));
     m.addSendOk = s.view.sendSlots < static_cast<int>(kSends);
     m.addBusOk = s.view.buses < kBuses;
-    m.folded = s.folded;
+    m.tab = std::clamp(s.tab, 0, static_cast<int>(kSectionCount) - 1);
     return m;
 }
 
@@ -40,11 +40,16 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
     const float w = std::max(0.0f, body.w - 2.0f * kPad);
     const float boxX = x + kLabelW;
     const float boxW = std::max(0.0f, w - kLabelW);
-    float y = body.y + kPad - scrollY;
+    // The tab row stays put; everything under it scrolls.
+    const float tabW = body.w / static_cast<float>(kSectionCount);
+    for (std::size_t i = 0; i < kSectionCount; ++i) {
+        const float x0 = std::floor(body.x + tabW * static_cast<float>(i));
+        const float x1 = std::floor(body.x + tabW * static_cast<float>(i + 1));
+        g.tab[i] = RectPx{x0, body.y, x1 - x0, kTabH};
+    }
+    float y = body.y + kTabH + kPad - scrollY;
 
-    g.trackHead = RectPx{x, y, w, kHeadH};
-    y += kHeadH + 4.0f;
-    if (!m.folded[SecTrack]) {
+    if (m.tab == SecTrack) {
         if (m.hasTrack) {
             g.name = RectPx{boxX, y, boxW, kBoxH};
             y += kBoxH + 6.0f;
@@ -67,13 +72,9 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
             y += 16.0f;
         }
         y += 14.0f;
-    } else {
-        y += 6.0f;
     }
 
-    g.sendsHead = RectPx{x, y, w, kHeadH};
-    y += kHeadH + 4.0f;
-    if (!m.folded[SecSends]) {
+    if (m.tab == SecSends) {
         if (m.hasTrack) {
             for (int i = 0; i < m.sendSlots; ++i) {
                 auto& row = g.send[static_cast<std::size_t>(i)];
@@ -95,13 +96,9 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
             g.noSends = RectPx{x, y, w, 16.0f};
             y += 16.0f + 14.0f;
         }
-    } else {
-        y += 6.0f;
     }
 
-    g.clipHead = RectPx{x, y, w, kHeadH};
-    y += kHeadH + 4.0f;
-    if (!m.folded[SecClip]) {
+    if (m.tab == SecClip) {
         g.clipName = RectPx{x, y, w, 16.0f};
         y += 18.0f;
         if (m.hasClip) {
@@ -336,10 +333,15 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
 
     const auto at = [&](RectPx r) { return overBody && r.w > 0.0f && pointInRect(r, mouse.x, mouse.y); };
 
-    if (mouse.leftPressed) {   // a heading folds or opens its section
-        if (at(g.trackHead)) { s.folded[SecTrack] = !s.folded[SecTrack]; return; }
-        if (at(g.sendsHead)) { s.folded[SecSends] = !s.folded[SecSends]; return; }
-        if (at(g.clipHead)) { s.folded[SecClip] = !s.folded[SecClip]; return; }
+    if (mouse.leftPressed) {   // a tab: show that section
+        for (std::size_t i = 0; i < kSectionCount; ++i) {
+            if (!at(g.tab[i])) continue;
+            if (s.tab != static_cast<int>(i)) {
+                s.tab = static_cast<int>(i);
+                s.scrollY = s.targetScrollY = 0.0f;
+            }
+            return;
+        }
     }
     if (!v.hasTrack) return;
 
@@ -490,20 +492,6 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
             const float lineH = font.ascent() - font.descent();
             paint.fill(body, body, theme::kPaper);
 
-            // A heading: a little triangle (down = open, right = folded), the title, a line under it.
-            const auto head = [&](RectPx r, const char* title, bool folded) {
-                const float cy = r.y + (r.h - 1.0f) * 0.5f - 1.0f;
-                for (int i = 0; i < 4; ++i) {
-                    const float fi = static_cast<float>(i);
-                    if (folded) {
-                        paint.fill(RectPx{r.x + fi, cy - 3.0f + fi, 1.0f, 7.0f - 2.0f * fi}, body, theme::kInk);
-                    } else {
-                        paint.fill(RectPx{r.x + fi, cy - 2.0f + fi, 7.0f - 2.0f * fi, 1.0f}, body, theme::kInk);
-                    }
-                }
-                words.text(title, r.x + 12.0f, r.y + (r.h - lineH) * 0.5f - 2.0f, body, theme::kInk);
-                paint.hLine(r.x, r.y + r.h - 1.0f, r.w, body, theme::kInk);
-            };
             const auto label = [&](RectPx box, const char* text) {
                 words.text(text, body.x + kPad, box.y + (box.h - lineH) * 0.5f, body, theme::kSoft);
             };
@@ -620,14 +608,14 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
             // A thin bar on the right edge when the content is taller than the panel.
             const float most = maxScroll(body, mode);
             if (most > 0.0f) {
-                const float total = body.h + most;
-                const float len = std::max(12.0f, body.h * body.h / total);
-                const float top = body.y + (body.h - len) * (scroll / most);
+                const float viewH = body.h - kTabH;   // the scrollbar belongs to the part under the tabs
+                const float total = viewH + most;
+                const float len = std::max(12.0f, viewH * viewH / total);
+                const float top = body.y + kTabH + (viewH - len) * (scroll / most);
                 paint.fill(RectPx{body.x + body.w - kScrollbarW, top, kScrollbarW - 1.0f, len}, body, theme::kSoft);
             }
 
-            head(g.trackHead, "TRACK", s.folded[SecTrack]);
-            if (!s.folded[SecTrack]) {
+            if (mode.tab == SecTrack) {
                 if (!v.hasTrack) {
                     words.text("No track selected.", g.noTrack.x, g.noTrack.y, body, theme::kSoft);
                 } else {
@@ -635,8 +623,7 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 }
             }
 
-            head(g.sendsHead, "SENDS", s.folded[SecSends]);
-            if (!s.folded[SecSends]) {
+            if (mode.tab == SecSends) {
                 if (!v.hasTrack) {
                     words.text("No track selected.", g.noSends.x, g.noSends.y, body, theme::kSoft);
                 } else {
@@ -663,13 +650,22 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 }
             }
 
-            head(g.clipHead, "CLIP", s.folded[SecClip]);
-            if (!s.folded[SecClip]) {
+            if (mode.tab == SecClip) {
                 if (!v.hasClip) {
                     words.text("No clip selected.", g.clipName.x, g.clipName.y, body, theme::kSoft);
                 } else {
                     drawClip(g);
                 }
+            }
+
+            // The tab row, drawn last so scrolled content slides under it. Same look as the browser's tabs.
+            static const char* const kTabNames[kSectionCount] = {"TRACK", "SENDS", "CLIP"};
+            paint.fill(RectPx{body.x, body.y, body.w, kTabH}, body, theme::kPaper);
+            for (std::size_t i = 0; i < kSectionCount; ++i) {
+                const bool on = mode.tab == static_cast<int>(i);
+                if (on) paint.fill(g.tab[i], body, theme::kInk);
+                paint.outline(g.tab[i], body, theme::kInk);
+                words.centred(kTabNames[i], g.tab[i], body, on ? theme::kPaper : theme::kInk);
             }
         });
 }

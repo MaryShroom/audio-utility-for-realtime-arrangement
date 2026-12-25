@@ -60,7 +60,7 @@ struct InspectorState {
     InspectorView view;
     float scrollY{0.0f};         // how far the content is scrolled up (glides to targetScrollY)
     float targetScrollY{0.0f};   // where the wheel wants it
-    std::array<bool, 3> folded{};   // TRACK, SENDS, CLIP: heading clicked shut
+    int tab{0};                  // which tab is open: 0 TRACK, 1 SENDS, 2 CLIP (InspectorWidget::Section)
 
     // The text box being edited (the track name or one of the four numbers).
     int editField{None};
@@ -117,13 +117,13 @@ class InspectorWidget {
 public:
     static constexpr float kPad = 8.0f;
     static constexpr float kLabelW = 62.0f;
-    static constexpr float kHeadH = 18.0f;
     static constexpr float kBoxH = 20.0f;
     static constexpr float kBtnH = 22.0f;
     static constexpr float kSwatch = 16.0f;
     static constexpr float kMinBodyW = 150.0f;
     static constexpr float kScrollbarW = 4.0f;
-    static constexpr std::size_t kSectionCount = 3;   // TRACK, SENDS, CLIP
+    static constexpr std::size_t kSectionCount = 3;   // the tabs: TRACK, SENDS, CLIP
+    static constexpr float kTabH = 20.0f;             // the tab row at the top (it does not scroll)
     enum Section : std::size_t { SecTrack = 0, SecSends = 1, SecClip = 2 };
     static constexpr std::size_t kSends = 16;         // send slots per track at most (kMaxSendsPerTrack)
     static constexpr int kBuses = 16;                 // return buses at most (kMaxReturnBuses)
@@ -142,27 +142,28 @@ public:
         int sendSlots{4};
         bool addSendOk{false};   // below the limit of send slots / return buses
         bool addBusOk{false};
-        std::array<bool, kSectionCount> folded{};
+        int tab{0};
     };
     [[nodiscard]] static Mode modeOf(const InspectorState& s) noexcept;
 
     struct Geo {
         float bottom{0.0f};                // where the content ends (pad included)
         RectPx noTrack{};                  // the "No track selected." line
-        RectPx sendsHead{}, noSends{};
+        std::array<RectPx, kSectionCount> tab{};   // the tab buttons
+        RectPx noSends{};
         struct SendRow {
             RectPx on{}, bus{}, pre{}, level{};
         };
         std::array<SendRow, 16> send{};
         RectPx addSend{}, addBus{};        // "+ Send" and "+ Bus" (both stay in place; one is greyed out at its limit)
-        RectPx trackHead{}, name{}, type{}, vol{}, pan{}, mute{}, solo{}, clipHead{}, clipName{}, clipInfo{};
+        RectPx name{}, type{}, vol{}, pan{}, mute{}, solo{}, clipName{}, clipInfo{};
         std::array<RectPx, 9> swatch{};
         RectPx clipGain{};                 // audio clip: the gain slider
         std::array<RectPx, 4> field{};     // start, length, fade in, fade out
         RectPx transDown{}, transValue{}, transUp{};   // MIDI clip: [-] [+3 st] [+]
         RectPx btnA{}, btnB{};             // MIDI: Make unique, Duplicate. Audio: Duplicate (btnA)
     };
-    // A rectangle of a section that is folded (or missing) is empty: nothing hits it.
+    // A rectangle of a tab that is not open (or of something missing) is empty: nothing hits it.
     [[nodiscard]] static Geo geo(RectPx body, const Mode& m, float scrollY = 0.0f) noexcept;
     // Height of everything, so the panel knows how far it can scroll.
     [[nodiscard]] static float contentHeight(RectPx body, const Mode& m) noexcept;
