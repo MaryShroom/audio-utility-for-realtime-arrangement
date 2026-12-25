@@ -2393,6 +2393,33 @@ int main(int argc, char** argv) {
 
         detachedMixer.update(dtSec, mixer, engine, osPopup.isOpen());
 
+        // A finished fader / pan drag or M / S click in a mixer strip (docked or its own window): one undo step.
+        {
+            using Edit = aura::ui::MixerState::Edit;
+            const auto makeStripEdit = [&](const Edit& e) {
+                const std::size_t nTracks = mixer.trackCount();
+                if (e.strip < nTracks) {
+                    MixerTrack& t = mixer.trackAt(e.strip);
+                    if (t.isRemoved()) return;
+                    using K = SetTrackMixCommand::Kind;
+                    const K kind = e.kind == Edit::Gain ? K::Volume : e.kind == Edit::Pan ? K::Pan
+                                 : e.kind == Edit::Mute ? K::Mute : K::Solo;
+                    undoStack.execute(std::make_unique<SetTrackMixCommand>(t, kind, e.from, e.to));
+                } else if (e.strip - nTracks < mixer.returnBusCount() && e.kind != Edit::Solo) {
+                    using K = SetBusMixCommand::Kind;
+                    const K kind = e.kind == Edit::Gain ? K::Volume : e.kind == Edit::Pan ? K::Pan : K::Mute;
+                    undoStack.execute(std::make_unique<SetBusMixCommand>(
+                        mixer.returnBusAt(e.strip - nTracks), kind, e.from, e.to));
+                }
+            };
+            if (mixerState.edit.ready) {
+                mixerState.edit.ready = false;
+                makeStripEdit(mixerState.edit);
+            }
+            Edit detachedEdit;
+            if (detachedMixer.takeEdit(detachedEdit)) makeStripEdit(detachedEdit);
+        }
+
         // Renaming from a strip (double-click on its name), and a click that ends the edit.
         {
             int renameAsked = mixerState.renameRequest;

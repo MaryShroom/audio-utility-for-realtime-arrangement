@@ -52,6 +52,20 @@ struct MixerState {
     bool renamePress{false};     // left button went down inside the box
     bool renameDouble{false};    // ... as a double-click
     bool renameHeld{false};      // left button is down
+
+    // One finished edit of a strip: the end of a fader or pan drag, or a click on M / S. The owner
+    // makes it one undo step (the value is already on the track) and sets `ready` back to false.
+    // `strip` counts the tracks first, then the return buses. Only a drag that changed the value counts.
+    struct Edit {
+        enum Kind { Gain = 0, Pan = 1, Mute = 2, Solo = 3 };
+        bool ready{false};
+        int kind{Gain};
+        std::size_t strip{0};
+        float from{0.0f};
+        float to{0.0f};
+    };
+    Edit edit;
+    float dragFrom{0.0f};   // the fader / pan value when the drag began
 };
 
 // A track name being edited in its strip (the text and cursor live in TimelineState; UiMain builds this).

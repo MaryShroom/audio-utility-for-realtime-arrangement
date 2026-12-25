@@ -739,6 +739,19 @@ void TimelineWidget::update(
         if (rb.w > 0.0f && pointInRect(rb, m.x, m.y)) s.removeRequest = true;
     }
 
+    // M / S in a track header: one undo step each.
+    const auto toggleMix = [&](MixerTrack& tr, SetTrackMixCommand::Kind kind) {
+        const bool solo = kind == SetTrackMixCommand::Kind::Solo;
+        const float was = (solo ? tr.isSolo() : tr.isMuted()) ? 1.0f : 0.0f;
+        if (undo != nullptr) {
+            undo->execute(std::make_unique<SetTrackMixCommand>(tr, kind, was, 1.0f - was));
+        } else if (solo) {
+            tr.setSolo(was == 0.0f);
+        } else {
+            tr.setMute(was == 0.0f);
+        }
+    };
+
     // What did the click land on?
     if (m.leftPressed) {
         if (mixer != nullptr && pointInRect(g.heads, m.x, m.y)) {
@@ -776,12 +789,12 @@ void TimelineWidget::update(
                 if (tr.collapsed) continue;   // no buttons on a folded header
 
                 if (pointInRect(headButtonRect(g.heads.x, top, laneHeight(mixer, i), 1), m.x, m.y)) {
-                    tr.setMute(!tr.isMuted());
+                    toggleMix(tr, SetTrackMixCommand::Kind::Mute);
                     onButton = true;
                     break;
                 }
                 if (pointInRect(headButtonRect(g.heads.x, top, laneHeight(mixer, i), 2), m.x, m.y)) {
-                    tr.setSolo(!tr.isSolo());
+                    toggleMix(tr, SetTrackMixCommand::Kind::Solo);
                     onButton = true;
                     break;
                 }

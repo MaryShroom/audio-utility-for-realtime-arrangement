@@ -807,6 +807,27 @@ void MixerWidget::update(
     state.prevLeftDown = mouse.leftDown;
 
     if (!mouse.leftDown || mouse.leftReleased) {
+        if (state.drag == MixerState::Drag::TrackFader || state.drag == MixerState::Drag::TrackPan) {
+            // The drag is over: if it moved the value, that is one undo step.
+            const bool isPan = state.drag == MixerState::Drag::TrackPan;
+            const std::size_t nTracks = std::min(mixer.trackCount(), kMaxSnapshotTracks);
+            const std::size_t strip = state.activeTrack;
+            bool valid = false;
+            float now = 0.0f;
+            if (strip < nTracks) {
+                const auto& tr = mixer.trackAt(strip);
+                valid = !tr.isRemoved();
+                now = isPan ? tr.getPan() : tr.getGain();
+            } else if (strip - nTracks < std::min(mixer.returnBusCount(), kMaxSnapshotBuses)) {
+                const ReturnBus& bus = mixer.returnBusAt(strip - nTracks);
+                valid = true;
+                now = isPan ? bus.getPan() : bus.getGain();
+            }
+            if (valid && std::fabs(now - state.dragFrom) > 1e-4f) {
+                state.edit = MixerState::Edit{true, isPan ? MixerState::Edit::Pan : MixerState::Edit::Gain, strip,
+                                              state.dragFrom, now};
+            }
+        }
         state.drag = MixerState::Drag::None;
     }
 
@@ -920,7 +941,9 @@ void MixerWidget::update(
                 ).w > 0.0f;
                 const RectPx busFader{rawX + kStripW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
                 if (controlHit(busMute)) {
+                    const float was = bus.isMuted() ? 1.0f : 0.0f;
                     bus.setMute(!bus.isMuted());
+                    state.edit = MixerState::Edit{true, MixerState::Edit::Mute, i, was, 1.0f - was};
                     return;
                 }
                 if (busPanVisible && controlHit(busPan)) {
@@ -928,11 +951,13 @@ void MixerWidget::update(
                     state.activeTrack = i;
                     state.dragStartY = mouse.y;
                     state.dragStartVal = bus.getPan();
+                    state.dragFrom = bus.getPan();
                     return;
                 }
                 if (hasFader && controlHit(busFader)) {
                     state.drag = MixerState::Drag::TrackFader;
                     state.activeTrack = i;
+                    state.dragFrom = bus.getGain();
                     bus.setGain(1.0f - sanitize01((mouse.y - busFader.y) / busFader.h));
                     return;
                 }
@@ -952,11 +977,15 @@ void MixerWidget::update(
             const RectPx faderRect{rawX + kStripW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
 
             if (controlHit(muteRect)) {
+                const float was = tr.isMuted() ? 1.0f : 0.0f;
                 tr.setMute(!tr.isMuted());
+                state.edit = MixerState::Edit{true, MixerState::Edit::Mute, i, was, 1.0f - was};
                 return;
             }
             if (controlHit(soloRect)) {
+                const float was = tr.isSolo() ? 1.0f : 0.0f;
                 tr.setSolo(!tr.isSolo());
+                state.edit = MixerState::Edit{true, MixerState::Edit::Solo, i, was, 1.0f - was};
                 return;
             }
             if (panVisible && controlHit(panRect)) {
@@ -964,11 +993,13 @@ void MixerWidget::update(
                 state.activeTrack = i;
                 state.dragStartY = mouse.y;
                 state.dragStartVal = tr.getPan();
+                state.dragFrom = tr.getPan();
                 return;
             }
             if (hasFader && controlHit(faderRect)) {
                 state.drag = MixerState::Drag::TrackFader;
                 state.activeTrack = i;
+                state.dragFrom = tr.getGain();
                 const float norm = 1.0f - sanitize01((mouse.y - faderRect.y) / faderRect.h);
                 tr.setGain(norm);
                 return;

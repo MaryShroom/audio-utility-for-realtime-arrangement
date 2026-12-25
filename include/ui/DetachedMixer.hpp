@@ -29,6 +29,13 @@ public:
     // Once per frame, before the main window draws: faders, pans, M / S, scrolling.
     // inputBlocked: a menu is open, so the window sees no mouse.
     void update(float dtSec, Mixer& mixer, AudioEngine& engine, bool inputBlocked = false) noexcept;
+    // A finished fader / pan drag or M / S click in this window, once (see MixerState::Edit).
+    bool takeEdit(MixerState::Edit& out) noexcept {
+        if (!state_.edit.ready) return false;
+        out = state_.edit;
+        state_.edit.ready = false;
+        return true;
+    }
     // A right-click on a strip, once: the track and the SCREEN position of the click.
     bool takeMenuRequest(int& track, int& screenX, int& screenY) noexcept;
     // Once per frame, after the main window's frame was swapped.

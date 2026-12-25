@@ -254,6 +254,41 @@ private:
     std::size_t after_;
 };
 
+// A return bus's volume, pan or mute (one finished drag or click). The mixer must outlive the command.
+class SetBusMixCommand final : public Command {
+public:
+    enum class Kind { Volume, Pan, Mute };
+
+    SetBusMixCommand(ReturnBus& bus, Kind kind, float before, float after)
+        : bus_(&bus), kind_(kind), before_(before), after_(after) {}
+
+    [[nodiscard]] std::string label() const override {
+        switch (kind_) {
+            case Kind::Volume: return "Bus Volume";
+            case Kind::Pan: return "Bus Pan";
+            case Kind::Mute: return "Mute Bus";
+        }
+        return "Bus";
+    }
+    void execute() override { apply(after_); }
+    void undo() override { apply(before_); }
+
+private:
+    void apply(float v) noexcept {
+        if (!bus_) return;
+        switch (kind_) {
+            case Kind::Volume: bus_->setGain(v); break;
+            case Kind::Pan: bus_->setPan(v); break;
+            case Kind::Mute: bus_->setMute(v != 0.0f); break;
+        }
+    }
+
+    ReturnBus* bus_;
+    Kind kind_;
+    float before_;
+    float after_;
+};
+
 // Renames a return bus (an empty name = back to "Bus N"). The mixer must outlive the command.
 class RenameReturnBusCommand final : public Command {
 public:
