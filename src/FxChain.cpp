@@ -140,6 +140,14 @@ void FxChain::copyFrom(const FxChain& other) {
     }
 }
 
+void FxChain::reset() noexcept {
+    busy_.store(true, std::memory_order_seq_cst);   // same handshake as process(): remove() waits for us
+    for (auto& s : slots_) {
+        if (AudioEffect* e = s.live.load(std::memory_order_seq_cst)) e->reset();
+    }
+    busy_.store(false, std::memory_order_seq_cst);
+}
+
 void FxChain::process(std::span<float> left, std::span<float> right) noexcept {
     busy_.store(true, std::memory_order_seq_cst);
     for (auto& s : slots_) {

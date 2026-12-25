@@ -136,6 +136,7 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
     if (!ctx->transport->isPlaying()) {
         if (ctx->wasPlaying) {
             ctx->mixer->silenceMidiTracks();
+            ctx->mixer->resetEffects();   // no old echoes at the next play
             ctx->wasPlaying = false;
         }
         return;
@@ -2587,9 +2588,7 @@ int main(int argc, char** argv) {
         mouse.scrubbingTimeline = (timelineState.drag == aura::ui::TimelineState::Drag::Ruler);
 
         const float decayFactor = std::pow(0.02f, dtSec);
-        for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
-            mixer.trackAt(i).meter.decay(decayFactor);
-        }
+        mixer.decayMeters(decayFactor);   // tracks and return buses
 
         aura::ui::UiSnapshot snap{};
         populateSnapshot(snap, engine, mixer);

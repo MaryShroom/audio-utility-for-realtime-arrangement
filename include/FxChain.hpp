@@ -66,6 +66,8 @@ public:
 
     // Audio thread. No allocation, no lock.
     void process(std::span<float> left, std::span<float> right) noexcept;
+    // Audio thread (or with the audio stopped). Clears every effect's tail (delay lines, filter memory).
+    void reset() noexcept;
 
 private:
     struct Slot {

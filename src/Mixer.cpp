@@ -202,6 +202,22 @@ MixerTrack& Mixer::attachTrack(std::unique_ptr<MixerTrack> track) {
     return *tracks_[index];
 }
 
+void Mixer::resetEffects() noexcept {
+    const std::size_t count = trackCount_.load(std::memory_order_acquire);
+    for (std::size_t ti = 0; ti < count; ++ti) {
+        if (tracks_[ti]) tracks_[ti]->fx.reset();
+    }
+    for (auto& bus : returnBuses_) bus.fx.reset();
+}
+
+void Mixer::decayMeters(float factor) noexcept {
+    const std::size_t count = trackCount_.load(std::memory_order_acquire);
+    for (std::size_t ti = 0; ti < count; ++ti) {
+        if (tracks_[ti]) tracks_[ti]->meter.decay(factor);
+    }
+    for (auto& bus : returnBuses_) bus.meter.decay(factor);
+}
+
 void Mixer::silenceMidiTracks() noexcept {
     const std::size_t count = trackCount_.load(std::memory_order_acquire);
     for (std::size_t ti = 0; ti < count; ++ti) {

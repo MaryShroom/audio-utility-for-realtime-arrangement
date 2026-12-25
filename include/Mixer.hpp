@@ -223,6 +223,11 @@ public:
 
     // Audio thread. Cuts the voices of every MIDI track: call it when playback stops.
     void silenceMidiTracks() noexcept;
+    // Audio thread. Clears the tails of all effects (a delay's echoes): call it when playback stops, so
+    // the next play does not start with the old echoes.
+    void resetEffects() noexcept;
+    // UI thread, once a frame. Lets the level bars of the tracks and the return buses fall.
+    void decayMeters(float factor) noexcept;
 
     // Optional per-block MIDI, Transport, and steady-clock context for hosted CLAP plugins.
     void setBlockContext(
