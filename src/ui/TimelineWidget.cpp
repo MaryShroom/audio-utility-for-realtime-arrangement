@@ -329,8 +329,10 @@ void drawMidiNotes(
     int highest = 0;
     for (const MidiNote& n : pattern->notes()) {
         if (n.durationBeats <= 0.0 || n.startBeat + n.durationBeats <= from || n.startBeat >= to) continue;
-        lowest = std::min(lowest, static_cast<int>(n.pitch));
-        highest = std::max(highest, static_cast<int>(n.pitch));
+        const int p = static_cast<int>(n.pitch) + inst.transpose;
+        if (p < 0 || p > 127) continue;   // playback leaves it out too
+        lowest = std::min(lowest, p);
+        highest = std::max(highest, p);
     }
     if (lowest > highest) return;   // nothing to show
 
@@ -347,6 +349,8 @@ void drawMidiNotes(
 
     for (const MidiNote& n : pattern->notes()) {
         if (n.durationBeats <= 0.0) continue;
+        const int p = static_cast<int>(n.pitch) + inst.transpose;
+        if (p < 0 || p > 127) continue;
         const double s = std::max(n.startBeat, from);
         const double e = std::min(n.startBeat + n.durationBeats, to);
         if (e <= s) continue;
@@ -355,7 +359,7 @@ void drawMidiNotes(
         const float w = std::max(1.0f, static_cast<float>(e - s) * beatPx - 1.0f);
         if (x + w < drawIn.x || x > drawIn.x + drawIn.w) continue;   // off screen
 
-        const float y = bottom - static_cast<float>(static_cast<int>(n.pitch) - lowest + 1) * rowH;
+        const float y = bottom - static_cast<float>(p - lowest + 1) * rowH;
         paint.fill(RectPx{x, y, w, std::max(1.0f, rowH - (rowH > 2.0f ? 1.0f : 0.0f))}, drawIn,
                    theme::kShade);
     }

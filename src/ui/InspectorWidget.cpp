@@ -117,6 +117,11 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
                 y += 4.0f;
                 g.btnA = RectPx{x, y, std::min(w, 90.0f), kBtnH};
             } else {
+                const float stepW = 22.0f;   // the [-] and [+] buttons
+                g.transDown = RectPx{boxX, y, stepW, kBoxH};
+                g.transValue = RectPx{boxX + stepW + 2.0f, y, std::max(0.0f, boxW - 2.0f * stepW - 4.0f), kBoxH};
+                g.transUp = RectPx{boxX + boxW - stepW, y, stepW, kBoxH};
+                y += kBoxH + 8.0f;
                 const float half = std::max(0.0f, (w - 4.0f) * 0.5f);
                 g.btnA = RectPx{x, y, half, kBtnH};
                 g.btnB = RectPx{x + half + 4.0f, y, half, kBtnH};
@@ -346,6 +351,10 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
 
     if (mouse.leftDoubleClicked) {
         if (at(g.name)) { beginEdit(s, InspectorState::Name); return; }
+        if (at(g.transValue) && v.hasClip && v.clipMidi) {   // transpose back to 0
+            if (v.clipTranspose != 0) { s.transposeReady = true; s.transposeReset = true; }
+            return;
+        }
         if (at(g.clipGain) && v.hasClip && !v.clipMidi) {   // the clip's gain back to 0 dB, one undo step
             s.clipGainReady = true;
             s.newClipGain = 1.0f;
@@ -439,6 +448,12 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
 
     if (!v.hasClip) return;
     if (v.clipMidi) {
+        // [-] / [+]: one semitone, or an octave with Shift held
+        if (at(g.transDown) || at(g.transUp)) {
+            s.transposeReady = true;
+            s.transposeDelta = (at(g.transUp) ? 1 : -1) * (mouse.shiftHeld ? 12 : 1);
+            return;
+        }
         if (at(g.btnA) && v.uses > 1) s.uniqueReady = true;
         else if (at(g.btnB)) s.duplicateReady = true;
     } else {
@@ -566,6 +581,13 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
             words.text(v.clipName.c_str(), g.clipName.x, g.clipName.y, RectPx{g.clipName.x, g.clipName.y, g.clipName.w, g.clipName.h}, theme::kInk);
             words.text(v.clipInfo.c_str(), g.clipInfo.x, g.clipInfo.y, RectPx{g.clipInfo.x, g.clipInfo.y, g.clipInfo.w, g.clipInfo.h}, theme::kSoft);
             if (v.clipMidi) {
+                label(g.transValue, "Transpose");
+                button(g.transDown, "-", false, v.clipTranspose > -kMaxTranspose);
+                button(g.transUp, "+", false, v.clipTranspose < kMaxTranspose);
+                paint.outline(g.transValue, body, theme::kInk);
+                char shown[16];
+                std::snprintf(shown, sizeof shown, "%+d st", v.clipTranspose);
+                words.centred(shown, g.transValue, body, theme::kInk);
                 button(g.btnA, "Make unique", false, v.uses > 1);
                 button(g.btnB, "Duplicate", false, true);
             } else {

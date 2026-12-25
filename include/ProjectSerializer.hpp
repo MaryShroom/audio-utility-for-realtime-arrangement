@@ -58,6 +58,7 @@ struct ProjectMidiInstance {
     double startBeat{0.0};
     double lengthBeats{4.0};
     double offsetBeats{0.0};
+    int transpose{0};   // semitones
 };
 
 struct ProjectTrack {

@@ -149,7 +149,7 @@ ProjectSession captureProject(const Mixer& mixer, const MidiPatternStore& patter
                     it = patternIndex.emplace(in.patternId, out.patterns.size()).first;
                     out.patterns.push_back(std::move(pat));
                 }
-                pt.midiInstances.push_back(ProjectMidiInstance{it->second, in.startBeat, in.lengthBeats, in.offsetBeats});
+                pt.midiInstances.push_back(ProjectMidiInstance{it->second, in.startBeat, in.lengthBeats, in.offsetBeats, in.transpose});
             }
         }
 
@@ -280,7 +280,7 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
                 std::vector<MidiClipInstance> instances;
                 for (const ProjectMidiInstance& pi : pt.midiInstances) {
                     if (pi.pattern >= patternIds.size() || patternIds[pi.pattern] == kNoPattern) { ++droppedClips; continue; }
-                    instances.push_back(MidiClipInstance{patternIds[pi.pattern], pi.startBeat, pi.lengthBeats, pi.offsetBeats});
+                    instances.push_back(MidiClipInstance{patternIds[pi.pattern], pi.startBeat, pi.lengthBeats, pi.offsetBeats, pi.transpose});
                 }
                 mt.midi->setInstances(std::move(instances));
             }

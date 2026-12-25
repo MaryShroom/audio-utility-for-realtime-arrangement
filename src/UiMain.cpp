@@ -1468,6 +1468,7 @@ int main(int argc, char** argv) {
                         iv.clip = sc;
                         iv.clipMidi = true;
                         iv.clipName = patternStore.name(pid);
+                        iv.clipTranspose = inst[static_cast<std::size_t>(sc)].transpose;
                         for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
                             const MixerTrack& o = mixer.trackAt(i);
                             if (o.isRemoved() || !o.isMidi()) continue;
@@ -1581,6 +1582,20 @@ int main(int argc, char** argv) {
                         undoStack.execute(std::make_unique<SetTrackClipsCommand>(*t.track, std::move(before), std::move(now), "Clip Gain"));
                     }
                 }
+                // MIDI clip transpose: [-] / [+] / double-click to reset. One undo step per click; the clip
+                // (not its pattern) is changed, so clips that share a pattern can be transposed apart.
+                if (is.transposeReady && t.isMidi() && iv.hasClip && iv.clipMidi &&
+                    static_cast<std::size_t>(iv.clip) < t.midi->instances().size()) {
+                    std::vector<MidiClipInstance> before = t.midi->instances();
+                    std::vector<MidiClipInstance> after = before;
+                    MidiClipInstance& c = after[static_cast<std::size_t>(iv.clip)];
+                    c.transpose = is.transposeReset ? 0
+                        : std::clamp(c.transpose + is.transposeDelta, -kMaxTranspose, kMaxTranspose);
+                    if (c.transpose != before[static_cast<std::size_t>(iv.clip)].transpose) {
+                        undoStack.execute(std::make_unique<SetMidiInstancesCommand>(
+                            *t.midi, std::move(before), std::move(after), "Transpose Clip"));
+                    }
+                }
                 if (is.fieldReady && !t.isMidi() && iv.hasClip && !iv.clipMidi) {
                     // A typed number: start, length, fade in or fade out, in seconds. Each edit is one undo step.
                     const double sr = std::max(1.0, static_cast<double>(engine.sampleRate()));
@@ -1619,6 +1634,8 @@ int main(int argc, char** argv) {
             is.sendLevelReady = is.sendEditReady = is.addSendReady = is.addBusReady = is.clipGainReady = false;
             is.renameReady = is.colourReady = is.fieldReady = false;
             is.uniqueReady = is.duplicateReady = false;
+            is.transposeReady = is.transposeReset = false;
+            is.transposeDelta = 0;
         }
 
         // Clip editing keys go to whatever is under the mouse: the timeline, or the piano roll.

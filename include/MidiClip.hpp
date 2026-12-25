@@ -56,11 +56,14 @@ private:
 // [offsetBeats, offsetBeats + lengthBeats) starting at timeline beat startBeat. Notes that run
 // past the end are cut off at the end. Like AudioClip, an instance lives in its track's list, so
 // it does not store a track.
+inline constexpr int kMaxTranspose = 48;
+
 struct MidiClipInstance {
     std::uint32_t patternId{0};   // which pattern; 0 until patterns are kept in a list
     double startBeat{0.0};        // timeline beat where the clip begins
     double lengthBeats{4.0};      // how long the clip is on the timeline
     double offsetBeats{0.0};      // pattern beat that plays at startBeat (trimming the clip's start)
+    int transpose{0};             // semitones added to every note when this clip plays (-kMaxTranspose..kMaxTranspose)
 
     [[nodiscard]] double endBeat() const noexcept { return startBeat + lengthBeats; }
 };
@@ -225,7 +228,10 @@ private:
             const std::uint8_t safeVel = (note.velocity == 0)
             ? 1u
             : static_cast<std::uint8_t>(std::min<std::uint8_t>(note.velocity, 127u));
-            const std::uint8_t safePitch = static_cast<std::uint8_t>(note.pitch & 0x7Fu);
+            // A note moved out of 0..127 by the clip's transpose is left out, not folded back in.
+            const int shifted = static_cast<int>(note.pitch & 0x7Fu) + std::clamp(instance.transpose, -kMaxTranspose, kMaxTranspose);
+            if (shifted < 0 || shifted > 127) continue;
+            const std::uint8_t safePitch = static_cast<std::uint8_t>(shifted);
             const std::uint8_t safeCh = static_cast<std::uint8_t>(note.channel & 0x0Fu);
 
             const std::size_t onFrame  = toFrame(noteOnBeat);

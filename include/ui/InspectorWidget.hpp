@@ -49,6 +49,7 @@ struct InspectorView {
     int uses{0};                   // MIDI: how many clips play this pattern
     std::array<double, 4> seconds{};   // audio: start, length, fade in, fade out
     float clipGain{1.0f};              // audio: the clip's volume multiplier (1 = as recorded)
+    int clipTranspose{0};              // MIDI: semitones added to the clip's notes
 };
 
 // What the inspector remembers between frames, and what it asks UiMain to do (the *Ready flags
@@ -103,6 +104,9 @@ struct InspectorState {
     std::uint8_t newColour{0};
     bool uniqueReady{false};
     bool duplicateReady{false};
+    bool transposeReady{false};   // MIDI clip: `transposeDelta` semitones to add, or back to 0 when `transposeReset`
+    int transposeDelta{0};
+    bool transposeReset{false};
     bool fieldReady{false};     // a number was typed: `fieldIndex` is Start..FadeOut, `fieldSeconds` its value
     int fieldIndex{0};
     double fieldSeconds{0.0};
@@ -126,6 +130,7 @@ public:
     static constexpr float kWheelPx = 36.0f;
     static constexpr std::size_t kMaxNameBytes = 31;
     static constexpr std::size_t kMaxNumberBytes = 10;
+    static constexpr int kMaxTranspose = 48;   // semitones either way (same as the engine's limit)
     static constexpr float kPanSnap = 0.03f;   // a pan this close to the middle snaps to it
 
     // Where everything sits for a body rectangle. `audioClip` decides where the buttons go.
@@ -154,6 +159,7 @@ public:
         std::array<RectPx, 9> swatch{};
         RectPx clipGain{};                 // audio clip: the gain slider
         std::array<RectPx, 4> field{};     // start, length, fade in, fade out
+        RectPx transDown{}, transValue{}, transUp{};   // MIDI clip: [-] [+3 st] [+]
         RectPx btnA{}, btnB{};             // MIDI: Make unique, Duplicate. Audio: Duplicate (btnA)
     };
     // A rectangle of a section that is folded (or missing) is empty: nothing hits it.

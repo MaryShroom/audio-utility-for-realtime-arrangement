@@ -225,6 +225,7 @@ JsonValue serializeMidiInstances(const std::vector<ProjectMidiInstance>& instanc
         obj.emplace("startBeat", JsonValue(in.startBeat));
         obj.emplace("lengthBeats", JsonValue(in.lengthBeats));
         obj.emplace("offsetBeats", JsonValue(in.offsetBeats));
+        if (in.transpose != 0) obj.emplace("transpose", JsonValue(in.transpose));   // optional: older files have none
         arr.emplace_back(std::move(obj));
     }
     return JsonValue(std::move(arr));
@@ -476,6 +477,7 @@ ProjectLoadResult loadProjectFromFile(
                     in.startBeat = clampBeats(getNumberField(iVal, "startBeat").value_or(0.0));
                     in.lengthBeats = clampBeats(getNumberField(iVal, "lengthBeats").value_or(4.0));
                     in.offsetBeats = clampBeats(getNumberField(iVal, "offsetBeats").value_or(0.0));
+                    in.transpose = std::clamp(getIntField(iVal, "transpose").value_or(0), -48, 48);
                     track.midiInstances.push_back(in);
                 }
             }
