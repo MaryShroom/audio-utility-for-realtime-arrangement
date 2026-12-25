@@ -209,7 +209,8 @@
   - [ ] Inspector: clip pitch / transpose (audio needs a pitch shifter; a MIDI clip could shift its notes)
   - [ ] Inspector: FX chain of the track (needs effect slots per track; built-in effects first, CLAP from the PLUGINS tab later)
   - [ ] Inspector: track Input / Output (input needs recording; output needs routing to a bus)
-  - [ ] Undo for volume, pan, mute and solo: built for the inspector (a drag or a double-click reset is one step; not yet tried). Now also built, not yet tried: the mixer strips (docked and in their own window, tracks and return buses: fader and pan drags, M / S clicks) and the M / S buttons in the timeline's track headers, one step each (a drag that ends where it began adds none). Not undoable yet: the master fader
+  - [ ] Undo for volume, pan, mute and solo: built for the inspector (a drag or a double-click reset is one step; not yet tried). Mixer strips (fader and pan drags, M / S clicks) tried and working. Still built, not yet tried: return buses, the detached mixer window, and the M / S buttons in the timeline's track headers, one step each (a drag that ends where it began adds none). Not undoable yet: the master fader
+  - [ ] Mixer M / S buttons use the same inverted look as the track header buttons when on (dark fill, light letter), so they show in the blueprint theme. Built, not yet tried
   - [ ] Resample files with a non-project sample rate instead of refusing them
   - [ ] Load WAVs off the UI thread (a big file freezes the UI while it loads)
   - [ ] Free loaded clip data that no clip uses any more (kept until exit now) 

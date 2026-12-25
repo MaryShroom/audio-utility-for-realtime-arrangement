@@ -314,7 +314,9 @@ void drawClippedToggle(
     const RectPx box = clipRectToBox(r, clip);
     if (box.w <= 0.0f || box.h <= 0.0f) return;
 
-    const ColorRgb fill = active ? theme::kGrid : theme::kPaper;
+    // Same look as the M / S buttons in the track headers: inverted when on.
+    const ColorRgb fill = active ? theme::kInk : theme::kPaper;
+    const ColorRgb textCol = active ? theme::kPaper : theme::kInk;
     addRectPxSafe(batch, box, vw, vh, fill.r, fill.g, fill.b, 1);
     emitRectOutlinePx(batch, box, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
 
@@ -334,9 +336,9 @@ void drawClippedToggle(
             top + font.ascent(),
             vw,
             vh,
-            theme::kInk.r,
-            theme::kInk.g,
-            theme::kInk.b,
+            textCol.r,
+            textCol.g,
+            textCol.b,
             scratch,
             &textClip
         );
