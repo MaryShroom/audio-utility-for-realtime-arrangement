@@ -69,6 +69,7 @@ struct ProjectTrack {
     bool isMidi{false};          // format 2
     std::uint8_t colour{0};      // format 2: palette index, 0 = none
     bool collapsed{false};       // timeline lane folded (an optional field: older files have none)
+    float laneHeight{0.0f};      // timeline lane height, 0 = default (an optional field)
     std::vector<ProjectMidiInstance> midiInstances;   // format 2, MIDI tracks only
     std::vector<ProjectAudioClip> clips;
     std::vector<AutomationLane> automationLanes;

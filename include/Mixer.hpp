@@ -130,6 +130,7 @@ struct MixerTrack {
     std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
     std::uint8_t colour{0};   // palette index for the UI (0 = none). UI thread only.
     bool collapsed{false};    // timeline lane folded to a thin strip. UI thread only.
+    float laneHeight{0.0f};   // timeline lane height in pixels, 0 = the default. UI thread only.
 
     explicit MixerTrack(std::string name = "Track")
         : track(std::make_unique<AudioTrack>(std::move(name))) {}

@@ -130,8 +130,8 @@
   - [x] Add `+ Track` button and menu (Add audio track, Add MIDI track, Remove selected, Duplicate, Rename, Colour); right-click on a track name opens the same menu
     - [x] `- Track` button beside `+ Track` (empty track goes at once, one with clips asks first in a menu under the button; no flash of the main menu). `+ Track` opens as its own window when menus are set to own window
     - [x] Per-track fold arrow: lane folds to a 26 px strip (clips draw as plain bars), saved as `collapsed` in the project; lane heights go through `laneHeight` / `laneOffset` / `laneAt` in `TimelineWidget.cpp`. Checked in the app
-    - [ ] Collapse all / Expand all
-    - [ ] Drag a lane's bottom edge to resize a track (the lane helpers are ready for per-track heights)
+    - [ ] Collapse all / Expand all: in the track menu (right-click a track name, or "+ Track") and in the region menu (right-click the ruler or empty lane space). Built, not yet tried. A view setting, no undo (like the fold arrow)
+    - [ ] Drag the bottom edge of a track name box to resize its lane (50 to 300 px, up-down cursor on the edge, double-click = default height; folded lanes keep their height for later). Saved as `laneHeight` in the project (optional, old files open at the default). Built, not yet tried. Not yet: resize all tracks at once, a lane height for the piano roll / automation
   - [x] Horizontal zoom slider above `+ Track` (log scale, double-click resets; keyboard and wheel zoom work too)
 - [ ] **Loop region**
   - [x] Drag in the ruler or on empty lane space to select a range; right-click there: Add loop / Loop on / Remove loop / Clear selection; LOOP button; drag the loop ends in the ruler

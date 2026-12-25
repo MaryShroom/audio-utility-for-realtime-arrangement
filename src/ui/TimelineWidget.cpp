@@ -98,8 +98,11 @@ struct Geo {
 
 // Lane heights. A collapsed track is a thin strip; all lane maths goes through these four.
 float laneHeight(const Mixer* mixer, std::size_t i) noexcept {
-    return (mixer != nullptr && i < mixer->trackCount() && mixer->trackAt(i).collapsed)
-        ? TimelineWidget::kCollapsedH : TimelineWidget::kLaneH;
+    if (mixer == nullptr || i >= mixer->trackCount()) return TimelineWidget::kLaneH;
+    const MixerTrack& t = mixer->trackAt(i);
+    if (t.collapsed) return TimelineWidget::kCollapsedH;
+    if (!(t.laneHeight > 0.0f)) return TimelineWidget::kLaneH;   // 0 = default (also catches NaN)
+    return std::clamp(t.laneHeight, TimelineWidget::kMinLaneH, TimelineWidget::kMaxLaneH);
 }
 // Top of lane i, from the top of the first lane.
 float laneOffset(const Mixer* mixer, std::size_t i) noexcept {
@@ -428,8 +431,8 @@ ColorRgb trackHeaderColour(const Mixer& mixer, std::size_t track) noexcept {
     const std::uint8_t col = mixer.trackAt(track).colour;
     return (col > 0 && col < kTrackColourCount) ? kTrackColours[col] : theme::kGrid;
 }
-RectPx headButtonRect(float heads_x, float laneTop, int which) noexcept {
-    const float rowY = laneTop + TimelineWidget::kLaneH - kBtnS - 8.0f;
+RectPx headButtonRect(float heads_x, float laneTop, float laneH, int which) noexcept {
+    const float rowY = laneTop + laneH - kBtnS - 8.0f;
     const float x = heads_x + kHeadPadLeftC + static_cast<float>(which) * (kBtnS + kBtnGap);
     return RectPx{x, rowY, kBtnS, kBtnS};
 }
@@ -750,6 +753,20 @@ void TimelineWidget::update(
                 auto& tr = mixer->trackAt(i);
                 if (tr.isRemoved()) continue;
 
+                // The bottom edge of the header: drag to change the lane height, double-click for the default.
+                if (!tr.collapsed && std::fabs(m.y - (top + laneHeight(mixer, i))) <= TimelineWidget::kLaneGrabPx) {
+                    if (m.leftDoubleClicked) {
+                        tr.laneHeight = 0.0f;
+                    } else {
+                        s.drag = Drag::LaneResize;
+                        s.resizeTrack = static_cast<int>(i);
+                        s.resizeStartY = m.y;
+                        s.resizeStartH = laneHeight(mixer, i);
+                    }
+                    onButton = true;
+                    break;
+                }
+
                 // The fold arrow: collapse or expand this track's lane.
                 if (pointInRect(foldArrowRect(g.heads.x, top), m.x, m.y)) {
                     tr.collapsed = !tr.collapsed;
@@ -758,12 +775,12 @@ void TimelineWidget::update(
                 }
                 if (tr.collapsed) continue;   // no buttons on a folded header
 
-                if (pointInRect(headButtonRect(g.heads.x, top, 1), m.x, m.y)) {
+                if (pointInRect(headButtonRect(g.heads.x, top, laneHeight(mixer, i), 1), m.x, m.y)) {
                     tr.setMute(!tr.isMuted());
                     onButton = true;
                     break;
                 }
-                if (pointInRect(headButtonRect(g.heads.x, top, 2), m.x, m.y)) {
+                if (pointInRect(headButtonRect(g.heads.x, top, laneHeight(mixer, i), 2), m.x, m.y)) {
                     tr.setSolo(!tr.isSolo());
                     onButton = true;
                     break;
@@ -1191,7 +1208,31 @@ void TimelineWidget::update(
             s.hasSel = false;
         }
     }
+    // Dragging a lane's bottom edge: the new height follows the mouse (a view setting: no undo, like folding).
+    if (s.drag == Drag::LaneResize) {
+        const std::size_t rt = static_cast<std::size_t>(std::max(s.resizeTrack, 0));
+        if (!m.leftDown || mixer == nullptr || s.resizeTrack < 0 || rt >= mixer->trackCount() ||
+            mixer->trackAt(rt).isRemoved() || mixer->trackAt(rt).collapsed) {
+            s.drag = Drag::None;
+            s.resizeTrack = -1;
+        } else {
+            mixer->trackAt(rt).laneHeight = std::clamp(s.resizeStartH + (m.y - s.resizeStartY),
+                                                       TimelineWidget::kMinLaneH, TimelineWidget::kMaxLaneH);
+        }
+    }
     if (!m.leftDown) s.drag = Drag::None;
+
+    // The up-down cursor: while dragging a lane edge, or over one.
+    s.laneResizeCursor = s.drag == Drag::LaneResize;
+    if (!s.laneResizeCursor && mixer != nullptr && s.drag == Drag::None && pointInRect(g.heads, m.x, m.y)) {
+        const std::size_t n = std::min(trackCount, mixer->trackCount());
+        for (std::size_t i = 0; i < n && !s.laneResizeCursor; ++i) {
+            const MixerTrack& tr = mixer->trackAt(i);
+            const float top = g.heads.y + laneOffset(mixer, i) - std::clamp(s.scrollY, 0.0f, g.maxScrollY);
+            s.laneResizeCursor = !tr.isRemoved() && !tr.collapsed &&
+                                 std::fabs(m.y - (top + laneHeight(mixer, i))) <= TimelineWidget::kLaneGrabPx;
+        }
+    }
 
     // Which audio clip is under the mouse (the fade handles show on it).
     if (s.drag == Drag::None) {
@@ -1862,9 +1903,9 @@ void TimelineWidget::render(
                 if (mixer->trackAt(i).collapsed) continue;   // a folded header: name and arrow only
 
                 // Bottom row: [rec] [M] [S] + stacked L/R meter.
-                const RectPx recRect  = headButtonRect(g.heads.x, top, 0);
-                const RectPx muteRect = headButtonRect(g.heads.x, top, 1);
-                const RectPx soloRect = headButtonRect(g.heads.x, top, 2);
+                const RectPx recRect  = headButtonRect(g.heads.x, top, laneH, 0);
+                const RectPx muteRect = headButtonRect(g.heads.x, top, laneH, 1);
+                const RectPx soloRect = headButtonRect(g.heads.x, top, laneH, 2);
                 const float rowY = recRect.y;
                 float bx = recRect.x;
                 drawRecordDot(paint, icons, recRect, g.heads);

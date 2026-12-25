@@ -31,6 +31,9 @@ public:
     static constexpr float kLanesTop = kTitleH + kMarkerH + kRulerH + kLoopH;   // where the lanes start
     static constexpr float kLaneH = 54.0f;       // height of one track
     static constexpr float kCollapsedH = 26.0f;  // height of a collapsed track: name and fold arrow only
+    static constexpr float kMinLaneH = 50.0f;    // a lane dragged smaller than this stops (the header's buttons need the room)
+    static constexpr float kMaxLaneH = 300.0f;
+    static constexpr float kLaneGrabPx = 3.0f;   // grab zone each side of a lane's bottom edge, in the names column
     static constexpr float kHeadW = 156.0f;      // width of the track names column
     static constexpr float kBeatPx = 20.0f;      // width of one beat at the default zoom
     static constexpr float kMinBeatPx = 4.0f;    // zoomed all the way out

@@ -13,7 +13,7 @@ namespace aura::ui {
     // Things the timeline remembers between frames. main.cpp owns one of these.
     struct TimelineState {
         enum class Drag : std::uint8_t { None, Ruler, VScroll, HScroll, ClipMove, ClipTrimStart, ClipTrimEnd, FadeIn, FadeOut,
-                          Region, LoopStart, LoopEnd };
+                          Region, LoopStart, LoopEnd, LaneResize };
 
         float pxPerBeat{20.0f};   // horizontal zoom: width of one beat in pixels
         float scrollX{0.0f};      // pixels scrolled to the right
@@ -22,6 +22,12 @@ namespace aura::ui {
         float targetScrollY{0.0f};// where scrollY is gliding to
         Drag drag{Drag::None};    // what the mouse is currently dragging
         float grabOffset{0.0f};   // where on the scrollbar handle the mouse grabbed it
+
+        // Dragging the bottom edge of a track header to change its lane height (Drag::LaneResize).
+        int resizeTrack{-1};
+        float resizeStartY{0.0f};
+        float resizeStartH{0.0f};
+        bool laneResizeCursor{false};   // the mouse is on such an edge (or dragging it): UiMain shows the up-down cursor
 
         // Selected clip (-1 = none). The index is into the track's clip list.
         int selTrack{-1};

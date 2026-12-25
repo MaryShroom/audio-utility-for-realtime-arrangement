@@ -301,7 +301,7 @@ int main(int argc, char** argv) {
     // clips on it (it replaces the main list in the same place).
     bool trackMenuConfirm = false;
     // Item ids of the track menu. "Colour" opens a submenu; what it returns is below.
-    enum TrackMenuItemId : int { kAddAudio = 0, kAddMidi, kDuplicate, kRename, kColour, kRemove };
+    enum TrackMenuItemId : int { kAddAudio = 0, kAddMidi, kDuplicate, kRename, kColour, kRemove, kCollapseAll, kExpandAll };
     constexpr int kColourBase = 100;     // the colour submenu returns kColourBase + the colour number
     constexpr int kRemoveConfirm = 200;  // "Remove track" in the question
     constexpr int kRemoveCancel = 201;
@@ -319,7 +319,8 @@ int main(int argc, char** argv) {
     bool trackMenuFromMixer = false;   // the menu was opened on a mixer strip: Rename edits the name there
     bool trackMenuInOs = false;        // trackMenuState is shown by osPopup, not drawn in the main window
     bool rollWindowPressed = false;    // a mouse button went down in the roll window last frame
-    constexpr int kAddLoop = 300, kLoopToggle = 301, kRemoveLoop = 302, kClearSel = 303;
+    constexpr int kAddLoop = 300, kLoopToggle = 301, kRemoveLoop = 302, kClearSel = 303,
+                  kRegionCollapseAll = 304, kRegionExpandAll = 305;
 
 
     aura::ui::SnapshotBridge bridge;
@@ -943,6 +944,16 @@ int main(int argc, char** argv) {
             selTrackHasClips = t.isMidi() ? !t.midi->instances().empty() : !t.track->clips().empty();
         }
 
+        // Collapse / expand all: for the two menus that offer it.
+        bool anyTrackOpen = false, anyTrackFolded = false;
+        for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
+            if (mixer.trackAt(i).isRemoved()) continue;
+            (mixer.trackAt(i).collapsed ? anyTrackFolded : anyTrackOpen) = true;
+        }
+        const auto setAllCollapsed = [&](bool fold) {
+            for (std::size_t i = 0; i < mixer.trackCount(); ++i) mixer.trackAt(i).collapsed = fold;
+        };
+
         // The items of one list of the menu.
         using MenuItemArray = std::array<aura::ui::PopupMenuItem, aura::ui::PopupMenu::kMaxItems>;
         if (!haveSelTrack) trackMenuConfirm = false;
@@ -975,7 +986,9 @@ int main(int argc, char** argv) {
             menuItems[1] = {"Loop on", ts.hasLoop, ts.hasLoop && ts.loopOn, false, {}, false, kLoopToggle};
             menuItems[2] = {"Remove loop", ts.hasLoop, false, false, {}, false, kRemoveLoop};
             menuItems[3] = {"Clear selection", ts.hasSel, false, false, {}, true, kClearSel};
-            menuCount = 4;
+            menuItems[4] = {"Collapse all tracks", anyTrackOpen, false, false, {}, true, kRegionCollapseAll};
+            menuItems[5] = {"Expand all tracks", anyTrackFolded, false, false, {}, false, kRegionExpandAll};
+            menuCount = 6;
         } else if (trackMenuConfirm) {
             fillConfirmItems();
         } else {
@@ -986,7 +999,9 @@ int main(int argc, char** argv) {
             menuItems[kColour] = {"Colour", haveSelTrack};
             menuItems[kColour].children = colourItems;
             menuItems[kRemove] = {"Remove track", haveSelTrack, false, false, {}, true};
-            menuCount = 6;
+            menuItems[kCollapseAll] = {"Collapse all tracks", anyTrackOpen, false, false, {}, true};
+            menuItems[kExpandAll] = {"Expand all tracks", anyTrackFolded};
+            menuCount = 8;
         }
         std::span<const aura::ui::PopupMenuItem> trackMenuItems(menuItems.data(), menuCount);
         const bool trackMenuWasOpen = trackMenuState.open;
@@ -1094,6 +1109,8 @@ int main(int argc, char** argv) {
             else if (trackChoice == kLoopToggle && ts.hasLoop) ts.loopOn = !ts.loopOn;
             else if (trackChoice == kRemoveLoop) ts.hasLoop = ts.loopOn = false;
             else if (trackChoice == kClearSel) ts.hasSel = false;
+            else if (trackChoice == kRegionCollapseAll) setAllCollapsed(true);
+            else if (trackChoice == kRegionExpandAll) setAllCollapsed(false);
             trackChoice = -1;   // none of the track menu's business
         }
 
@@ -1120,6 +1137,10 @@ int main(int argc, char** argv) {
             } else {
                 removeNow = true;
             }
+        } else if (!trackMenuConfirm && trackChoice == kCollapseAll) {
+            setAllCollapsed(true);
+        } else if (!trackMenuConfirm && trackChoice == kExpandAll) {
+            setAllCollapsed(false);
         } else if (trackChoice == kRename && haveSelTrack) {
             timelineState.renameRequest = timelineState.selTrack;
             timelineState.renameInMixer = trackMenuFromMixer;   // the box goes where the menu came from
@@ -2543,7 +2564,8 @@ int main(int argc, char** argv) {
 
         const int desiredCursorMode =
             floatCursor != 0 ? floatCursor :
-            (panelState.resizing || overVertHandle) ? 1 :
+            (panelState.resizing || overVertHandle ||
+             (timelineState.laneResizeCursor && !trackMenuState.open && !settingsState.open)) ? 1 :
             ((leftPanelState.resizing || rightPanelState.resizing || overHorizHandle ||
               (timelineState.trimCursor && !trackMenuState.open && !settingsState.open)) ? 2 : 0);
 

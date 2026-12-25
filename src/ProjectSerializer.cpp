@@ -279,6 +279,7 @@ JsonValue serializeTracks(const std::vector<ProjectTrack>& tracks) {
         obj.emplace("kind", JsonValue(std::string(tr.isMidi ? "midi" : "audio")));
         obj.emplace("colour", JsonValue(static_cast<int>(tr.colour)));
         if (tr.collapsed) obj.emplace("collapsed", JsonValue(true));
+        if (tr.laneHeight > 0.0f) obj.emplace("laneHeight", JsonValue(static_cast<double>(tr.laneHeight)));
         obj.emplace("clips", serializeClips(tr.clips));
         if (tr.isMidi) obj.emplace("midiInstances", serializeMidiInstances(tr.midiInstances));
         obj.emplace("automationLanes", serializeAutomationLanes(tr.automationLanes));
@@ -465,6 +466,7 @@ ProjectLoadResult loadProjectFromFile(
             if (const auto kind = getStringField(trVal, "kind")) track.isMidi = (*kind == "midi");
             if (const auto col = getIntField(trVal, "colour")) track.colour = static_cast<std::uint8_t>(std::clamp(*col, 0, 255));
             if (const auto fold = getBoolField(trVal, "collapsed")) track.collapsed = *fold;
+            if (const auto lh = getNumberField(trVal, "laneHeight")) track.laneHeight = std::isfinite(*lh) ? static_cast<float>(std::clamp(*lh, 0.0, 1000.0)) : 0.0f;
 
             if (const JsonValue* instArr = getField(trVal, "midiInstances"); instArr && instArr->isArray()) {
                 for (const JsonValue& iVal : *instArr->asArray()) {
