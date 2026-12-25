@@ -140,6 +140,13 @@ void FxChain::copyFrom(const FxChain& other) {
     }
 }
 
+bool FxChain::active() const noexcept {
+    for (const auto& s : slots_) {
+        if (s.live.load(std::memory_order_acquire) != nullptr) return true;
+    }
+    return false;
+}
+
 void FxChain::reset() noexcept {
     busy_.store(true, std::memory_order_seq_cst);   // same handshake as process(): remove() waits for us
     for (auto& s : slots_) {

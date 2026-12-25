@@ -210,6 +210,18 @@ void Mixer::resetEffects() noexcept {
     for (auto& bus : returnBuses_) bus.fx.reset();
 }
 
+bool Mixer::hasEffects() const noexcept {
+    const std::size_t count = trackCount_.load(std::memory_order_acquire);
+    for (std::size_t ti = 0; ti < count; ++ti) {
+        if (tracks_[ti] && tracks_[ti]->fx.active()) return true;
+    }
+    const std::size_t buses = std::min(returnBusesInUse_.load(std::memory_order_acquire), returnBuses_.size());
+    for (std::size_t bi = 0; bi < buses; ++bi) {
+        if (returnBuses_[bi].fx.active()) return true;
+    }
+    return false;
+}
+
 void Mixer::decayMeters(float factor) noexcept {
     const std::size_t count = trackCount_.load(std::memory_order_acquire);
     for (std::size_t ti = 0; ti < count; ++ti) {
@@ -265,7 +277,8 @@ void Mixer::renderMaster(
     std::size_t startFrame,
     std::size_t numFrames,
     std::span<float> masterLeft,
-    std::span<float> masterRight
+    std::span<float> masterRight,
+    bool tailOnly
 ) noexcept {
     const std::size_t framesToRender = std::min({
         numFrames,
@@ -313,7 +326,7 @@ void Mixer::renderMaster(
 
         // A MIDI track's synth runs every block, even when silent, so it keeps track of the
         // playhead and cuts its voices when the track is muted.
-        const bool midiPlays = mTrack->isMidi() && midiPatterns_ != nullptr && midiTransport_ != nullptr;
+        const bool midiPlays = !tailOnly && mTrack->isMidi() && midiPatterns_ != nullptr && midiTransport_ != nullptr;
         if (midiPlays) {
             mTrack->midi->renderBlock(
                 *midiPatterns_, *midiTransport_, startFrame, framesToRender, audible,
@@ -323,7 +336,7 @@ void Mixer::renderMaster(
         if (!audible) continue;
 
         ClapPluginInstance* trackPlugin = mTrack->getClapPlugin();
-        const bool hasActivePlugin = canRunClapPlugin(trackPlugin);
+        const bool hasActivePlugin = !tailOnly && canRunClapPlugin(trackPlugin);
         if (!mTrack->track && !hasActivePlugin) continue;
 
         const float gain = mTrack->getGain();
@@ -347,7 +360,7 @@ void Mixer::renderMaster(
         std::span<float> trackL(scratchLeft_.data(), framesToRender);
         std::span<float> trackR(scratchRight_.data(), framesToRender);
 
-        if (mTrack->track) {
+        if (mTrack->track && !tailOnly) {
             mTrack->track->renderStereo(startFrame, framesToRender, trackL, trackR);
         }
 
@@ -448,7 +461,7 @@ void Mixer::renderMaster(
         }
 
         ClapPluginInstance* busPlugin = bus.getClapPlugin();
-        if (canRunClapPlugin(busPlugin)) {
+        if (!tailOnly && canRunClapPlugin(busPlugin)) {
             (void)busPlugin->processStereo(
                 std::span<float>(bus.accumLeft.data(), busFrames),
                 std::span<float>(bus.accumRight.data(), busFrames),

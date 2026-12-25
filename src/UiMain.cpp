@@ -123,6 +123,9 @@ struct RtAudioContext {
     std::size_t scratchCap{0};
     unsigned int channels{2};
     bool wasPlaying{false};
+    std::size_t tailFrames{0};   // how long the effects keep ringing after play stops (frames)
+    std::size_t tailLeft{0};
+    bool needClean{false};       // stopped (not paused): the next play starts with empty effects
 };
 
 static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept {
@@ -136,10 +139,27 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
     if (!ctx->transport->isPlaying()) {
         if (ctx->wasPlaying) {
             ctx->mixer->silenceMidiTracks();
-            ctx->mixer->resetEffects();   // no old echoes at the next play
             ctx->wasPlaying = false;
+            ctx->tailLeft = ctx->mixer->hasEffects() ? ctx->tailFrames : 0;   // echoes and reverb ring out
+        }
+        if (ctx->transport->state() == TransportState::Stopped) ctx->needClean = true;
+        if (ctx->tailLeft > 0) {
+            // Nothing plays, but the effects keep running on silence so their tails fade out.
+            const std::size_t n = std::min({static_cast<std::size_t>(frames), ctx->scratchCap, ctx->tailLeft});
+            ctx->mixer->renderMaster(0, n, std::span<float>(ctx->scratchL, n), std::span<float>(ctx->scratchR, n), true);
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t base = i * ctx->channels;
+                interleavedSamples[base] = ctx->scratchL[i];
+                if (ctx->channels > 1) interleavedSamples[base + 1] = ctx->scratchR[i];
+            }
+            ctx->tailLeft -= n;
         }
         return;
+    }
+    if (!ctx->wasPlaying) {   // play was just pressed
+        if (ctx->needClean) ctx->mixer->resetEffects();   // after a stop the song starts clean; after a pause it goes on
+        ctx->needClean = false;
+        ctx->tailLeft = 0;
     }
     ctx->wasPlaying = true;
 
@@ -283,6 +303,7 @@ int main(int argc, char** argv) {
         .scratchCap = std::min({scratchL.size(), scratchR.size(), clickScratch.size()}),
         .channels = channels,
         .wasPlaying = false,
+        .tailFrames = static_cast<std::size_t>(engine.sampleRate()) * 5,   // 5 seconds
     };
     engine.setCallback(&rtAudioCallback, &rtAudioCtx);
 

@@ -68,6 +68,8 @@ public:
     void process(std::span<float> left, std::span<float> right) noexcept;
     // Audio thread (or with the audio stopped). Clears every effect's tail (delay lines, filter memory).
     void reset() noexcept;
+    // Audio thread. True when at least one effect is in the chain.
+    [[nodiscard]] bool active() const noexcept;
 
 private:
     struct Slot {

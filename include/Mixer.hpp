@@ -226,6 +226,8 @@ public:
     // Audio thread. Clears the tails of all effects (a delay's echoes): call it when playback stops, so
     // the next play does not start with the old echoes.
     void resetEffects() noexcept;
+    // Audio thread. True when any track or return bus has an effect (so a tail may be ringing).
+    [[nodiscard]] bool hasEffects() const noexcept;
     // UI thread, once a frame. Lets the level bars of the tracks and the return buses fall.
     void decayMeters(float factor) noexcept;
 
@@ -322,7 +324,8 @@ public:
         std::size_t startFrame,
         std::size_t numFrames,
         std::span<float> masterLeft,
-        std::span<float> masterRight
+        std::span<float> masterRight,
+        bool tailOnly = false
     ) noexcept;
 
     bool removeTrack(std::size_t index) noexcept;
