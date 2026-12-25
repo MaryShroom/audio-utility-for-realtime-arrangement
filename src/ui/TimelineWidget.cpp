@@ -299,7 +299,7 @@ void drawWaveform(
         const std::size_t tl = clip.timelineStartFrame + std::min(
             clip.lengthFrames - 1,
             static_cast<std::size_t>((x - left) * framesPerPixel));
-        peak *= clip.envelopeGainAtTimelineFrame(tl);
+        peak *= clip.envelopeGainAtTimelineFrame(tl) * clip.safeGain();   // the clip's gain too (a loud clip draws full height)
 
         const float clampedPeak = std::min(peak, 1.0f);
         const float shaped = std::pow(clampedPeak, 0.85f);

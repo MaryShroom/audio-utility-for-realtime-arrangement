@@ -54,7 +54,7 @@ struct InspectorView {
 // What the inspector remembers between frames, and what it asks UiMain to do (the *Ready flags
 // are set for one frame; UiMain clears them).
 struct InspectorState {
-    enum Field : int { None = -1, Name = 0, Start = 1, Length = 2, FadeIn = 3, FadeOut = 4 };
+    enum Field : int { None = -1, Name = 0, Start = 1, Length = 2, FadeIn = 3, FadeOut = 4, ClipGain = 5 };   // ClipGain: a dB value typed into the gain slider's place
 
     InspectorView view;
     float scrollY{0.0f};         // how far the content is scrolled up (glides to targetScrollY)

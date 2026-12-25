@@ -188,6 +188,12 @@ void InspectorWidget::beginEdit(InspectorState& s, int field) noexcept {
     } else if (field >= InspectorState::Start && field <= InspectorState::FadeOut) {
         if (!v.hasClip || v.clipMidi) return;
         s.editText = numberText(v.seconds[static_cast<std::size_t>(field - 1)]);
+    } else if (field == InspectorState::ClipGain) {
+        if (!v.hasClip || v.clipMidi) return;
+        char buf[24];
+        const float db = v.clipGain > 0.0f ? std::clamp(20.0f * std::log10(v.clipGain), kGainMinDb, kGainMaxDb) : kGainMinDb;
+        std::snprintf(buf, sizeof buf, "%.1f", db);
+        s.editText = buf;
     } else {
         return;
     }
@@ -224,7 +230,8 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
         const bool isNumber = f != InspectorState::Name;
         const bool stale = !v.hasTrack || v.track != s.editTrack ||
                            (isNumber && (!v.hasClip || v.clipMidi || v.clip != s.editClip));
-        const RectPx box = isNumber ? g.field[static_cast<std::size_t>(f - 1)] : g.name;
+        const RectPx box = f == InspectorState::ClipGain ? g.clipGain
+                         : isNumber ? g.field[static_cast<std::size_t>(f - 1)] : g.name;
         const bool inBox = pointInRect(box, mouse.x, mouse.y);
         if (stale || rawMouse.deselectPressed) {   // Esc, or the selection moved on: cancel
             s.editField = InspectorState::None;
@@ -235,6 +242,22 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
                 if (s.editText.find_first_not_of(' ') != std::string::npos && s.editText != v.trackName) {
                     s.renameReady = true;
                     s.renameText = s.editText;
+                }
+            } else if (f == InspectorState::ClipGain) {
+                // dB: "-6", "+3.5", "0 dB". At or below the slider's lowest value = silence.
+                char* end = nullptr;
+                const double db = std::strtod(s.editText.c_str(), &end);
+                if (end != s.editText.c_str() && !std::isnan(db)) {   // "-inf" is fine: silence
+                    const float gain = db <= kGainMinDb ? 0.0f
+                        : std::pow(10.0f, static_cast<float>(std::min(db, static_cast<double>(kGainMaxDb))) / 20.0f);
+                    s.clipGainReady = true;
+                    s.newClipGain = gain;
+                    if (gain != v.clipGain) {   // one undo step, like the double-click reset
+                        s.commitReady = true;
+                        s.commitKind = 4;
+                        s.commitFrom = v.clipGain;
+                        s.commitTo = gain;
+                    }
                 }
             } else {
                 char* end = nullptr;
@@ -314,6 +337,12 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
         if (at(g.clipHead)) { s.folded[SecClip] = !s.folded[SecClip]; return; }
     }
     if (!v.hasTrack) return;
+
+    // Right-click (or Ctrl+click) on the clip's gain slider: type the value in dB.
+    if ((mouse.rightPressed || (mouse.leftPressed && mouse.ctrlHeld)) && at(g.clipGain) && v.hasClip && !v.clipMidi) {
+        beginEdit(s, InspectorState::ClipGain);
+        return;
+    }
 
     if (mouse.leftDoubleClicked) {
         if (at(g.name)) { beginEdit(s, InspectorState::Name); return; }
@@ -541,13 +570,19 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 button(g.btnB, "Duplicate", false, true);
             } else {
                 label(g.clipGain, "Gain");
-                paint.outline(g.clipGain, body, theme::kInk);
-                const float gp = gainToPos(v.clipGain);
-                paint.fill(RectPx{g.clipGain.x + 1.0f, g.clipGain.y + 1.0f, (g.clipGain.w - 2.0f) * gp, g.clipGain.h - 2.0f},
-                           body, theme::kGrid);
-                const float zeroX = g.clipGain.x + 1.0f + (g.clipGain.w - 2.0f) * gainToPos(1.0f);
-                paint.vLine(std::floor(zeroX), g.clipGain.y + 1.0f, g.clipGain.h - 2.0f, body, theme::kSoft);   // 0 dB mark
-                words.centred(gainText(v.clipGain).c_str(), g.clipGain, body, theme::kInk);
+                if (s.editField == InspectorState::ClipGain) {   // typing a value in dB
+                    textBox(g.clipGain, s.editText, true, true);
+                    words.text("dB", g.clipGain.x + g.clipGain.w - 16.0f, g.clipGain.y + (g.clipGain.h - lineH) * 0.5f,
+                               g.clipGain, theme::kSoft);
+                } else {
+                    paint.outline(g.clipGain, body, theme::kInk);
+                    const float gp = gainToPos(v.clipGain);
+                    paint.fill(RectPx{g.clipGain.x + 1.0f, g.clipGain.y + 1.0f, (g.clipGain.w - 2.0f) * gp, g.clipGain.h - 2.0f},
+                               body, theme::kGrid);
+                    const float zeroX = g.clipGain.x + 1.0f + (g.clipGain.w - 2.0f) * gainToPos(1.0f);
+                    paint.vLine(std::floor(zeroX), g.clipGain.y + 1.0f, g.clipGain.h - 2.0f, body, theme::kSoft);   // 0 dB mark
+                    words.centred(gainText(v.clipGain).c_str(), g.clipGain, body, theme::kInk);
+                }
                 static const char* const kNames[4] = {"Start", "Length", "Fade in", "Fade out"};
                 for (int i = 0; i < 4; ++i) {
                     const RectPx f = g.field[static_cast<std::size_t>(i)];

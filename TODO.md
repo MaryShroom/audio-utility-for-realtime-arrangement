@@ -204,8 +204,8 @@
   - [ ] Return bus strips in the mixer, after the track strips (a double line between them): name, meters, fader, pan, mute (no solo, dark band under the name). Double-click the name to rename it (one undo step; empty or blank keeps the old name). Names are saved in the project (`"name"` in `returnBuses`, old files open as "Bus N") and shown on the inspector's Bus buttons. Built, not yet tried (also in the detached mixer window)
   - [ ] Return bus plugin UI (effect slots) so sends have something to do. Bus fader / pan / mute changes are not undoable yet (same as the track faders)
   - [ ] Inspector: clip gain for audio clips. Built, not yet tried: a Gain slider in CLIP (dB, silence to +12 dB, snaps to 0 dB, double-click = 0 dB; one undo step per drag), `AudioClip::gain` applied by the audio thread (and the offline render), saved in the project as an optional `gain` (a file without it plays at 1). Duplicate and split keep it
-  - [ ] Draw the clip's waveform scaled by its gain on the timeline (it still shows the file as recorded)
-  - [ ] Clip gain: type a dB value into a box (the slider is the only way now)
+  - [ ] The timeline draws a clip's waveform scaled by its gain (a clip louder than full scale draws full height). Built, not yet tried
+  - [ ] Clip gain: right-click (or Ctrl+click) the Gain slider and type a dB value, Enter to apply (one undo step, Esc cancels, below -60 or `-inf` = silence, above +12 = +12). Built, not yet tried
   - [ ] Inspector: clip pitch / transpose (audio needs a pitch shifter; a MIDI clip could shift its notes)
   - [ ] Inspector: FX chain of the track (needs effect slots per track; built-in effects first, CLAP from the PLUGINS tab later)
   - [ ] Inspector: track Input / Output (input needs recording; output needs routing to a bus)
