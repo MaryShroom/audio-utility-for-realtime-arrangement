@@ -201,7 +201,8 @@
   - [ ] Inspector SENDS (between TRACK and CLIP, foldable): the send slots of the selected track (4 to start, "+ Send" adds more, up to 16), each with an on / off button, a Bus button (cycles through the buses in use), Pre / Post fader and a level slider (double-click = 0). Every change is one undo step. Built, not yet tried. A return bus has no strip or plugin UI yet, so a send into a bus with no plugin only adds the track again
   - [ ] More return buses: 4 to start, "+ Bus" in the SENDS section adds one, up to 16 (built, not yet tried; one undo step; the project file keeps the bus and slot counts, a send to a bus the file lacks opens switched off). More than 16 would need a bigger array (FL Studio users may want it)
   - [ ] Remove a return bus / a send slot (needs care: sends point at buses by number, and a bus can hold a plugin)
-  - [ ] Return bus names / a UI for return buses (gain, pan, mute, plugin) so sends have somewhere to go
+  - [ ] Return bus strips in the mixer, after the track strips (a double line between them): name, meters, fader, pan, mute (no solo, dark band under the name). Double-click the name to rename it (one undo step; empty or blank keeps the old name). Names are saved in the project (`"name"` in `returnBuses`, old files open as "Bus N") and shown on the inspector's Bus buttons. Built, not yet tried (also in the detached mixer window)
+  - [ ] Return bus plugin UI (effect slots) so sends have something to do. Bus fader / pan / mute changes are not undoable yet (same as the track faders)
   - [ ] Inspector: clip gain for audio clips. Built, not yet tried: a Gain slider in CLIP (dB, silence to +12 dB, snaps to 0 dB, double-click = 0 dB; one undo step per drag), `AudioClip::gain` applied by the audio thread (and the offline render), saved in the project as an optional `gain` (a file without it plays at 1). Duplicate and split keep it
   - [ ] Draw the clip's waveform scaled by its gain on the timeline (it still shows the file as recorded)
   - [ ] Clip gain: type a dB value into a box (the slider is the only way now)
@@ -257,7 +258,7 @@
   - [ ] Open: double-click a `.aura` file in the browser FILES tab. Asks once (same double-click again) when there are unsaved changes. A bad file, a missing WAV or a WAV of another sample rate leaves the current project untouched.
   - [ ] Save As (`Ctrl+Shift+S`, a name box in the window) and Open (`Ctrl+O`, a list of the `.aura` files in the project folder and the browser folder, newest first). Built, not yet tried. Asks before replacing an existing file (Enter again). Opening with unsaved changes asks once, like the browser double-click.
   - [ ] Unsaved changes: `*` in the window title, and closing the window the first time only warns (close again within 6 seconds to quit). Built, not yet tried.
-  - [ ] Open a project from the command line (`aura my.aura`) and from the file manager (double-click) via `packaging/install-file-association.sh`. Built, not yet tried.
+  - [x] Open a project from the command line (`aura my.aura`) and from the file manager (double-click) via `packaging/install-file-association.sh`. Tried on Ubuntu and CachyOS (some file managers pass a `file://` address, now handled).
   - [ ] Open recent, reopen the last project on start
   - [ ] Open with a missing WAV: offer to skip that clip instead of refusing the whole project
   - [ ] The pattern store only grows: opening several projects in one run fills the 256 slots (free unused patterns)

@@ -164,7 +164,7 @@ ProjectSession captureProject(const Mixer& mixer, const MidiPatternStore& patter
 
     for (std::size_t b = 0; b < mixer.returnBusCount(); ++b) {
         const ReturnBus& bus = mixer.returnBusAt(b);
-        out.returnBuses.push_back(ProjectReturnBus{bus.getGain(), bus.getPan(), bus.isMuted()});
+        out.returnBuses.push_back(ProjectReturnBus{bus.getGain(), bus.getPan(), bus.isMuted(), mixer.busCustomName(b)});
     }
 
     if (skipped != nullptr) *skipped = skippedCount;
@@ -290,6 +290,7 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
             bus.setGain(inFile ? session.returnBuses[b].gain : 1.0f);
             bus.setPan(inFile ? session.returnBuses[b].pan : 0.0f);
             bus.setMute(inFile ? session.returnBuses[b].mute : false);
+            mixer.setBusName(b, inFile ? session.returnBuses[b].name : std::string());
         }
 
         transport.stop();

@@ -254,6 +254,23 @@ private:
     std::size_t after_;
 };
 
+// Renames a return bus (an empty name = back to "Bus N"). The mixer must outlive the command.
+class RenameReturnBusCommand final : public Command {
+public:
+    RenameReturnBusCommand(Mixer& mixer, std::size_t bus, std::string before, std::string after)
+        : mixer_(&mixer), bus_(bus), before_(std::move(before)), after_(std::move(after)) {}
+
+    [[nodiscard]] std::string label() const override { return "Rename Bus"; }
+    void execute() override { if (mixer_ && bus_ < kMaxReturnBuses) mixer_->setBusName(bus_, after_); }
+    void undo() override { if (mixer_ && bus_ < kMaxReturnBuses) mixer_->setBusName(bus_, before_); }
+
+private:
+    Mixer* mixer_;
+    std::size_t bus_;
+    std::string before_;
+    std::string after_;
+};
+
 // Deletes a pattern from the CLIPS list (it is only hidden: see MidiPatternStore::setRemoved).
 // The store must outlive the command.
 class RemovePatternCommand final : public Command {

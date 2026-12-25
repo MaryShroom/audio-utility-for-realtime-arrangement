@@ -148,6 +148,7 @@ JsonValue serializeReturnBuses(const std::vector<ProjectReturnBus>& buses) {
         obj.emplace("gain", JsonValue(static_cast<double>(std::max(0.0f, bus.gain))));
         obj.emplace("pan", JsonValue(static_cast<double>(std::clamp(bus.pan, -1.0f, 1.0f))));
         obj.emplace("mute", JsonValue(bus.mute));
+        if (!bus.name.empty()) obj.emplace("name", JsonValue(bus.name));   // old files have none
         arr.emplace_back(std::move(obj));
     }
     return JsonValue(std::move(arr));
@@ -617,6 +618,7 @@ ProjectLoadResult loadProjectFromFile(
                 bus.pan = std::clamp(static_cast<float>(*p), -1.0f, 1.0f);
             }
             if (const auto m = getBoolField(bVal, "mute")) bus.mute = *m;
+            if (const auto n = getStringField(bVal, "name")) bus.name = *n;
             out.returnBuses.push_back(bus);
         }
     }

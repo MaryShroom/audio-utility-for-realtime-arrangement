@@ -39,6 +39,7 @@ struct InspectorView {
     std::array<Send, 16> sends{};
     int sendSlots{4};
     int buses{4};
+    char busName[16][32]{};   // the return buses' names ("Bus 1" when not renamed)
 
     bool hasClip{false};
     int clip{-1};

@@ -10,6 +10,7 @@
 namespace aura::ui {
 
 inline constexpr std::size_t kMaxSnapshotTracks = 32;
+inline constexpr std::size_t kMaxSnapshotBuses = 16;   // kMaxReturnBuses
 
 struct TrackSnapshot {
     float peakLeft{0.0f};
@@ -20,6 +21,7 @@ struct TrackSnapshot {
     bool muted{false};
     bool solo{false};
     std::uint8_t colour{0};   // palette index, see TrackColours.hpp (0 = none)
+    bool isBus{false};        // a return bus strip: no solo, drawn with a dark band
     char name[32]{};
 };
 
@@ -39,6 +41,8 @@ struct UiSnapshot {
     float masterGain{1.0f};
     std::size_t trackCount{0};
     std::array<TrackSnapshot, kMaxSnapshotTracks> tracks{};
+    std::size_t busCount{0};   // the return buses in use; their strips come after the tracks
+    std::array<TrackSnapshot, kMaxSnapshotBuses> buses{};
 };
 
 inline void copyTrackName(TrackSnapshot& dst, const char* src) noexcept {

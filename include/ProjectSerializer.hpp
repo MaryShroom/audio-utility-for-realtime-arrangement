@@ -24,6 +24,7 @@ struct ProjectReturnBus {
     float gain{1.0f};
     float pan{0.0f};
     bool mute{false};
+    std::string name;   // empty = not named ("Bus N")
 };
 
 struct ProjectTransportData {

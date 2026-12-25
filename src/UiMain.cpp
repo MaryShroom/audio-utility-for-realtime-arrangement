@@ -85,6 +85,22 @@ void populateSnapshot(
             dstTrack.name[0] = '\0';
         }
     }
+
+    const std::size_t busCount = std::min(mixer.returnBusCount(), aura::ui::kMaxSnapshotBuses);
+    snap.busCount = busCount;
+    for (std::size_t b = 0; b < busCount; ++b) {
+        const ReturnBus& src = mixer.returnBusAt(b);
+        aura::ui::TrackSnapshot& dst = snap.buses[b];
+        dst.isBus = true;
+        dst.peakLeft = src.peakLeft();
+        dst.peakRight = src.peakRight();
+        dst.gain = src.getGain();
+        dst.pan = src.getPan();
+        dst.muted = src.isMuted();
+        dst.solo = false;
+        dst.colour = 0;
+        aura::ui::copyTrackName(dst, mixer.busName(b).c_str());
+    }
 }
 
 // Returns an empty clip instead of throwing, so a missing file does not end the program.
@@ -405,6 +421,9 @@ int main(int argc, char** argv) {
     aura::ui::InspectorState inspectorState;
     static_assert(aura::ui::InspectorWidget::kSends == kMaxSendsPerTrack && aura::ui::InspectorWidget::kBuses == static_cast<int>(kMaxReturnBuses));
     bool inspectorTyping = false;   // one of its boxes has the keyboard (text input is on)
+    // A mixer strip name being edited: strip numbers past the last track are return buses. The number of
+    // tracks when the edit started: a track added or removed meanwhile would shift the strips, so it ends the edit.
+    std::size_t renameStartTracks = 0;
     aura::ui::ToastState toastState;   // app-wide messages (bottom right)
     {
         std::error_code ec;
@@ -1410,6 +1429,9 @@ int main(int argc, char** argv) {
                 iv.solo = t.isSolo();
                 iv.sendSlots = static_cast<int>(std::min(t.sendSlots, kMaxSendsPerTrack));
                 iv.buses = static_cast<int>(mixer.returnBusCount());
+                for (std::size_t b = 0; b < mixer.returnBusCount() && b < 16; ++b) {
+                    std::snprintf(iv.busName[b], sizeof iv.busName[b], "%s", mixer.busName(b).c_str());
+                }
                 for (std::size_t k = 0; k < iv.sends.size(); ++k) {
                     const SendSettings cur = SendSettings::of(t.sendAt(k));
                     iv.sends[k] = {cur.enabled, static_cast<int>(cur.bus), cur.level, cur.preFader};
@@ -1715,7 +1737,15 @@ int main(int argc, char** argv) {
         // Start, type into, and finish a track rename.
         {
             const auto endRename = [&](bool keep) {
-                if (keep && timelineState.renameTrack >= 0 &&
+                if (keep && timelineState.renameTrack >= 0 && timelineState.renameInMixer &&
+                    static_cast<std::size_t>(timelineState.renameTrack) >= mixer.trackCount()) {
+                    const std::size_t bus = static_cast<std::size_t>(timelineState.renameTrack) - mixer.trackCount();
+                    const bool blank = timelineState.renameText.find_first_not_of(' ') == std::string::npos;
+                    if (bus < mixer.returnBusCount() && !blank && timelineState.renameText != mixer.busName(bus)) {
+                        undoStack.execute(std::make_unique<RenameReturnBusCommand>(
+                            mixer, bus, mixer.busCustomName(bus), timelineState.renameText));
+                    }
+                } else if (keep && timelineState.renameTrack >= 0 &&
                     static_cast<std::size_t>(timelineState.renameTrack) < mixer.trackCount()) {
                     MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(timelineState.renameTrack));
                     const bool blank = timelineState.renameText.find_first_not_of(' ') == std::string::npos;
@@ -1734,9 +1764,13 @@ int main(int argc, char** argv) {
             if (timelineState.renameRequest >= 0) {
                 const auto ti = static_cast<std::size_t>(timelineState.renameRequest);
                 if (timelineState.renameTrack >= 0) endRename(true);
-                if (ti < mixer.trackCount() && !mixer.trackAt(ti).isRemoved()) {
+                const bool isBusStrip = timelineState.renameInMixer && ti >= mixer.trackCount() &&
+                                        ti - mixer.trackCount() < mixer.returnBusCount();
+                if (isBusStrip || (ti < mixer.trackCount() && !mixer.trackAt(ti).isRemoved())) {
                     timelineState.renameTrack = timelineState.renameRequest;
-                    timelineState.renameText = mixer.trackAt(ti).track->name();
+                    renameStartTracks = mixer.trackCount();
+                    timelineState.renameText = isBusStrip ? mixer.busName(ti - mixer.trackCount())
+                                                          : mixer.trackAt(ti).track->name();
                     aura::ui::textedit::selectAll(timelineState.renameText, timelineState.renameCursor,
                                                   timelineState.renameAnchor);   // typing replaces the old name
                     timelineState.renameDragging = false;
@@ -1745,8 +1779,12 @@ int main(int argc, char** argv) {
                 }
                 timelineState.renameRequest = -1;
             } else if (timelineState.renameTrack >= 0) {
-                const bool gone = static_cast<std::size_t>(timelineState.renameTrack) >= mixer.trackCount() ||
-                                  mixer.trackAt(static_cast<std::size_t>(timelineState.renameTrack)).isRemoved();
+                const std::size_t rt = static_cast<std::size_t>(timelineState.renameTrack);
+                const bool onBus = timelineState.renameInMixer && rt >= mixer.trackCount();
+                const bool gone = onBus
+                    ? (mixer.trackCount() != renameStartTracks || rt - mixer.trackCount() >= mixer.returnBusCount())
+                    : (mixer.trackCount() != renameStartTracks && timelineState.renameInMixer) ||
+                      rt >= mixer.trackCount() || mixer.trackAt(rt).isRemoved();
                 if (gone) {
                     endRename(false);
                 } else if (rawMouse.deselectPressed) {          // Esc: cancel

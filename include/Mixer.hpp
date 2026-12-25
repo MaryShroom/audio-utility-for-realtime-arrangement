@@ -24,6 +24,7 @@ static constexpr std::size_t kMaxSendsPerTrack = 16;
 static constexpr std::size_t kDefaultSendSlots = 4;
 static constexpr std::size_t kMaxReturnBuses = 16;
 static constexpr std::size_t kDefaultReturnBuses = 4;
+static constexpr std::size_t kMaxBusNameBytes = 31;   // fits a mixer strip's name box (UiSnapshot name[32])
 static constexpr std::size_t kMaxTracks = 32;
 
 struct SendSlot {
@@ -276,6 +277,23 @@ public:
         return returnBuses_.at(index);
     }
 
+    // The names of the return buses. UI thread only (the audio thread never reads them).
+    // Empty = not named: busName() then gives "Bus N".
+    [[nodiscard]] const std::string& busCustomName(std::size_t index) const { return busNames_.at(index); }
+    [[nodiscard]] std::string busName(std::size_t index) const {
+        const std::string& custom = busNames_.at(index);
+        return custom.empty() ? "Bus " + std::to_string(index + 1) : custom;
+    }
+    // At most kMaxBusNameBytes bytes (cut on a character boundary).
+    void setBusName(std::size_t index, std::string name) {
+        if (name.size() > kMaxBusNameBytes) {
+            std::size_t cut = kMaxBusNameBytes;
+            while (cut > 0 && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80) --cut;
+            name.resize(cut);
+        }
+        busNames_.at(index) = std::move(name);
+    }
+
     void resetAllPeaks() noexcept {
         masterMeter_.reset();
         for (auto& bus : returnBuses_) {
@@ -312,6 +330,7 @@ private:
     const Transport* midiTransport_{nullptr};
 
     std::array<ReturnBus, kMaxReturnBuses> returnBuses_{};
+    std::array<std::string, kMaxReturnBuses> busNames_{};
     std::atomic<std::size_t> returnBusesInUse_{kDefaultReturnBuses};
 
     std::span<const MidiEvent> blockMidiEvents_{};

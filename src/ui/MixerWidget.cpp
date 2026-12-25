@@ -498,7 +498,8 @@ void drawClippedStrip(
 
     // The track's colour, as a band under the name (grey when it has none).
     {
-        const ColorRgb c = (tr.colour > 0 && tr.colour < kTrackColourCount) ? kTrackColours[tr.colour] : theme::kGrid;
+        const ColorRgb c = tr.isBus ? theme::kInk
+                           : (tr.colour > 0 && tr.colour < kTrackColourCount) ? kTrackColours[tr.colour] : theme::kGrid;
         if (const RectPx band = clipRectToBox(RectPx{stripRect.x + 1.0f, stripRect.y + 21.0f, stripRect.w - 1.0f, 5.0f}, tracksClip);
             band.w > 0.0f && band.h > 0.0f) {
             addRectPxSafe(batch, band, vw, vh, c.r, c.g, c.b, 1);
@@ -559,17 +560,19 @@ void drawClippedStrip(
         vh,
         scratch
     );
-    drawClippedToggle(
-        batch,
-        font,
-        "S",
-        RectPx{stripRect.x + 41.0f, ctrlBottom - 19.0f, 18.0f, 18.0f},
-        tracksClip,
-        tr.solo,
-        vw,
-        vh,
-        scratch
-    );
+    if (!tr.isBus) {   // a return bus has no solo
+        drawClippedToggle(
+            batch,
+            font,
+            "S",
+            RectPx{stripRect.x + 41.0f, ctrlBottom - 19.0f, 18.0f, 18.0f},
+            tracksClip,
+            tr.solo,
+            vw,
+            vh,
+            scratch
+        );
+    }
 
     const float sepX = stripRect.x + stripRect.w;
     if (const RectPx sepRect = clipRectToBox(RectPx{sepX, stripRect.y, 1.0f, stripRect.h}, tracksClip);
@@ -641,6 +644,11 @@ void MixerWidget::render(
     if (viewportW <= 0 || viewportH <= 0 || bounds.w <= 0.0f || bounds.h <= 0.0f) return;
 
     const std::size_t visibleTracks = std::min(snapshot.trackCount, kMaxSnapshotTracks);
+    // The track strips, then the return bus strips (strip i >= visibleTracks is bus i - visibleTracks).
+    const std::size_t stripCount = visibleTracks + std::min(snapshot.busCount, kMaxSnapshotBuses);
+    const auto stripSnapshot = [&](std::size_t i) -> const TrackSnapshot& {
+        return i < visibleTracks ? snapshot.tracks[i] : snapshot.buses[i - visibleTracks];
+    };
 
     drawClippedRegion(
         batch,
@@ -658,7 +666,7 @@ void MixerWidget::render(
             const MixerScrollLayout scroll = computeMixerScrollLayout(
                 bounds,
                 tracksW,
-                visibleTracks,
+                stripCount,
                 scrollPx
             );
             const float clampedScroll = std::clamp(scrollPx, 0.0f, scroll.maxScrollPx);
@@ -673,7 +681,7 @@ void MixerWidget::render(
                 drawBoxFill(clippedBatch, tracksBox, viewportW, viewportH, theme::kPaper);
 
                 const float rightEdge = bounds.x + tracksW;
-                for (std::size_t i = 0; i < visibleTracks; ++i) {
+                for (std::size_t i = 0; i < stripCount; ++i) {
                     const float rawX = bounds.x + static_cast<float>(i) * kStripW - clampedScroll;
                     if (rawX + kStripW <= bounds.x) continue;
                     if (rawX >= rightEdge) break;
@@ -682,7 +690,7 @@ void MixerWidget::render(
                     drawClippedStrip(
                         clippedBatch,
                         font,
-                        snapshot.tracks[i],
+                        stripSnapshot(i),
                         stripRect,
                         tracksBox,
                         stripBottomLimit,
@@ -726,13 +734,15 @@ void MixerWidget::render(
             if (tracksW > 1.0f && stripH > 0.0f) {
                 const RectPx tracksBox{bounds.x, bounds.y, tracksW, stripH};
                 const float rightEdge = bounds.x + tracksW;
-                for (std::size_t i = 0; i < visibleTracks; ++i) {
+                for (std::size_t i = 0; i < stripCount; ++i) {
                     const float rawX = bounds.x + static_cast<float>(i) * kStripW - clampedScroll;
                     if (rawX + kStripW <= bounds.x) continue;
                     if (rawX >= rightEdge) break;
 
-                    const float sepX = rawX + kStripW;
-                    if (const RectPx sepRect = clipRectToBox(RectPx{sepX, bounds.y, 1.0f, stripH}, tracksBox);
+                    // A double line between the last track and the first return bus.
+                    const bool lastTrack = (i + 1 == visibleTracks) && stripCount > visibleTracks;
+                    const float sepX = rawX + kStripW - (lastTrack ? 1.0f : 0.0f);
+                    if (const RectPx sepRect = clipRectToBox(RectPx{sepX, bounds.y, lastTrack ? 3.0f : 1.0f, stripH}, tracksBox);
                         sepRect.w > 0.0f && sepRect.h > 0.0f) {
                         addRectPxSafe(
                             clippedBatch,
@@ -806,11 +816,13 @@ void MixerWidget::update(
     }
 
     const std::size_t visibleTracks = std::min(mixer.trackCount(), kMaxSnapshotTracks);
+    // Strips: the tracks, then the return buses (strip i >= visibleTracks is bus i - visibleTracks).
+    const std::size_t stripCount = visibleTracks + std::min(mixer.returnBusCount(), kMaxSnapshotBuses);
     const float masterW = std::min(kMasterW, std::max(0.0f, bounds.w));
     const float gapW = (bounds.w > masterW + kPad) ? kPad : 0.0f;
     const float tracksW = std::max(0.0f, bounds.w - masterW - gapW);
 
-    MixerScrollLayout scroll = computeMixerScrollLayout(bounds, tracksW, visibleTracks, state.scrollPx);
+    MixerScrollLayout scroll = computeMixerScrollLayout(bounds, tracksW, stripCount, state.scrollPx);
     state.scrollPx = std::clamp(state.scrollPx, 0.0f, scroll.maxScrollPx);
 
     state.targetScrollPx = std::clamp(state.targetScrollPx, 0.0f, scroll.maxScrollPx);
@@ -827,7 +839,7 @@ void MixerWidget::update(
 
     // Glide here, before the hit tests below, several of which return early.
     glideTo(state.scrollPx, state.targetScrollPx, dtSec);
-    scroll = computeMixerScrollLayout(bounds, tracksW, visibleTracks, state.scrollPx);
+    scroll = computeMixerScrollLayout(bounds, tracksW, stripCount, state.scrollPx);
 
     const float stripBottomLimit = scroll.visible
         ? std::max(bounds.y, scroll.barRect.y - 3.0f)
@@ -843,7 +855,8 @@ void MixerWidget::update(
     const auto headerAt = [&]() noexcept -> int {
         if (!pointInRect(tracksClip, mouse.x, mouse.y) || mouse.y >= bounds.y + 20.0f) return -1;
         const auto i = static_cast<std::size_t>((mouse.x - bounds.x + state.scrollPx) / kStripW);
-        return (i < visibleTracks && !mixer.trackAt(i).isRemoved()) ? static_cast<int>(i) : -1;
+        if (i >= stripCount) return -1;
+        return (i >= visibleTracks || !mixer.trackAt(i).isRemoved()) ? static_cast<int>(i) : -1;
     };
     if (mouse.leftPressed && state.renameTrack >= 0 && headerAt() != state.renameTrack) state.renameCommit = true;
     // Double-click on a name starts the edit (inside the box being edited it selects all instead, below).
@@ -852,7 +865,7 @@ void MixerWidget::update(
     // The mouse on the name box being edited: the owner turns it into cursor and selection.
     state.renameBoxW = 0.0f;
     state.renamePress = state.renameDouble = state.renameHeld = false;
-    if (state.renameTrack >= 0 && static_cast<std::size_t>(state.renameTrack) < visibleTracks) {
+    if (state.renameTrack >= 0 && static_cast<std::size_t>(state.renameTrack) < stripCount) {
         const float stripX = bounds.x + static_cast<float>(state.renameTrack) * kStripW - state.scrollPx;
         const RectPx box = renameBox(stripX, bounds.y);
         if (box.x + box.w > bounds.x && box.x < bounds.x + tracksW) {
@@ -892,10 +905,39 @@ void MixerWidget::update(
         }
 
         const float rightEdge = bounds.x + tracksW;
-        for (std::size_t i = 0; i < visibleTracks; ++i) {
+        for (std::size_t i = 0; i < stripCount; ++i) {
             const float rawX = bounds.x + static_cast<float>(i) * kStripW - state.scrollPx;
             if (rawX + kStripW <= bounds.x) continue;
             if (rawX >= rightEdge) break;
+
+            if (i >= visibleTracks) {   // a return bus strip: mute, pan, fader (no solo)
+                ReturnBus& bus = mixer.returnBusAt(i - visibleTracks);
+                const RectPx busMute{rawX + 41.0f, bottom - 40.0f, 18.0f, 18.0f};
+                const RectPx busPan{rawX + 50.0f - 13.0f, bounds.y + 42.0f - 13.0f, 26.0f, 26.0f};
+                const bool busPanVisible = clipRectToBox(
+                    busPan,
+                    RectPx{tracksClip.x, tracksClip.y, tracksClip.w, std::max(0.0f, stripBottomLimit - tracksClip.y)}
+                ).w > 0.0f;
+                const RectPx busFader{rawX + kStripW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
+                if (controlHit(busMute)) {
+                    bus.setMute(!bus.isMuted());
+                    return;
+                }
+                if (busPanVisible && controlHit(busPan)) {
+                    state.drag = MixerState::Drag::TrackPan;
+                    state.activeTrack = i;
+                    state.dragStartY = mouse.y;
+                    state.dragStartVal = bus.getPan();
+                    return;
+                }
+                if (hasFader && controlHit(busFader)) {
+                    state.drag = MixerState::Drag::TrackFader;
+                    state.activeTrack = i;
+                    bus.setGain(1.0f - sanitize01((mouse.y - busFader.y) / busFader.h));
+                    return;
+                }
+                continue;
+            }
 
             auto& tr = mixer.trackAt(i);
             if (tr.isRemoved()) continue;
@@ -960,6 +1002,18 @@ void MixerWidget::update(
             state.scrollPx = ratio * scroll.maxScrollPx;
             state.targetScrollPx = state.scrollPx;
         }
+    }
+    else if (state.drag == MixerState::Drag::TrackFader && hasFader && state.activeTrack >= visibleTracks &&
+             state.activeTrack < stripCount) {
+        const float rawX = bounds.x + static_cast<float>(state.activeTrack) * kStripW - state.scrollPx;
+        const RectPx faderRect{rawX + kStripW - 36.0f, faderTemplate.y, faderTemplate.w, faderTemplate.h};
+        mixer.returnBusAt(state.activeTrack - visibleTracks)
+            .setGain(1.0f - sanitize01((mouse.y - faderRect.y) / faderRect.h));
+    }
+    else if (state.drag == MixerState::Drag::TrackPan && state.activeTrack >= visibleTracks &&
+             state.activeTrack < stripCount) {
+        const float delta = (state.dragStartY - mouse.y) / 80.0f;
+        mixer.returnBusAt(state.activeTrack - visibleTracks).setPan(std::clamp(state.dragStartVal + delta, -1.0f, 1.0f));
     }
     else if (state.drag == MixerState::Drag::TrackFader && hasFader && state.activeTrack < mixer.trackCount()) {
         auto& tr = mixer.trackAt(state.activeTrack);

@@ -589,8 +589,10 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                         char txt[24];
                         std::snprintf(txt, sizeof txt, "%zu", i + 1);
                         button(row.on, txt, sd.enabled, true);
-                        std::snprintf(txt, sizeof txt, "Bus %d", sd.bus + 1);
-                        button(row.bus, txt, false, sd.enabled);
+                        const int busIdx = std::clamp(sd.bus, 0, 15);
+                        const std::string busText = fitTextEllipsis(font, v.busName[busIdx][0] != '\0' ? v.busName[busIdx] : "Bus",
+                                                                    row.bus.w - 8.0f);   // a long name must not spill out of its button
+                        button(row.bus, busText.c_str(), false, sd.enabled);
                         button(row.pre, sd.pre ? "Pre" : "Post", false, sd.enabled);
                         paint.outline(row.level, body, sd.enabled ? theme::kInk : theme::kSoft);
                         const float lv = std::clamp(sd.level, 0.0f, 1.0f);
