@@ -1502,6 +1502,48 @@ int main(int argc, char** argv) {
                 }
             }
 
+            // The FX tab shows the chain of the selected track (target -1) or of a return bus.
+            iv.buses = static_cast<int>(mixer.returnBusCount());
+            if (inspectorState.fxTarget >= iv.buses) inspectorState.fxTarget = -1;   // that bus is gone (a smaller project was opened)
+            const auto fxChainNow = [&]() -> FxChain* {
+                const int tgt = inspectorState.fxTarget;
+                if (tgt >= 0) return &mixer.returnBusAt(static_cast<std::size_t>(tgt)).fx;
+                if (iv.hasTrack) return &mixer.trackAt(static_cast<std::size_t>(iv.track)).fx;
+                return nullptr;
+            };
+            static_assert(ui::InspectorView::kFxSlots == kMaxFxSlots);
+            iv.fxTarget = inspectorState.fxTarget;
+            if (const FxChain* chain = fxChainNow()) {
+                iv.fxAvailable = true;
+                iv.fxCount = static_cast<int>(chain->count());
+                if (iv.fxTarget >= 0) {
+                    std::snprintf(iv.fxTargetName, sizeof iv.fxTargetName, "%s", mixer.busName(static_cast<std::size_t>(iv.fxTarget)).c_str());
+                } else {
+                    std::snprintf(iv.fxTargetName, sizeof iv.fxTargetName, "Track: %s", iv.trackName.c_str());
+                }
+                for (std::size_t i = 0; i < kMaxFxSlots; ++i) {
+                    const AudioEffect* e = chain->at(i);
+                    if (e == nullptr) continue;
+                    ui::InspectorView::FxSlot& fs = iv.fx[i];
+                    fs.used = true;
+                    fs.bypassed = e->isBypassed();
+                    std::snprintf(fs.name, sizeof fs.name, "%s", e->typeName());
+                    fs.paramCount = static_cast<int>(std::min<std::size_t>(e->paramCount(), fs.params.size()));
+                    for (int p = 0; p < fs.paramCount; ++p) {
+                        const auto pi = static_cast<std::size_t>(p);
+                        const EffectParamInfo info = e->paramInfo(pi);
+                        ui::InspectorView::FxParam& fp = fs.params[pi];
+                        std::snprintf(fp.name, sizeof fp.name, "%s", info.name);
+                        fp.value = e->param(pi);
+                        fp.norm = effectParamToNorm(info, fp.value);
+                        fp.choice = info.kind == EffectParamInfo::Kind::Choice;
+                        formatEffectParam(info, fp.value, fp.text, sizeof fp.text);
+                    }
+                }
+            } else {
+                std::snprintf(iv.fxTargetName, sizeof iv.fxTargetName, "No track selected");
+            }
+
             ui::InspectorWidget::update(inspectorState, im, rawMouse, dtSec, body);
 
             // The name and number boxes need typed characters.
@@ -1514,6 +1556,46 @@ int main(int argc, char** argv) {
             }
 
             ui::InspectorState& is = inspectorState;
+            if (FxChain* chain = fxChainNow()) {
+                const auto slot = static_cast<std::size_t>(std::clamp(is.fxSlot, 0, static_cast<int>(kMaxFxSlots) - 1));
+                const auto par = static_cast<std::size_t>(std::clamp(is.fxParam, 0, 3));
+                AudioEffect* e = chain->at(slot);
+                const bool paramOk = e != nullptr && par < e->paramCount();
+                if (is.fxParamReady && paramOk) {   // a slider is being dragged: follow it, no undo step yet
+                    e->setParam(par, effectParamFromNorm(e->paramInfo(par), is.newFxNorm));
+                }
+                if (is.fxCommitReady && paramOk) {
+                    undoStack.execute(std::make_unique<FxSettingCommand>(*chain, slot, par, is.fxCommitFrom, is.fxCommitTo));
+                }
+                if (is.fxChoiceReady && paramOk) {
+                    const EffectParamInfo info = e->paramInfo(par);
+                    const float cur = e->param(par);
+                    const int n = std::max(info.choiceCount, 1);
+                    const float next = static_cast<float>((static_cast<int>(std::lround(cur)) + 1) % n);
+                    undoStack.execute(std::make_unique<FxSettingCommand>(*chain, slot, par, cur, next));
+                }
+                if (is.fxResetReady && paramOk) {
+                    const float cur = e->param(par);
+                    const float def = e->paramInfo(par).defaultValue;
+                    if (cur != def) undoStack.execute(std::make_unique<FxSettingCommand>(*chain, slot, par, cur, def));
+                }
+                if (is.fxBypassReady && e != nullptr) {
+                    undoStack.execute(std::make_unique<FxSettingCommand>(
+                        *chain, slot, FxSettingCommand::kBypass, e->isBypassed() ? 1.0f : 0.0f, e->isBypassed() ? 0.0f : 1.0f));
+                }
+                if (is.fxRemoveReady && e != nullptr) {
+                    undoStack.execute(std::make_unique<FxSlotCommand>(*chain, slot, FxSlotCommand::Mode::Remove, nullptr));
+                }
+                if (is.fxAddReady) {
+                    const std::size_t free = chain->firstFree();
+                    if (free < kMaxFxSlots && is.fxAddType >= 0 && is.fxAddType < static_cast<int>(kFxTypeCount)) {
+                        undoStack.execute(std::make_unique<FxSlotCommand>(
+                            *chain, free, FxSlotCommand::Mode::Add, makeEffect(static_cast<FxType>(is.fxAddType))));
+                    }
+                }
+            }
+            is.fxParamReady = is.fxCommitReady = is.fxChoiceReady = is.fxResetReady = false;
+            is.fxBypassReady = is.fxRemoveReady = is.fxAddReady = false;
             if (iv.hasTrack) {
                 MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(iv.track));
                 if (is.gainReady) t.setGain(is.newGain);

@@ -89,15 +89,19 @@ void Mixer::prepare(std::size_t maxFrames, double sampleRate) {
     scratchRight_.assign(maxFrames, 0.0f);
     scratchMono_.assign(maxFrames, 0.0f);
     sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
+    maxFrames_ = maxFrames;
 
     const std::size_t count = trackCount_.load(std::memory_order_relaxed);
     for (std::size_t i = 0; i < count; ++i) {
-        if (tracks_[i] && tracks_[i]->isMidi()) tracks_[i]->midi->prepare(sampleRate_);
+        if (!tracks_[i]) continue;
+        if (tracks_[i]->isMidi()) tracks_[i]->midi->prepare(sampleRate_);
+        tracks_[i]->fx.prepare(sampleRate_, maxFrames_);
     }
 
     for (auto& bus : returnBuses_) {
         bus.accumLeft.assign(maxFrames, 0.0f);
         bus.accumRight.assign(maxFrames, 0.0f);
+        bus.fx.prepare(sampleRate_, maxFrames_);
     }
 }
 
@@ -124,7 +128,9 @@ MixerTrack& Mixer::addTrack(std::string name) {
     const std::size_t index = trackCount_.load(std::memory_order_relaxed);   // single writer
     if (index >= kMaxTracks) throw std::length_error("Mixer: track limit reached");
 
-    tracks_[index] = std::make_unique<MixerTrack>(std::move(name));          // build it completely first
+    auto track = std::make_unique<MixerTrack>(std::move(name));
+    track->fx.configure(sampleRate_, maxFrames_);
+    tracks_[index] = std::move(track);                                        // build it completely first
     trackCount_.store(index + 1, std::memory_order_release);                  // then publish
     return *tracks_[index];
 }
@@ -136,6 +142,7 @@ MixerTrack& Mixer::addMidiTrack(std::string name) {
     auto track = std::make_unique<MixerTrack>(std::move(name));
     track->kind = TrackKind::Midi;
     track->midi = std::make_unique<MidiTrack>(sampleRate_);
+    track->fx.configure(sampleRate_, maxFrames_);
     tracks_[index] = std::move(track);                                        // build it completely first
     trackCount_.store(index + 1, std::memory_order_release);                  // then publish
     return *tracks_[index];
@@ -162,6 +169,8 @@ MixerTrack& Mixer::duplicateTrack(std::size_t index, const std::string& nameSuff
     copy->setGain(src.getGain());
     copy->setPan(src.getPan());
     copy->setMute(src.isMuted());
+    copy->fx.configure(sampleRate_, maxFrames_);
+    copy->fx.copyFrom(src.fx);   // same effects, same settings (separate instances)
     copy->sendSlots = src.sendSlots;
     for (std::size_t i = 0; i < kMaxSendsPerTrack; ++i) {
         const SendSlot& from = src.sends[i];
@@ -344,6 +353,8 @@ void Mixer::renderMaster(
             );
         }
 
+        mTrack->fx.process(trackL, trackR);
+
         for (const auto& send : mTrack->sends) {
             if (!send.enabled.load(std::memory_order_acquire)) continue;
             if (!send.preFader.load(std::memory_order_acquire)) continue;
@@ -431,6 +442,9 @@ void Mixer::renderMaster(
                 blockTransportStartFrame_
             );
         }
+
+        bus.fx.process(std::span<float>(bus.accumLeft.data(), busFrames),
+                       std::span<float>(bus.accumRight.data(), busFrames));
 
         const float busGain = bus.getGain();
         if (busGain <= 0.0f) continue;

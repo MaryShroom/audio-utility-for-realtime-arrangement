@@ -20,11 +20,21 @@ struct ProjectSendSlot {
     bool preFader{false};
 };
 
+// One built-in effect in a track's or a bus's chain. Settings are saved by name, so a file keeps
+// working when an effect gets more settings.
+struct ProjectEffect {
+    std::size_t slot{0};
+    std::string type;   // AudioEffect::typeKey(), e.g. "delay"
+    bool bypass{false};
+    std::vector<std::pair<std::string, float>> params;
+};
+
 struct ProjectReturnBus {
     float gain{1.0f};
     float pan{0.0f};
     bool mute{false};
     std::string name;   // empty = not named ("Bus N")
+    std::vector<ProjectEffect> fx;   // optional in the file
 };
 
 struct ProjectTransportData {
@@ -75,6 +85,7 @@ struct ProjectTrack {
     std::vector<ProjectAudioClip> clips;
     std::vector<AutomationLane> automationLanes;
     std::vector<ProjectSendSlot> sends;
+    std::vector<ProjectEffect> fx;   // optional in the file: older files have none
 };
 
 struct ProjectMidiNote {

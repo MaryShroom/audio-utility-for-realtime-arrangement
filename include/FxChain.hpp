@@ -1,0 +1,79 @@
+#pragma once
+
+#include "effects/AudioEffect.hpp"
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+
+// The effect slots of one track or one return bus. Slots run in order; an empty slot is skipped.
+// The UI thread puts effects in and takes them out; the audio thread only runs them.
+inline constexpr std::size_t kMaxFxSlots = 8;
+
+enum class FxType : std::uint8_t { Delay = 0, Filter = 1 };
+inline constexpr std::size_t kFxTypeCount = 2;
+
+[[nodiscard]] std::unique_ptr<AudioEffect> makeEffect(FxType type);
+// The effect named by a project file's "type" (see AudioEffect::typeKey). Null when unknown.
+[[nodiscard]] std::unique_ptr<AudioEffect> makeEffect(const std::string& typeKey);
+// A new effect of the same type with the same settings and bypass.
+[[nodiscard]] std::unique_ptr<AudioEffect> cloneEffect(const AudioEffect& source);
+
+// A parameter's slider position (0..1) and back. Choice values are 0 .. choiceCount-1.
+[[nodiscard]] float effectParamToNorm(const EffectParamInfo& info, float value) noexcept;
+[[nodiscard]] float effectParamFromNorm(const EffectParamInfo& info, float norm) noexcept;
+// "250 ms", "35%", "Low-pass", "1.2 kHz". Writes at most `size` bytes.
+void formatEffectParam(const EffectParamInfo& info, float value, char* out, std::size_t size) noexcept;
+
+class FxChain {
+public:
+    FxChain() = default;
+    FxChain(const FxChain&) = delete;
+    FxChain& operator=(const FxChain&) = delete;
+
+    // UI thread. What the effects are prepared with. Call with the audio stopped (it reallocates
+    // buffers); effects added later are prepared the same way.
+    void prepare(double sampleRate, std::size_t maxFrames);
+    // Only stores the settings for effects added later (nothing is allocated).
+    void configure(double sampleRate, std::size_t maxFrames) noexcept {
+        sampleRate_ = sampleRate;
+        maxFrames_ = maxFrames;
+    }
+
+    // UI thread. The effect in a slot, or null. Only the UI thread ever removes effects, so the
+    // pointer stays good until the UI thread removes it.
+    [[nodiscard]] AudioEffect* at(std::size_t slot) const noexcept {
+        return slot < kMaxFxSlots ? slots_[slot].owner.get() : nullptr;
+    }
+    [[nodiscard]] std::size_t count() const noexcept;
+    // The first empty slot, or kMaxFxSlots when all are full.
+    [[nodiscard]] std::size_t firstFree() const noexcept;
+
+    // UI thread. Prepares the effect, then hands it to the audio thread. False (the effect is
+    // dropped) when the slot is taken or out of range.
+    bool insert(std::size_t slot, std::unique_ptr<AudioEffect> effect);
+    // UI thread. Stops the audio thread using the effect, then gives it back. Waits for at most
+    // one audio block. Null when the slot is empty. If the audio thread seems stuck the effect is
+    // leaked on purpose (a use after free would be worse) and null is returned.
+    [[nodiscard]] std::unique_ptr<AudioEffect> remove(std::size_t slot);
+    void clear();
+    // UI thread. Replaces this chain by copies of `other`'s effects.
+    void copyFrom(const FxChain& other);
+
+    // Audio thread. No allocation, no lock.
+    void process(std::span<float> left, std::span<float> right) noexcept;
+
+private:
+    struct Slot {
+        std::atomic<AudioEffect*> live{nullptr};   // what the audio thread runs
+        std::unique_ptr<AudioEffect> owner;        // UI thread only
+    };
+    std::array<Slot, kMaxFxSlots> slots_{};
+    std::atomic<bool> busy_{false};   // the audio thread is inside process()
+    double sampleRate_{48000.0};
+    std::size_t maxFrames_{1024};
+};

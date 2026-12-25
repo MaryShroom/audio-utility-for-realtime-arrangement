@@ -76,3 +76,39 @@ void OnePoleFilter::process(std::span<float> left, std::span<float> right) noexc
     zLeft_ = (std::fabs(zL) < kDenormalThreshold) ? 0.0f : zL;
     zRight_ = (std::fabs(zR) < kDenormalThreshold) ? 0.0f : zR;
 }
+
+namespace {
+const char* const kFilterModes[] = {"Low-pass", "High-pass"};
+}
+
+EffectParamInfo OnePoleFilter::paramInfo(std::size_t index) const noexcept {
+    EffectParamInfo i;
+    switch (index) {
+        case 0:
+            i.name = "Mode"; i.kind = EffectParamInfo::Kind::Choice; i.minValue = 0.0f; i.maxValue = 1.0f;
+            i.defaultValue = 0.0f; i.choices = kFilterModes; i.choiceCount = 2;
+            break;
+        case 1:
+            i.name = "Cutoff"; i.kind = EffectParamInfo::Kind::Log; i.minValue = 20.0f; i.maxValue = 20000.0f;
+            i.defaultValue = 1000.0f; i.unit = "Hz";
+            break;
+        default: break;
+    }
+    return i;
+}
+
+float OnePoleFilter::param(std::size_t index) const noexcept {
+    switch (index) {
+        case 0: return mode() == FilterMode::HighPass ? 1.0f : 0.0f;
+        case 1: return cutoffHz();
+        default: return 0.0f;
+    }
+}
+
+void OnePoleFilter::setParam(std::size_t index, float value) noexcept {
+    switch (index) {
+        case 0: setMode(value >= 0.5f ? FilterMode::HighPass : FilterMode::LowPass); break;
+        case 1: setCutoffHz(value); break;
+        default: break;
+    }
+}

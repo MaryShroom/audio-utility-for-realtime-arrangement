@@ -31,6 +31,11 @@ InspectorWidget::Mode InspectorWidget::modeOf(const InspectorState& s) noexcept 
     m.addSendOk = s.view.sendSlots < static_cast<int>(kSends);
     m.addBusOk = s.view.buses < kBuses;
     m.tab = std::clamp(s.tab, 0, static_cast<int>(kSectionCount) - 1);
+    m.fxAvailable = s.view.fxAvailable;
+    m.fxAddOk = s.view.fxCount < static_cast<int>(InspectorView::kFxSlots);
+    for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
+        m.fxParams[i] = s.view.fx[i].used ? std::clamp(s.view.fx[i].paramCount, 0, 4) : -1;
+    }
     return m;
 }
 
@@ -95,6 +100,33 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
         } else {
             g.noSends = RectPx{x, y, w, 16.0f};
             y += 16.0f + 14.0f;
+        }
+    }
+
+    if (m.tab == SecFx) {
+        g.fxTarget = RectPx{x, y, w, kBtnH};
+        y += kBtnH + 8.0f;
+        if (m.fxAvailable) {
+            for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
+                if (m.fxParams[i] < 0) continue;
+                auto& row = g.fx[i];
+                row.on = RectPx{x, y, 26.0f, kBtnH};
+                row.remove = RectPx{x + w - 22.0f, y, 22.0f, kBtnH};
+                row.name = RectPx{x + 26.0f + 6.0f, y, std::max(0.0f, w - 26.0f - 6.0f - 22.0f - 4.0f), kBtnH};
+                y += kBtnH + 4.0f;
+                for (int p = 0; p < m.fxParams[i]; ++p) {
+                    row.param[static_cast<std::size_t>(p)] = RectPx{x, y, w, kBoxH};
+                    y += kBoxH + 4.0f;
+                }
+                y += 8.0f;
+            }
+            const float half = std::max(0.0f, (w - 4.0f) * 0.5f);
+            g.fxAdd[0] = RectPx{x, y, half, kBtnH};
+            g.fxAdd[1] = RectPx{x + half + 4.0f, y, half, kBtnH};
+            y += kBtnH;
+        } else {
+            g.noFx = RectPx{x, y, w, 16.0f};
+            y += 16.0f;
         }
     }
 
@@ -212,6 +244,7 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
     if (!visible(body)) {   // hidden (folded, or too small): let go of anything in progress
         s.editField = InspectorState::None;
         s.drag = 0;
+        s.fxDrag = false;
         return;
     }
     const Mode mode = modeOf(s);
@@ -342,6 +375,76 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             }
             return;
         }
+    }
+    // A slider of the FX tab follows the raw mouse until the button is let go.
+    if (s.fxDrag) {
+        const auto slot = static_cast<std::size_t>(s.fxDragSlot);
+        const auto par = static_cast<std::size_t>(s.fxDragParam);
+        const bool gone = slot >= InspectorView::kFxSlots || !v.fx[slot].used || par >= 4 ||
+                          static_cast<int>(par) >= v.fx[slot].paramCount;
+        if (gone) { s.fxDrag = false; return; }
+        if (!rawMouse.leftDown) {
+            s.fxDrag = false;
+            const float now = v.fx[slot].params[par].value;
+            if (now != s.fxDragFrom) {   // the finished drag is one undo step
+                s.fxCommitReady = true;
+                s.fxSlot = s.fxDragSlot;
+                s.fxParam = s.fxDragParam;
+                s.fxCommitFrom = s.fxDragFrom;
+                s.fxCommitTo = now;
+            }
+            return;
+        }
+        const RectPx r = g.fx[slot].param[par];
+        s.fxParamReady = true;
+        s.fxSlot = s.fxDragSlot;
+        s.fxParam = s.fxDragParam;
+        s.newFxNorm = r.w > 0.0f ? std::clamp((rawMouse.x - r.x) / r.w, 0.0f, 1.0f) : 0.0f;
+        return;
+    }
+    if (mode.tab == SecFx && (mouse.leftPressed || mouse.leftDoubleClicked)) {
+        for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
+            if (!v.fx[i].used) continue;
+            const auto& row = g.fx[i];
+            for (int p = 0; p < std::clamp(v.fx[i].paramCount, 0, 4); ++p) {
+                const RectPx r = row.param[static_cast<std::size_t>(p)];
+                if (!at(r)) continue;
+                s.fxSlot = static_cast<int>(i);
+                s.fxParam = p;
+                if (v.fx[i].params[static_cast<std::size_t>(p)].choice) {
+                    if (mouse.leftPressed) s.fxChoiceReady = true;   // (the second click of a double-click steps again)
+                } else if (mouse.leftDoubleClicked) {
+                    s.fxResetReady = true;
+                } else {
+                    s.fxDrag = true;
+                    s.fxDragSlot = static_cast<int>(i);
+                    s.fxDragParam = p;
+                    s.fxDragFrom = v.fx[i].params[static_cast<std::size_t>(p)].value;
+                    s.fxParamReady = true;
+                    s.newFxNorm = r.w > 0.0f ? std::clamp((mouse.x - r.x) / r.w, 0.0f, 1.0f) : 0.0f;
+                }
+                return;
+            }
+        }
+    }
+    if (mode.tab == SecFx && mouse.leftPressed) {
+        if (at(g.fxTarget)) {   // track -> bus 1 -> bus 2 ... -> track
+            s.fxTarget = s.fxTarget + 1 < v.buses ? s.fxTarget + 1 : -1;
+            return;
+        }
+        for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
+            if (!v.fx[i].used) continue;
+            if (at(g.fx[i].on)) { s.fxBypassReady = true; s.fxSlot = static_cast<int>(i); return; }
+            if (at(g.fx[i].remove)) { s.fxRemoveReady = true; s.fxSlot = static_cast<int>(i); return; }
+        }
+        for (int t = 0; t < 2; ++t) {
+            if (at(g.fxAdd[static_cast<std::size_t>(t)]) && mode.fxAddOk) {
+                s.fxAddReady = true;
+                s.fxAddType = t;
+                return;
+            }
+        }
+        return;
     }
     if (!v.hasTrack) return;
 
@@ -650,6 +753,38 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 }
             }
 
+            if (mode.tab == SecFx) {
+                button(g.fxTarget, fitTextEllipsis(font, v.fxTargetName, g.fxTarget.w - 8.0f).c_str(), false, true);
+                if (!v.fxAvailable) {
+                    words.text("No track selected.", g.noFx.x, g.noFx.y, body, theme::kSoft);
+                } else {
+                    for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
+                        const InspectorView::FxSlot& fx = v.fx[i];
+                        if (!fx.used) continue;
+                        const auto& row = g.fx[i];
+                        const ColorRgb ink = fx.bypassed ? theme::kSoft : theme::kInk;
+                        button(row.on, "On", !fx.bypassed, true);
+                        words.text(fx.name, row.name.x, row.name.y + (row.name.h - lineH) * 0.5f, row.name, ink);
+                        button(row.remove, "x", false, true);
+                        for (int p = 0; p < std::clamp(fx.paramCount, 0, 4); ++p) {
+                            const RectPx r = row.param[static_cast<std::size_t>(p)];
+                            const InspectorView::FxParam& fp = fx.params[static_cast<std::size_t>(p)];
+                            paint.outline(r, body, ink);
+                            if (!fp.choice) {
+                                paint.fill(RectPx{r.x + 1.0f, r.y + 1.0f, (r.w - 2.0f) * std::clamp(fp.norm, 0.0f, 1.0f), r.h - 2.0f},
+                                           body, theme::kGrid);
+                            }
+                            const float ty = r.y + (r.h - lineH) * 0.5f;
+                            words.text(fp.name, r.x + 4.0f, ty, r, ink);
+                            words.text(fp.text, r.x + r.w - 4.0f - font.measureTextWidth(fp.text), ty, r, ink);
+                        }
+                    }
+                    // (the order is FxType: Delay = 0, Filter = 1)
+                    button(g.fxAdd[0], "+ Delay", false, mode.fxAddOk);
+                    button(g.fxAdd[1], "+ Filter", false, mode.fxAddOk);
+                }
+            }
+
             if (mode.tab == SecClip) {
                 if (!v.hasClip) {
                     words.text("No clip selected.", g.clipName.x, g.clipName.y, body, theme::kSoft);
@@ -659,7 +794,7 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
             }
 
             // The tab row, drawn last so scrolled content slides under it. Same look as the browser's tabs.
-            static const char* const kTabNames[kSectionCount] = {"TRACK", "SENDS", "CLIP"};
+            static const char* const kTabNames[kSectionCount] = {"TRACK", "SENDS", "CLIP", "FX"};
             paint.fill(RectPx{body.x, body.y, body.w, kTabH}, body, theme::kPaper);
             for (std::size_t i = 0; i < kSectionCount; ++i) {
                 const bool on = mode.tab == static_cast<int>(i);

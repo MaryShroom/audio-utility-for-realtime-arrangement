@@ -99,3 +99,32 @@ void StereoDelay::process(std::span<float> left, std::span<float> right) noexcep
 
     writeIndex_ = wIdx;
 }
+
+EffectParamInfo StereoDelay::paramInfo(std::size_t index) const noexcept {
+    EffectParamInfo i;
+    switch (index) {
+        case 0: i.name = "Time"; i.minValue = 1.0f; i.maxValue = maxDelaySeconds_ * 1000.0f; i.defaultValue = 250.0f; i.unit = "ms"; break;
+        case 1: i.name = "Feedback"; i.minValue = 0.0f; i.maxValue = 0.95f; i.defaultValue = 0.35f; i.unit = "%"; break;
+        case 2: i.name = "Mix"; i.minValue = 0.0f; i.maxValue = 1.0f; i.defaultValue = 0.35f; i.unit = "%"; break;
+        default: break;
+    }
+    return i;
+}
+
+float StereoDelay::param(std::size_t index) const noexcept {
+    switch (index) {
+        case 0: return delayMs();
+        case 1: return feedback();
+        case 2: return mix();
+        default: return 0.0f;
+    }
+}
+
+void StereoDelay::setParam(std::size_t index, float value) noexcept {
+    switch (index) {
+        case 0: setDelayMs(value); break;
+        case 1: setFeedback(value); break;
+        case 2: setMix(value); break;
+        default: break;
+    }
+}

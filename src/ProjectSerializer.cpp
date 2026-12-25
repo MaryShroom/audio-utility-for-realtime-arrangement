@@ -140,6 +140,43 @@ JsonValue serializeSends(const std::vector<ProjectSendSlot>& sends) {
     return JsonValue(std::move(arr));
 }
 
+JsonValue serializeEffects(const std::vector<ProjectEffect>& fx) {
+    JsonValue::Array arr;
+    arr.reserve(fx.size());
+    for (const auto& e : fx) {
+        JsonValue::Object obj;
+        obj.emplace("slot", JsonValue(static_cast<double>(e.slot)));
+        obj.emplace("type", JsonValue(e.type));
+        obj.emplace("bypass", JsonValue(e.bypass));
+        JsonValue::Object params;
+        for (const auto& [name, value] : e.params) params.emplace(name, JsonValue(static_cast<double>(value)));
+        obj.emplace("params", JsonValue(std::move(params)));
+        arr.emplace_back(std::move(obj));
+    }
+    return JsonValue(std::move(arr));
+}
+
+std::vector<ProjectEffect> parseEffects(const JsonValue& owner) {
+    std::vector<ProjectEffect> out;
+    const JsonValue* arr = getField(owner, "fx");
+    if (arr == nullptr || !arr->isArray()) return out;
+    for (const JsonValue& eVal : *arr->asArray()) {
+        if (!eVal.isObject()) continue;
+        ProjectEffect e;
+        e.type = getStringField(eVal, "type").value_or("");
+        if (e.type.empty()) continue;
+        e.slot = std::min<std::size_t>(getSizeTField(eVal, "slot").value_or(0), 63);   // the loader checks the real limit
+        e.bypass = getBoolField(eVal, "bypass").value_or(false);
+        if (const JsonValue* pv = getField(eVal, "params"); pv != nullptr && pv->isObject()) {
+            for (const auto& [name, value] : *pv->asObject()) {
+                if (value.isNumber()) e.params.emplace_back(name, static_cast<float>(*value.asNumber()));
+            }
+        }
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
 JsonValue serializeReturnBuses(const std::vector<ProjectReturnBus>& buses) {
     JsonValue::Array arr;
     arr.reserve(buses.size());
@@ -149,6 +186,7 @@ JsonValue serializeReturnBuses(const std::vector<ProjectReturnBus>& buses) {
         obj.emplace("pan", JsonValue(static_cast<double>(std::clamp(bus.pan, -1.0f, 1.0f))));
         obj.emplace("mute", JsonValue(bus.mute));
         if (!bus.name.empty()) obj.emplace("name", JsonValue(bus.name));   // old files have none
+        if (!bus.fx.empty()) obj.emplace("fx", serializeEffects(bus.fx));
         arr.emplace_back(std::move(obj));
     }
     return JsonValue(std::move(arr));
@@ -285,6 +323,7 @@ JsonValue serializeTracks(const std::vector<ProjectTrack>& tracks) {
         if (tr.isMidi) obj.emplace("midiInstances", serializeMidiInstances(tr.midiInstances));
         obj.emplace("automationLanes", serializeAutomationLanes(tr.automationLanes));
         obj.emplace("sends", serializeSends(tr.sends));
+        if (!tr.fx.empty()) obj.emplace("fx", serializeEffects(tr.fx));
 
         arr.emplace_back(std::move(obj));
     }
@@ -547,6 +586,8 @@ ProjectLoadResult loadProjectFromFile(
                 }
             }
 
+            track.fx = parseEffects(trVal);
+
             out.tracks.push_back(std::move(track));
         }
     }
@@ -623,6 +664,7 @@ ProjectLoadResult loadProjectFromFile(
             }
             if (const auto m = getBoolField(bVal, "mute")) bus.mute = *m;
             if (const auto n = getStringField(bVal, "name")) bus.name = *n;
+            bus.fx = parseEffects(bVal);
             out.returnBuses.push_back(bus);
         }
     }

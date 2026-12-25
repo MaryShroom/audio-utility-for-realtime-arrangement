@@ -87,6 +87,7 @@ set(AURA_ENGINE_SOURCES
     src/LatencyCompensator.cpp
     src/UndoStack.cpp
     src/ClapHost.cpp
+    src/FxChain.cpp
     src/effects/OnePoleFilter.cpp
     src/effects/StereoDelay.cpp
 )

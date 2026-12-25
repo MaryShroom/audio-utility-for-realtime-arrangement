@@ -1,0 +1,149 @@
+#include "FxChain.hpp"
+
+#include "effects/OnePoleFilter.hpp"
+#include "effects/StereoDelay.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <thread>
+
+std::unique_ptr<AudioEffect> makeEffect(FxType type) {
+    switch (type) {
+        case FxType::Delay: return std::make_unique<StereoDelay>();
+        case FxType::Filter: return std::make_unique<OnePoleFilter>();
+    }
+    return nullptr;
+}
+
+std::unique_ptr<AudioEffect> makeEffect(const std::string& typeKey) {
+    for (std::size_t i = 0; i < kFxTypeCount; ++i) {
+        auto e = makeEffect(static_cast<FxType>(i));
+        if (e && typeKey == e->typeKey()) return e;
+    }
+    return nullptr;
+}
+
+std::unique_ptr<AudioEffect> cloneEffect(const AudioEffect& source) {
+    auto copy = makeEffect(std::string(source.typeKey()));
+    if (!copy) return nullptr;
+    for (std::size_t i = 0; i < source.paramCount(); ++i) copy->setParam(i, source.param(i));
+    copy->setBypassed(source.isBypassed());
+    return copy;
+}
+
+float effectParamToNorm(const EffectParamInfo& info, float value) noexcept {
+    if (!(info.maxValue > info.minValue)) return 0.0f;
+    float n = 0.0f;
+    switch (info.kind) {
+        case EffectParamInfo::Kind::Log:
+            if (info.minValue > 0.0f && value > 0.0f) {
+                n = std::log(value / info.minValue) / std::log(info.maxValue / info.minValue);
+            }
+            break;
+        case EffectParamInfo::Kind::Choice:
+        case EffectParamInfo::Kind::Linear:
+            n = (value - info.minValue) / (info.maxValue - info.minValue);
+            break;
+    }
+    return std::isfinite(n) ? std::clamp(n, 0.0f, 1.0f) : 0.0f;
+}
+
+float effectParamFromNorm(const EffectParamInfo& info, float norm) noexcept {
+    const float n = std::isfinite(norm) ? std::clamp(norm, 0.0f, 1.0f) : 0.0f;
+    switch (info.kind) {
+        case EffectParamInfo::Kind::Log:
+            if (info.minValue > 0.0f) return info.minValue * std::pow(info.maxValue / info.minValue, n);
+            return info.minValue + n * (info.maxValue - info.minValue);
+        case EffectParamInfo::Kind::Choice:
+            return std::round(n * static_cast<float>(std::max(info.choiceCount - 1, 0)));
+        case EffectParamInfo::Kind::Linear:
+            break;
+    }
+    return info.minValue + n * (info.maxValue - info.minValue);
+}
+
+void formatEffectParam(const EffectParamInfo& info, float value, char* out, std::size_t size) noexcept {
+    if (out == nullptr || size == 0) return;
+    out[0] = '\0';
+    if (info.kind == EffectParamInfo::Kind::Choice) {
+        const int i = std::clamp(static_cast<int>(std::lround(value)), 0, std::max(info.choiceCount - 1, 0));
+        if (info.choices != nullptr && i < info.choiceCount) std::snprintf(out, size, "%s", info.choices[i]);
+        return;
+    }
+    if (std::strcmp(info.unit, "%") == 0) {
+        std::snprintf(out, size, "%d%%", static_cast<int>(std::lround(value * 100.0f)));
+    } else if (std::strcmp(info.unit, "Hz") == 0 && value >= 1000.0f) {
+        std::snprintf(out, size, "%.1f kHz", static_cast<double>(value) / 1000.0);
+    } else {
+        std::snprintf(out, size, "%d %s", static_cast<int>(std::lround(value)), info.unit);
+    }
+}
+
+void FxChain::prepare(double sampleRate, std::size_t maxFrames) {
+    configure(sampleRate, maxFrames);
+    for (auto& s : slots_) {
+        if (s.owner) s.owner->prepare(sampleRate_, maxFrames_);
+    }
+}
+
+std::size_t FxChain::count() const noexcept {
+    std::size_t n = 0;
+    for (const auto& s : slots_) n += s.owner ? 1u : 0u;
+    return n;
+}
+
+std::size_t FxChain::firstFree() const noexcept {
+    for (std::size_t i = 0; i < kMaxFxSlots; ++i) {
+        if (!slots_[i].owner) return i;
+    }
+    return kMaxFxSlots;
+}
+
+bool FxChain::insert(std::size_t slot, std::unique_ptr<AudioEffect> effect) {
+    if (!effect || slot >= kMaxFxSlots || slots_[slot].owner) return false;
+    effect->prepare(sampleRate_, maxFrames_);   // allocates: done before the audio thread can see it
+    AudioEffect* raw = effect.get();
+    slots_[slot].owner = std::move(effect);
+    slots_[slot].live.store(raw, std::memory_order_seq_cst);
+    return true;
+}
+
+std::unique_ptr<AudioEffect> FxChain::remove(std::size_t slot) {
+    if (slot >= kMaxFxSlots || !slots_[slot].owner) return nullptr;
+    // Take it away from the audio thread first. Then wait until the audio thread is not inside
+    // process(): from then on its next block reads the empty slot. (All seq_cst, so one of the two
+    // threads always sees the other's store.)
+    slots_[slot].live.store(nullptr, std::memory_order_seq_cst);
+    using clock = std::chrono::steady_clock;
+    const auto giveUp = clock::now() + std::chrono::milliseconds(250);
+    while (busy_.load(std::memory_order_seq_cst)) {
+        if (clock::now() > giveUp) {
+            (void)slots_[slot].owner.release();   // leaked on purpose, see the header
+            return nullptr;
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    return std::move(slots_[slot].owner);
+}
+
+void FxChain::clear() {
+    for (std::size_t i = 0; i < kMaxFxSlots; ++i) (void)remove(i);
+}
+
+void FxChain::copyFrom(const FxChain& other) {
+    clear();
+    for (std::size_t i = 0; i < kMaxFxSlots; ++i) {
+        if (const AudioEffect* e = other.at(i)) (void)insert(i, cloneEffect(*e));
+    }
+}
+
+void FxChain::process(std::span<float> left, std::span<float> right) noexcept {
+    busy_.store(true, std::memory_order_seq_cst);
+    for (auto& s : slots_) {
+        if (AudioEffect* e = s.live.load(std::memory_order_seq_cst)) e->process(left, right);
+    }
+    busy_.store(false, std::memory_order_seq_cst);
+}

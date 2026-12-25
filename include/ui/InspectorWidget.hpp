@@ -50,6 +50,29 @@ struct InspectorView {
     std::array<double, 4> seconds{};   // audio: start, length, fade in, fade out
     float clipGain{1.0f};              // audio: the clip's volume multiplier (1 = as recorded)
     int clipTranspose{0};              // MIDI: semitones added to the clip's notes
+
+    // The FX tab: the effect chain of the selected track (`fxTarget` -1) or of a return bus (0..).
+    // UiMain fills it from the effects themselves; `norm` is the slider position, 0..1.
+    struct FxParam {
+        char name[12]{};
+        char text[20]{};     // the value as shown: "250 ms", "35%", "Low-pass"
+        float value{0.0f};   // the real value (what undo puts back)
+        float norm{0.0f};
+        bool choice{false};  // a button that steps to the next choice instead of a slider
+    };
+    struct FxSlot {
+        bool used{false};
+        bool bypassed{false};
+        char name[16]{};
+        int paramCount{0};
+        std::array<FxParam, 4> params{};
+    };
+    static constexpr std::size_t kFxSlots = 8;   // = kMaxFxSlots
+    int fxTarget{-1};
+    char fxTargetName[40]{};
+    bool fxAvailable{false};   // there is a chain to show (a track is selected, or a bus is the target)
+    std::array<FxSlot, kFxSlots> fx{};
+    int fxCount{0};
 };
 
 // What the inspector remembers between frames, and what it asks UiMain to do (the *Ready flags
@@ -60,7 +83,7 @@ struct InspectorState {
     InspectorView view;
     float scrollY{0.0f};         // how far the content is scrolled up (glides to targetScrollY)
     float targetScrollY{0.0f};   // where the wheel wants it
-    int tab{0};                  // which tab is open: 0 TRACK, 1 SENDS, 2 CLIP (InspectorWidget::Section)
+    int tab{0};                  // which tab is open: 0 TRACK, 1 SENDS, 2 CLIP, 3 FX (InspectorWidget::Section)
 
     // The text box being edited (the track name or one of the four numbers).
     int editField{None};
@@ -107,6 +130,25 @@ struct InspectorState {
     bool transposeReady{false};   // MIDI clip: `transposeDelta` semitones to add, or back to 0 when `transposeReset`
     int transposeDelta{0};
     bool transposeReset{false};
+    // FX tab. Which chain it shows is kept here (the target button steps through track, bus 1, bus 2 ...).
+    int fxTarget{-1};
+    bool fxAddReady{false};       // "+ Delay" / "+ Filter": put that effect (`fxAddType`, an FxType) in the first free slot
+    int fxAddType{0};
+    bool fxRemoveReady{false};    // the x of slot `fxSlot`
+    bool fxBypassReady{false};    // the On button of slot `fxSlot`
+    bool fxChoiceReady{false};    // a choice button (slot `fxSlot`, setting `fxParam`) was pressed: step to the next one
+    bool fxResetReady{false};     // double-click on a slider: that setting back to its default
+    bool fxParamReady{false};     // a slider is being dragged: the setting is `newFxNorm` (not an undo step yet)
+    float newFxNorm{0.0f};
+    bool fxCommitReady{false};    // the drag ended: one undo step from `fxCommitFrom` to `fxCommitTo` (real values)
+    float fxCommitFrom{0.0f};
+    float fxCommitTo{0.0f};
+    int fxSlot{0};
+    int fxParam{0};
+    bool fxDrag{false};           // a slider is held (internal)
+    int fxDragSlot{0};
+    int fxDragParam{0};
+    float fxDragFrom{0.0f};
     bool fieldReady{false};     // a number was typed: `fieldIndex` is Start..FadeOut, `fieldSeconds` its value
     int fieldIndex{0};
     double fieldSeconds{0.0};
@@ -122,9 +164,9 @@ public:
     static constexpr float kSwatch = 16.0f;
     static constexpr float kMinBodyW = 150.0f;
     static constexpr float kScrollbarW = 4.0f;
-    static constexpr std::size_t kSectionCount = 3;   // the tabs: TRACK, SENDS, CLIP
+    static constexpr std::size_t kSectionCount = 4;   // the tabs: TRACK, SENDS, CLIP, FX
     static constexpr float kTabH = 20.0f;             // the tab row at the top (it does not scroll)
-    enum Section : std::size_t { SecTrack = 0, SecSends = 1, SecClip = 2 };
+    enum Section : std::size_t { SecTrack = 0, SecSends = 1, SecClip = 2, SecFx = 3 };
     static constexpr std::size_t kSends = 16;         // send slots per track at most (kMaxSendsPerTrack)
     static constexpr int kBuses = 16;                 // return buses at most (kMaxReturnBuses)
     static constexpr float kWheelPx = 36.0f;
@@ -143,6 +185,9 @@ public:
         bool addSendOk{false};   // below the limit of send slots / return buses
         bool addBusOk{false};
         int tab{0};
+        bool fxAvailable{false};
+        bool fxAddOk{false};
+        std::array<int, InspectorView::kFxSlots> fxParams{};   // per slot: how many settings, -1 = empty slot
     };
     [[nodiscard]] static Mode modeOf(const InspectorState& s) noexcept;
 
@@ -151,6 +196,13 @@ public:
         RectPx noTrack{};                  // the "No track selected." line
         std::array<RectPx, kSectionCount> tab{};   // the tab buttons
         RectPx noSends{};
+        RectPx fxTarget{}, noFx{};
+        std::array<RectPx, 2> fxAdd{};   // "+ Delay", "+ Filter"
+        struct FxRow {
+            RectPx on{}, name{}, remove{};
+            std::array<RectPx, 4> param{};
+        };
+        std::array<FxRow, InspectorView::kFxSlots> fx{};
         struct SendRow {
             RectPx on{}, bus{}, pre{}, level{};
         };

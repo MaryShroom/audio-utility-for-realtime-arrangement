@@ -7,6 +7,7 @@
 #include "UndoStack.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -285,6 +286,58 @@ private:
 
     ReturnBus* bus_;
     Kind kind_;
+    float before_;
+    float after_;
+};
+
+// Puts an effect into a slot of a track's or a return bus's chain, or takes it out again. While the
+// effect is out of the chain the command owns it, so undo and redo bring back the same settings.
+// The chain (its track or bus) must outlive the command.
+class FxSlotCommand final : public Command {
+public:
+    enum class Mode { Add, Remove };
+
+    // Mode::Add: `effect` goes into `slot` on execute. Mode::Remove: pass null; execute takes it out.
+    FxSlotCommand(FxChain& chain, std::size_t slot, Mode mode, std::unique_ptr<AudioEffect> effect)
+        : chain_(&chain), slot_(slot), mode_(mode), effect_(std::move(effect)) {}
+
+    [[nodiscard]] std::string label() const override { return mode_ == Mode::Add ? "Add Effect" : "Remove Effect"; }
+    void execute() override { mode_ == Mode::Add ? putIn() : takeOut(); }
+    void undo() override { mode_ == Mode::Add ? takeOut() : putIn(); }
+
+private:
+    void putIn() { if (effect_) chain_->insert(slot_, std::move(effect_)); }
+    void takeOut() { if (!effect_) effect_ = chain_->remove(slot_); }
+
+    FxChain* chain_;
+    std::size_t slot_;
+    Mode mode_;
+    std::unique_ptr<AudioEffect> effect_;   // set while the effect is out of the chain
+};
+
+// One effect's bypass, or one of its settings (one finished drag or click).
+class FxSettingCommand final : public Command {
+public:
+    static constexpr std::size_t kBypass = static_cast<std::size_t>(-1);   // `param` for the bypass switch (0 / 1)
+
+    FxSettingCommand(FxChain& chain, std::size_t slot, std::size_t param, float before, float after)
+        : chain_(&chain), slot_(slot), param_(param), before_(before), after_(after) {}
+
+    [[nodiscard]] std::string label() const override { return param_ == kBypass ? "Bypass Effect" : "Effect Setting"; }
+    void execute() override { apply(after_); }
+    void undo() override { apply(before_); }
+
+private:
+    void apply(float v) noexcept {
+        AudioEffect* e = chain_->at(slot_);
+        if (e == nullptr) return;
+        if (param_ == kBypass) e->setBypassed(v != 0.0f);
+        else if (param_ < e->paramCount()) e->setParam(param_, v);
+    }
+
+    FxChain* chain_;
+    std::size_t slot_;
+    std::size_t param_;
     float before_;
     float after_;
 };

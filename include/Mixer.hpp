@@ -5,6 +5,7 @@
 #include "AudioTrack.hpp"
 #include "MidiTrack.hpp"
 #include "ClapHost.hpp"
+#include "FxChain.hpp"
 #include "MidiInput.hpp"
 #include "Transport.hpp"
 
@@ -63,6 +64,7 @@ struct ReturnBus {
     std::atomic<float> pan{0.0f};
     std::atomic<bool> mute{false};
     std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
+    FxChain fx;   // built-in effects, after the CLAP plugin and before the bus fader
 
     std::vector<float> accumLeft;
     std::vector<float> accumRight;
@@ -128,6 +130,7 @@ struct MixerTrack {
     std::atomic<bool> solo{false};
     std::atomic<bool> removed{false};
     std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
+    FxChain fx;   // built-in effects, after the CLAP plugin and before the sends and the fader
     std::uint8_t colour{0};   // palette index for the UI (0 = none). UI thread only.
     bool collapsed{false};    // timeline lane folded to a thin strip. UI thread only.
     float laneHeight{0.0f};   // timeline lane height in pixels, 0 = the default. UI thread only.
@@ -327,6 +330,7 @@ private:
     std::vector<float> scratchRight_;
     std::vector<float> scratchMono_;   // a MIDI track's synth output before it goes to the strip
     double sampleRate_{48000.0};
+    std::size_t maxFrames_{1024};
     MidiPatternStore* midiPatterns_{nullptr};
     const Transport* midiTransport_{nullptr};
 

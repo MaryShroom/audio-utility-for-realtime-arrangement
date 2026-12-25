@@ -8,6 +8,42 @@
 
 namespace fs = std::filesystem;
 
+namespace {
+
+std::vector<ProjectEffect> captureFx(const FxChain& chain) {
+    std::vector<ProjectEffect> out;
+    for (std::size_t slot = 0; slot < kMaxFxSlots; ++slot) {
+        const AudioEffect* e = chain.at(slot);
+        if (e == nullptr) continue;
+        ProjectEffect pe;
+        pe.slot = slot;
+        pe.type = e->typeKey();
+        pe.bypass = e->isBypassed();
+        for (std::size_t i = 0; i < e->paramCount(); ++i) pe.params.emplace_back(e->paramInfo(i).name, e->param(i));
+        out.push_back(std::move(pe));
+    }
+    return out;
+}
+
+// Replaces a chain by the saved effects. An effect this version does not know is left out.
+void applyFx(FxChain& chain, const std::vector<ProjectEffect>& fx) {
+    chain.clear();
+    for (const ProjectEffect& pe : fx) {
+        if (pe.slot >= kMaxFxSlots) continue;
+        std::unique_ptr<AudioEffect> e = makeEffect(pe.type);
+        if (!e) continue;
+        for (const auto& [name, value] : pe.params) {
+            for (std::size_t i = 0; i < e->paramCount(); ++i) {
+                if (name == e->paramInfo(i).name) e->setParam(i, value);
+            }
+        }
+        e->setBypassed(pe.bypass);
+        (void)chain.insert(pe.slot, std::move(e));   // a second effect for the same slot is dropped
+    }
+}
+
+} // namespace
+
 std::string AudioPool::normalise(const std::string& path) {
     std::error_code ec;
     const fs::path abs = fs::absolute(fs::path(path), ec);
@@ -160,12 +196,13 @@ ProjectSession captureProject(const Mixer& mixer, const MidiPatternStore& patter
                                                slot.enabled.load(std::memory_order_acquire),
                                                slot.preFader.load(std::memory_order_acquire)});
         }
+        pt.fx = captureFx(mt.fx);
         out.tracks.push_back(std::move(pt));
     }
 
     for (std::size_t b = 0; b < mixer.returnBusCount(); ++b) {
         const ReturnBus& bus = mixer.returnBusAt(b);
-        out.returnBuses.push_back(ProjectReturnBus{bus.getGain(), bus.getPan(), bus.isMuted(), mixer.busCustomName(b)});
+        out.returnBuses.push_back(ProjectReturnBus{bus.getGain(), bus.getPan(), bus.isMuted(), mixer.busCustomName(b), captureFx(bus.fx)});
     }
 
     if (skipped != nullptr) *skipped = skippedCount;
@@ -246,6 +283,7 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
             mt.colour = pt.colour;
             mt.collapsed = pt.collapsed;
             mt.laneHeight = pt.laneHeight;
+            applyFx(mt.fx, pt.fx);
 
             mt.sendSlots = std::clamp(pt.sends.size(), kDefaultSendSlots, kMaxSendsPerTrack);
             for (std::size_t s = 0; s < pt.sends.size() && s < kMaxSendsPerTrack; ++s) {
@@ -293,6 +331,7 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
             bus.setPan(inFile ? session.returnBuses[b].pan : 0.0f);
             bus.setMute(inFile ? session.returnBuses[b].mute : false);
             mixer.setBusName(b, inFile ? session.returnBuses[b].name : std::string());
+            applyFx(bus.fx, inFile ? session.returnBuses[b].fx : std::vector<ProjectEffect>());
         }
 
         transport.stop();

@@ -16,6 +16,13 @@ class OnePoleFilter final : public AudioEffect {
 public:
     OnePoleFilter() = default;
 
+    [[nodiscard]] const char* typeKey() const noexcept override { return "filter"; }
+    [[nodiscard]] const char* typeName() const noexcept override { return "Filter"; }
+    [[nodiscard]] std::size_t paramCount() const noexcept override { return 2; }   // mode, cutoff
+    [[nodiscard]] EffectParamInfo paramInfo(std::size_t index) const noexcept override;
+    [[nodiscard]] float param(std::size_t index) const noexcept override;
+    void setParam(std::size_t index, float value) noexcept override;
+
     void prepare(double sampleRate, std::size_t maxBlockFrames) override;
     void reset() noexcept override;
     void process(std::span<float> left, std::span<float> right) noexcept override;

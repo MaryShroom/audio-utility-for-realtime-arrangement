@@ -151,7 +151,7 @@
 - [ ] **Per-track synths (MIDI tracks with their own instrument)**
   - [x] Give each MIDI track its own `PolySynth`, created only for MIDI tracks, instead of the one shared `pianoSynth` in `UiMain` (replaces the shared-synth step above)
   - [x] Render each track's synth into that track's buffer inside `Mixer`, so fader, pan, mute, solo and meter work on MIDI tracks
-  - [ ] Per-track effect slot (CLAP or built-in) that applies only to that instrument; CLAP instruments can be loaded on a track
+  - [ ] Per-track effect slots: built-in effects done (see the FX chain item); CLAP instruments / effects on a track still to do
   - [x] Separate voices per track: no voice stealing, and a NoteOff on one track can't cut a note on another
   - [ ] Per-track synth settings (waveform, ADSR) stored with the track and in the project file
   - [x] Release a track's own notes on stop or mute without touching other tracks
@@ -202,14 +202,15 @@
   - [ ] More return buses: 4 to start, "+ Bus" in the SENDS section adds one, up to 16 (built, not yet tried; one undo step; the project file keeps the bus and slot counts, a send to a bus the file lacks opens switched off). More than 16 would need a bigger array (FL Studio users may want it)
   - [ ] Remove a return bus / a send slot (needs care: sends point at buses by number, and a bus can hold a plugin)
   - [ ] Return bus strips in the mixer, after the track strips (a double line between them): name, meters, fader, pan, mute (no solo, dark band under the name). Double-click the name to rename it (one undo step; empty or blank keeps the old name). Names are saved in the project (`"name"` in `returnBuses`, old files open as "Bus N") and shown on the inspector's Bus buttons. Built, not yet tried (also in the detached mixer window)
-  - [ ] Return bus plugin UI (effect slots) so sends have something to do. Bus fader / pan / mute changes are undoable (see Undo for volume, pan, mute and solo)
+  - [ ] Return bus effects: the FX tab can target a return bus (see the FX chain item), so sends have something to do. Bus fader / pan / mute changes are undoable (see Undo for volume, pan, mute and solo)
   - [ ] Inspector: clip gain for audio clips. Built, not yet tried: a Gain slider in CLIP (dB, silence to +12 dB, snaps to 0 dB, double-click = 0 dB; one undo step per drag), `AudioClip::gain` applied by the audio thread (and the offline render), saved in the project as an optional `gain` (a file without it plays at 1). Duplicate and split keep it
   - [ ] The timeline draws a clip's waveform scaled by its gain (a clip louder than full scale draws full height). Built, not yet tried
   - [ ] Clip gain: right-click (or Ctrl+click) the Gain slider and type a dB value, Enter to apply (one undo step, Esc cancels, below -60 or `-inf` = silence, above +12 = +12). Built, not yet tried
   - [ ] MIDI clip transpose: CLIP section has [-] [+3 st] [+] (Shift = an octave, double-click the number = back to 0), one undo step per click, up to 48 semitones either way. It belongs to the clip, not the pattern, so clips sharing a pattern can differ; it is saved in the project (optional `"transpose"`), applied in playback and offline render, and shown in the clip's note preview. A note pushed outside C-2..G8 (0..127) is left out, not folded back. Built, not yet tried. The piano roll still shows the notes as written
   - [ ] Audio clip pitch (needs a pitch shifter)
   - [ ] Inspector tabs: TRACK / SENDS / CLIP are three tabs in a row at the top of the panel (same look as the browser's tabs) instead of three headings you fold; one section shows at a time, the tab row stays put while the content scrolls, switching tabs scrolls back to the top. The open tab is not saved in settings. Built, not yet tried
-  - [ ] Inspector: FX chain of the track (needs effect slots per track; built-in effects first, CLAP from the PLUGINS tab later)
+  - [ ] FX chain (built-in effects): every track and every return bus has 8 effect slots (`FxChain`), run in order after the CLAP plugin and before the sends and fader (bus: before the bus fader). Effects: Delay (time, feedback, mix) and Filter (low / high-pass, cutoff). The inspector's 4th tab FX shows one chain at a time; the top button steps through "Track: name", Bus 1, Bus 2 ...; per effect: On button (bypass), name, x (remove), a slider per setting (double-click = default; the Filter's mode is a button that steps), "+ Delay" / "+ Filter" at the bottom. Add, remove, bypass and each finished slider drag are one undo step each (removing keeps the effect, so undo brings back its settings). Saved in the project (optional `"fx"` on tracks and buses, settings by name; an effect this version does not know is skipped), copied by Duplicate track, rendered by Render. The audio thread never waits: taking an effect out waits (UI side, at most one block) until the audio thread has let go of it. Built, not yet tried in the real app. Not done: reordering effects, a tail that keeps ringing after a track is muted, effect latency for delay compensation (the two effects have none), a real window for each effect, more effects (reverb, EQ, compressor)
+  - [ ] CLAP plugins in the FX chain (the PLUGINS tab is still a placeholder)
   - [ ] Inspector: track Input / Output (input needs recording; output needs routing to a bus)
   - [ ] Undo for volume, pan, mute and solo: built for the inspector (a drag or a double-click reset is one step; not yet tried). Mixer strips (fader and pan drags, M / S clicks) tried and working. Still built, not yet tried: return buses, the detached mixer window, and the M / S buttons in the timeline's track headers, one step each (a drag that ends where it began adds none). Not undoable yet: the master fader
   - [ ] Mixer M / S buttons use the same inverted look as the track header buttons when on (dark fill, light letter), so they show in the blueprint theme. Built, not yet tried
@@ -275,7 +276,7 @@
   - [ ] Render keeps the loop region and the metronome out (by design for now); hosted CLAP plugins are not checked in a render
 - [ ] **Sends and plugins**
   - [ ] Send knobs on mixer strips and return-bus strips
-  - [ ] Plugin chain in the inspector (add, bypass, open CLAP plugin)
+  - [ ] CLAP plugins in the inspector's chain (add, bypass, open the plugin window). Built-in effects: see the FX chain item above
   
 ## Misc
 *Engine and housekeeping tasks that don't belong to a specific phase.*
