@@ -151,6 +151,13 @@ public:
     // Once per UI frame, main thread: runs the timers, the file-descriptor watches and the callbacks
     // the plugins asked for (a plugin window does not work without this), and finishes closing windows.
     static void pumpAll() noexcept;
+
+    // Changes a plugin makes on its own (in its window) reach the sound only through the host: the
+    // plugin hands them out as events (or asks for a flush) and the host gives them back on the next
+    // block. This number goes up each time a plugin does that, so the audio thread can run an idle
+    // block for it even when nothing plays. (Audio thread: compare with the last number seen.)
+    [[nodiscard]] static std::uint32_t flushGeneration() noexcept;
+    static void requestIdleFlush() noexcept;   // a plugin asked for a flush / for processing
     // True while some plugin has a window open or a timer running: the UI should wake up often.
     [[nodiscard]] static bool needsFastPump() noexcept;
     // The thread that calls pumpAll (for the plugin's thread check). Call once at start.
@@ -265,6 +272,11 @@ private:
     std::array<clap_audio_buffer_t, kMaxPorts> inPortBufs_{}, outPortBufs_{};
     void queryPorts() noexcept;
     std::atomic<bool> processError_{false};   // set on the audio thread, reported by pumpAll
+    // Parameter changes the plugin pushed out of process(); given back as input events on the next block
+    // (audio thread only).
+    static constexpr std::size_t kMaxEcho = 64;
+    std::array<clap_event_param_value_t, kMaxEcho> echo_{};
+    std::uint32_t echoCount_{0};
     std::vector<float> inScratchL_;
     std::vector<float> inScratchR_;
     std::string lastError_;

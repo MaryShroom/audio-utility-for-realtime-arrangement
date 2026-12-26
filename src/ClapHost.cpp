@@ -49,11 +49,29 @@ const clap_event_header_t* ClapPluginInstance::inEventsGet(
     return &self->blockParamEvents_[ref.index].header;
 }
 
+namespace { std::atomic<std::uint32_t> gFlushGen{0}; }
+
+std::uint32_t ClapPluginInstance::flushGeneration() noexcept { return gFlushGen.load(std::memory_order_relaxed); }
+void ClapPluginInstance::requestIdleFlush() noexcept { gFlushGen.fetch_add(1, std::memory_order_relaxed); }
+
 bool ClapPluginInstance::outEventsTryPush(
-    const clap_output_events_t* /*list*/,
-    const clap_event_header_t* /*event*/
+    const clap_output_events_t* list,
+    const clap_event_header_t* event
 ) noexcept {
-    return false;
+    if (list == nullptr || list->ctx == nullptr || event == nullptr) return false;
+    auto* self = static_cast<ClapPluginInstance*>(list->ctx);
+    if (event->space_id != CLAP_CORE_EVENT_SPACE_ID) return false;
+    // A setting changed in the plugin's window: keep it, give it back to the plugin next block, and note that the
+    // project's settings changed. (A plugin that waits for the host to hand its own changes back, as LSP's do,
+    // got no change of sound and no saved value while this said "no".)
+    if (event->type == CLAP_EVENT_PARAM_VALUE && event->size >= sizeof(clap_event_param_value_t)) {
+        if (self->echoCount_ < kMaxEcho) {
+            self->echo_[self->echoCount_++] = *reinterpret_cast<const clap_event_param_value_t*>(event);
+            self->stateDirty_.store(true, std::memory_order_relaxed);
+            requestIdleFlush();   // (one more block, so the echo gets delivered even when nothing plays)
+        }
+    }
+    return true;   // gestures and the rest: nothing to do with them
 }
 
 ClapPluginInstance::ClapPluginInstance(
@@ -509,6 +527,19 @@ bool ClapPluginInstance::processStereo(
     }
     queuedParamCount_.store(0u, std::memory_order_release);
 
+    // Settings the plugin changed itself during the last block come back as input events (see outEventsTryPush)
+    for (std::uint32_t i = 0; i < echoCount_ && paramCount < kMaxBlockParamEvents; ++i) {
+        clap_event_param_value_t cEv = echo_[i];
+        cEv.header.time = 0;
+        const std::uint16_t idx = static_cast<std::uint16_t>(paramCount);
+        blockParamEvents_[paramCount++] = cEv;
+        if (orderedBlockEventCount_ < kMaxBlockTotalEvents) {
+            orderedBlockEvents_[orderedBlockEventCount_++] = BlockEventRef{
+                .kind = EventKind::Param, .index = idx, .time = 0};
+        }
+    }
+    echoCount_ = 0;
+
     // Append explicit per-block parameter events
     for (const ClapParamEvent& pev : paramEvents) {
         if (paramCount >= kMaxBlockParamEvents) break;
@@ -761,10 +792,10 @@ struct ClapHostBridge {
     static void stateMarkDirty(const clap_host_t* host) noexcept {
         if (ClapPluginInstance* p = self(host)) p->stateDirty_.store(true);
     }
-    // params (not used yet: the plugin's own window changes its settings itself)
+    // params: a plugin asking for a flush gets one idle audio block (see rtAudioCallback)
     static void paramsRescan(const clap_host_t*, clap_param_rescan_flags) noexcept {}
     static void paramsClear(const clap_host_t*, clap_id, clap_param_clear_flags) noexcept {}
-    static void paramsRequestFlush(const clap_host_t*) noexcept {}
+    static void paramsRequestFlush(const clap_host_t*) noexcept { ClapPluginInstance::requestIdleFlush(); }
 };
 
 const void* ClapPluginInstance::hostGetExtension(const clap_host_t* /*host*/, const char* id) noexcept {
@@ -788,7 +819,7 @@ const void* ClapPluginInstance::hostGetExtension(const clap_host_t* /*host*/, co
 }
 
 void ClapPluginInstance::hostRequestRestart(const clap_host_t* /*host*/) noexcept {}
-void ClapPluginInstance::hostRequestProcess(const clap_host_t* /*host*/) noexcept {}
+void ClapPluginInstance::hostRequestProcess(const clap_host_t* /*host*/) noexcept { requestIdleFlush(); }
 void ClapPluginInstance::hostRequestCallback(const clap_host_t* host) noexcept {
     if (ClapPluginInstance* p = ClapHostBridge::self(host)) p->callbackRequested_.store(true);
 }

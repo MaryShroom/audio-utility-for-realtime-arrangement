@@ -130,6 +130,7 @@ struct RtAudioContext {
     std::size_t tailFrames{0};   // how long the effects keep ringing after play stops (frames)
     std::size_t tailLeft{0};
     bool needClean{false};       // stopped (not paused): the next play starts with empty effects
+    std::uint32_t flushSeen{0};  // ClapPluginInstance::flushGeneration() at the last block
 };
 
 static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept {
@@ -147,6 +148,15 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
             ctx->tailLeft = ctx->mixer->hasEffects() ? ctx->tailFrames : 0;   // echoes and reverb ring out
         }
         if (ctx->transport->state() == TransportState::Stopped) ctx->needClean = true;
+        // A plugin changed a setting in its window (or asked for a flush) while nothing plays: its effects
+        // run one block on silence, and the next one for what they hand back, so the change reaches the
+        // sound and the saved settings. The output is thrown away.
+        const std::uint32_t flushNow = ClapPluginInstance::flushGeneration();
+        if (flushNow != ctx->flushSeen && ctx->tailLeft == 0 && ctx->mixer->hasEffects()) {
+            ctx->flushSeen = flushNow;
+            const std::size_t n = std::min(static_cast<std::size_t>(frames), ctx->scratchCap);
+            ctx->mixer->renderMaster(0, n, std::span<float>(ctx->scratchL, n), std::span<float>(ctx->scratchR, n), true);
+        }
         if (ctx->tailLeft > 0) {
             // Nothing plays, but the effects keep running on silence so their tails fade out.
             const std::size_t n = std::min({static_cast<std::size_t>(frames), ctx->scratchCap, ctx->tailLeft});
@@ -166,6 +176,7 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
         ctx->tailLeft = 0;
     }
     ctx->wasPlaying = true;
+    ctx->flushSeen = ClapPluginInstance::flushGeneration();   // (playing: every block is processed anyway)
 
     const std::size_t n = std::min<std::size_t>(static_cast<std::size_t>(frames), ctx->scratchCap);
 
