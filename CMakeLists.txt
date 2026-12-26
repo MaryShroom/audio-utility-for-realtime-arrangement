@@ -153,6 +153,7 @@ if(AURA_ENABLE_UI)
         src/ui/UiRenderer.cpp
         src/ui/UiWindow.cpp
         src/ui/OsWindow.cpp
+        src/ui/PluginWindow.cpp
         src/ui/DetachedMixer.cpp
         src/ui/AppSettings.cpp
         src/ui/SettingsDropdown.cpp

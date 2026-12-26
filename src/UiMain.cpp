@@ -20,6 +20,7 @@
 #include "ui/DetachedMixer.hpp"
 #include "ui/OsPopupMenu.hpp"
 #include "ui/OsWindow.hpp"
+#include "ui/PluginWindow.hpp"
 #include "ui/UiRenderer.hpp"
 #include "ui/UiSnapshot.hpp"
 #include "ui/UiWindow.hpp"
@@ -198,6 +199,7 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
 
 int main(int argc, char** argv) {
     ClapPluginInstance::setMainThread();   // plugin windows and timers belong to this thread
+    ClapPluginInstance::setEmbedFactory(&aura::ui::PluginWindow::make);   // a window for plugins that have none of their own
     Metronome metronome;
     metronome.setEnabled(false);
 
@@ -399,6 +401,7 @@ int main(int argc, char** argv) {
     window.setExtraEventHandler(
         [](const SDL_Event& ev, void* user) {
             auto* w = static_cast<ExtraWindows*>(user);
+            if (aura::ui::PluginWindow::handleEvent(ev)) return;   // a plugin's window
             if (!w->popup->handleEvent(ev) && !w->mixer->handleEvent(ev)) w->roll->handleEvent(ev);
         },
         &extraWindows);

@@ -78,6 +78,20 @@ struct ClapParamEvent {
     return written;
 }
 
+// A window the host makes for a plugin that cannot open its own (many plugins only draw inside a
+// window the host gives them: "embedded"). Implemented by the UI (SDL); ClapHost knows no SDL.
+class ClapEmbedWindow {
+public:
+    virtual ~ClapEmbedWindow() = default;
+    // A hidden X11 window of this size. False: no such window can be made (for example native Wayland).
+    virtual bool create(const char* title, std::uint32_t width, std::uint32_t height) = 0;
+    [[nodiscard]] virtual unsigned long x11Id() const = 0;   // the native window the plugin draws into
+    virtual void setSize(std::uint32_t width, std::uint32_t height) = 0;
+    virtual void show() = 0;
+    [[nodiscard]] virtual bool closeRequested() const = 0;   // the user pressed the window's close button
+};
+using ClapEmbedFactory = std::unique_ptr<ClapEmbedWindow> (*)();
+
 class ClapPluginInstance {
     friend struct ClapHostBridge;   // the host callbacks the plugin calls (ClapHost.cpp)
 public:
@@ -137,6 +151,8 @@ public:
     [[nodiscard]] static bool needsFastPump() noexcept;
     // The thread that calls pumpAll (for the plugin's thread check). Call once at start.
     static void setMainThread() noexcept;
+    // How to make a window for a plugin that has no floating window of its own (null: none).
+    static void setEmbedFactory(ClapEmbedFactory factory) noexcept;
 
     // Queries CLAP_EXT_LATENCY if exposed by the plugin
     [[nodiscard]] std::uint32_t getReportedLatencySamples() const noexcept;
@@ -217,6 +233,7 @@ private:
     std::vector<FdWatch> fds_;
     clap_id nextTimerId_{1};
     bool guiCreated_{false};
+    std::unique_ptr<ClapEmbedWindow> embedWin_;   // set while the window is one we made for the plugin
     bool guiOpen_{false};
     std::atomic<bool> guiClosedByPlugin_{false};
     std::atomic<bool> guiWasDestroyed_{false};

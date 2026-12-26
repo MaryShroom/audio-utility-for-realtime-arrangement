@@ -14,6 +14,16 @@
 
 namespace {
 thread_local bool tlAudioThread = false;   // true on the thread that has called processStereo
+ClapEmbedFactory gEmbedFactory = nullptr;
+
+// start_processing / stop_processing are "audio thread" calls. They are made from the UI thread here, at
+// a moment when no audio block can be inside the plugin (it is not in a chain yet, or has just left it),
+// so for the plugin's thread check this thread is the audio thread for the length of the call.
+struct AsAudioThread {
+    bool previous;
+    AsAudioThread() noexcept : previous(tlAudioThread) { tlAudioThread = true; }
+    ~AsAudioThread() { tlAudioThread = previous; }
+};
 }
 
 std::uint32_t ClapPluginInstance::inEventsSize(const clap_input_events_t* list) noexcept {
@@ -220,6 +230,7 @@ void ClapPluginInstance::copyHostState(ClapPluginInstance& other) noexcept {
     other.fds_.clear();
     nextTimerId_ = other.nextTimerId_;
     guiCreated_ = std::exchange(other.guiCreated_, false);
+    embedWin_ = std::move(other.embedWin_);
     guiOpen_ = std::exchange(other.guiOpen_, false);
     guiClosedByPlugin_.store(other.guiClosedByPlugin_.exchange(false));
     guiWasDestroyed_.store(other.guiWasDestroyed_.exchange(false));
@@ -297,6 +308,7 @@ void ClapPluginInstance::deactivate() noexcept {
 bool ClapPluginInstance::startProcessing() noexcept {
     if (!plugin_ || !active_) return false;
     if (processing_) return true;
+    const AsAudioThread audioScope;
     if (plugin_->start_processing && !plugin_->start_processing(plugin_)) {
         lastError_ = "CLAP plugin start_processing() failed";
         return false;
@@ -307,6 +319,7 @@ bool ClapPluginInstance::startProcessing() noexcept {
 
 void ClapPluginInstance::stopProcessing() noexcept {
     if (plugin_ && processing_ && plugin_->stop_processing) {
+        const AsAudioThread audioScope;
         plugin_->stop_processing(plugin_);
     }
     processing_ = false;
@@ -594,7 +607,12 @@ struct ClapHostBridge {
 
     // gui
     static void guiResizeHintsChanged(const clap_host_t*) noexcept {}
-    static bool guiRequestResize(const clap_host_t*, std::uint32_t, std::uint32_t) noexcept { return false; }
+    static bool guiRequestResize(const clap_host_t* host, std::uint32_t w, std::uint32_t h) noexcept {
+        ClapPluginInstance* p = self(host);
+        if (p == nullptr || !p->embedWin_) return false;   // (a floating window sizes itself)
+        p->embedWin_->setSize(w, h);
+        return true;
+    }
     static bool guiRequestShow(const clap_host_t*) noexcept { return false; }
     static bool guiRequestHide(const clap_host_t*) noexcept { return false; }
     static void guiClosed(const clap_host_t* host, bool wasDestroyed) noexcept {
@@ -702,6 +720,10 @@ void ClapPluginInstance::unregisterSelf() noexcept {
     gRegistry.erase(std::remove(gRegistry.begin(), gRegistry.end(), this), gRegistry.end());
 }
 
+void ClapPluginInstance::setEmbedFactory(ClapEmbedFactory factory) noexcept {
+    gEmbedFactory = factory;
+}
+
 void ClapPluginInstance::setMainThread() noexcept {
     gMainThread = std::this_thread::get_id();
     gMainThreadSet.store(true);
@@ -770,6 +792,9 @@ void ClapPluginInstance::pumpOne() noexcept {
         }
     }
 
+    if (embedWin_ && embedWin_->closeRequested()) {   // the user closed the window we made for the plugin
+        closeGui();
+    }
     if (guiClosedByPlugin_.exchange(false)) {   // the user closed the plugin's window
         const bool destroyed = guiWasDestroyed_.exchange(false);
         if (guiCreated_ && guiExt_ != nullptr && !destroyed) guiExt_->destroy(plugin_);
@@ -786,27 +811,55 @@ bool ClapPluginInstance::openGui(const std::string& title, std::string& why) {
     }
     if (guiOpen_) return true;
     if (!guiCreated_) {
+        // 1. The plugin's own floating window.
         const char* apis[] = {CLAP_WINDOW_API_X11, CLAP_WINDOW_API_WAYLAND};
-        bool made = false;
         for (const char* api : apis) {
             if (guiExt_->is_api_supported(plugin_, api, true) && guiExt_->create(plugin_, api, true)) {
-                made = true;
+                guiCreated_ = true;
                 break;
             }
         }
-        if (!made) {
-            why = "This plugin cannot open a floating window here.";
-            return false;
+        // 2. Else a window of ours for the plugin to draw into (embedded). Many plugins only do this.
+        if (!guiCreated_) {
+            if (gEmbedFactory == nullptr || !guiExt_->set_parent || !guiExt_->get_size ||
+                !guiExt_->is_api_supported(plugin_, CLAP_WINDOW_API_X11, false)) {
+                why = "This plugin cannot open a window here.";
+                return false;
+            }
+            if (!guiExt_->create(plugin_, CLAP_WINDOW_API_X11, false)) {
+                why = "The plugin could not create its window.";
+                return false;
+            }
+            std::uint32_t w = 800, h = 600;
+            if (!guiExt_->get_size(plugin_, &w, &h) || w == 0 || h == 0) { w = 800; h = 600; }
+            std::unique_ptr<ClapEmbedWindow> win = gEmbedFactory();
+            if (!win || !win->create(title.c_str(), w, h)) {
+                guiExt_->destroy(plugin_);
+                why = "Could not make a window for the plugin (it needs X11; native Wayland is not supported for this).";
+                return false;
+            }
+            clap_window_t parent{};
+            parent.api = CLAP_WINDOW_API_X11;
+            parent.x11 = static_cast<clap_xwnd>(win->x11Id());
+            embedWin_ = std::move(win);   // (set first: the plugin may ask for a resize while it attaches)
+            if (!guiExt_->set_parent(plugin_, &parent)) {
+                guiExt_->destroy(plugin_);
+                embedWin_.reset();
+                why = "The plugin would not attach to its window.";
+                return false;
+            }
+            guiCreated_ = true;
         }
-        guiCreated_ = true;
     }
-    if (guiExt_->suggest_title) guiExt_->suggest_title(plugin_, title.c_str());
+    if (!embedWin_ && guiExt_->suggest_title) guiExt_->suggest_title(plugin_, title.c_str());
     if (!guiExt_->show(plugin_)) {
         guiExt_->destroy(plugin_);
+        embedWin_.reset();
         guiCreated_ = false;
         why = "The plugin would not show its window.";
         return false;
     }
+    if (embedWin_) embedWin_->show();
     guiOpen_ = true;
     guiClosedByPlugin_.store(false);
     return true;
@@ -818,6 +871,7 @@ void ClapPluginInstance::closeGui() noexcept {
         guiExt_->destroy(plugin_);
         stateDirty_.store(true);
     }
+    embedWin_.reset();   // (after the plugin let go of it)
     guiCreated_ = false;
     guiOpen_ = false;
     guiClosedByPlugin_.store(false);
