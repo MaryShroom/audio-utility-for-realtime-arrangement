@@ -197,6 +197,7 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
 } // namespace
 
 int main(int argc, char** argv) {
+    ClapPluginInstance::setMainThread();   // plugin windows and timers belong to this thread
     Metronome metronome;
     metronome.setEnabled(false);
 
@@ -724,6 +725,7 @@ int main(int argc, char** argv) {
         : 0.016;
         prevFrameMs = frameStartMs;
         const float dtSec = static_cast<float>(std::clamp(rawDtSec, 0.0, 0.1));
+        ClapPluginInstance::pumpAll();   // plugin timers, callbacks and windows being closed
 
         aura::ui::MouseInputState mouse = window.mouseState();
 
@@ -1576,6 +1578,10 @@ int main(int argc, char** argv) {
                     ui::InspectorView::FxSlot& fs = iv.fx[i];
                     fs.used = true;
                     fs.bypassed = e->isBypassed();
+                    if (const auto* ce = dynamic_cast<const ClapEffect*>(e)) {
+                        fs.hasGui = ce->hasGui();
+                        fs.guiOpen = ce->guiOpen();
+                    }
                     std::snprintf(fs.name, sizeof fs.name, "%s", e->typeName());
                     fs.paramCount = static_cast<int>(std::min<std::size_t>(e->paramCount(), fs.params.size()));
                     for (int p = 0; p < fs.paramCount; ++p) {
@@ -1635,6 +1641,13 @@ int main(int argc, char** argv) {
                 if (is.fxRemoveReady && e != nullptr) {
                     undoStack.execute(std::make_unique<FxSlotCommand>(*chain, slot, FxSlotCommand::Mode::Remove, nullptr));
                 }
+                if (is.fxOpenReady) {   // a plugin's own window (not an undo step: it changes nothing in the project by itself)
+                    if (auto* ce = dynamic_cast<ClapEffect*>(e)) {
+                        std::string why;
+                        if (ce->guiOpen()) ce->closeGui();
+                        else if (!ce->openGui(why)) toastState.push(why, aura::ui::ToastLevel::Error);
+                    }
+                }
                 if (is.fxPickReady && is.fxPickIndex >= 0 && static_cast<std::size_t>(is.fxPickIndex) < clapPlugins.size()) {
                     const ClapPluginEntry& entry = clapPlugins[static_cast<std::size_t>(is.fxPickIndex)];
                     const std::size_t free = chain->firstFree();
@@ -1656,7 +1669,7 @@ int main(int argc, char** argv) {
                 }
             }
             is.fxParamReady = is.fxCommitReady = is.fxChoiceReady = is.fxResetReady = false;
-            is.fxBypassReady = is.fxRemoveReady = is.fxAddReady = is.fxPickReady = false;
+            is.fxBypassReady = is.fxRemoveReady = is.fxAddReady = is.fxPickReady = is.fxOpenReady = false;
             if (iv.hasTrack) {
                 MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(iv.track));
                 if (is.gainReady) t.setGain(is.newGain);
@@ -2780,6 +2793,7 @@ int main(int argc, char** argv) {
         (nowAfterRenderMs <= activeHoldUntilMs);
 
         pollTimeoutMs = keepHighFps ? 0 : settings.idleWaitMs;
+        if (ClapPluginInstance::needsFastPump()) pollTimeoutMs = std::min(pollTimeoutMs, 16);   // a plugin window is open: its timers need us
 
         window.paceFrame(frameStartMs);
 

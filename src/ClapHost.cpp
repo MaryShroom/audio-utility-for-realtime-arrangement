@@ -1,11 +1,20 @@
 #include "ClapHost.hpp"
 
 #include <dlfcn.h>
+#include <poll.h>
 
 #include <algorithm>
+#include <chrono>
+#include <iostream>
+#include <mutex>
+#include <thread>
 #include <utility>
 #include <cmath>
 #include <cstring>
+
+namespace {
+thread_local bool tlAudioThread = false;   // true on the thread that has called processStereo
+}
 
 std::uint32_t ClapPluginInstance::inEventsSize(const clap_input_events_t* list) noexcept {
     if (!list || !list->ctx) return 0;
@@ -103,7 +112,14 @@ ClapPluginInstance::ClapPluginInstance(
         latencyExt_ = static_cast<const clap_plugin_latency_t*>(
             plugin_->get_extension(plugin_, CLAP_EXT_LATENCY)
         );
+        guiExt_ = static_cast<const clap_plugin_gui_t*>(plugin_->get_extension(plugin_, CLAP_EXT_GUI));
+        stateExt_ = static_cast<const clap_plugin_state_t*>(plugin_->get_extension(plugin_, CLAP_EXT_STATE));
+        timerExt_ = static_cast<const clap_plugin_timer_support_t*>(plugin_->get_extension(plugin_, CLAP_EXT_TIMER_SUPPORT));
+        fdExt_ = static_cast<const clap_plugin_posix_fd_support_t*>(plugin_->get_extension(plugin_, CLAP_EXT_POSIX_FD_SUPPORT));
+        if (guiExt_ != nullptr && (!guiExt_->create || !guiExt_->destroy || !guiExt_->show || !guiExt_->is_api_supported)) guiExt_ = nullptr;
+        if (stateExt_ != nullptr && (!stateExt_->save || !stateExt_->load)) stateExt_ = nullptr;
     }
+    registerSelf();
 }
 
 ClapPluginInstance::~ClapPluginInstance() noexcept {
@@ -144,6 +160,8 @@ ClapPluginInstance::ClapPluginInstance(ClapPluginInstance&& other) noexcept
         inEvents_.ctx = this;
         outEvents_.ctx = this;
     }
+    copyHostState(other);
+    registerSelf();
 }
 
 ClapPluginInstance& ClapPluginInstance::operator=(ClapPluginInstance&& other) noexcept {
@@ -185,11 +203,35 @@ ClapPluginInstance& ClapPluginInstance::operator=(ClapPluginInstance&& other) no
             inEvents_.ctx = this;
             outEvents_.ctx = this;
         }
+        copyHostState(other);
+        registerSelf();
     }
     return *this;
 }
 
+void ClapPluginInstance::copyHostState(ClapPluginInstance& other) noexcept {
+    guiExt_ = std::exchange(other.guiExt_, nullptr);
+    stateExt_ = std::exchange(other.stateExt_, nullptr);
+    timerExt_ = std::exchange(other.timerExt_, nullptr);
+    fdExt_ = std::exchange(other.fdExt_, nullptr);
+    timers_ = std::move(other.timers_);
+    fds_ = std::move(other.fds_);
+    other.timers_.clear();
+    other.fds_.clear();
+    nextTimerId_ = other.nextTimerId_;
+    guiCreated_ = std::exchange(other.guiCreated_, false);
+    guiOpen_ = std::exchange(other.guiOpen_, false);
+    guiClosedByPlugin_.store(other.guiClosedByPlugin_.exchange(false));
+    guiWasDestroyed_.store(other.guiWasDestroyed_.exchange(false));
+    callbackRequested_.store(other.callbackRequested_.exchange(false));
+    stateDirty_.store(other.stateDirty_.exchange(false));
+}
+
 void ClapPluginInstance::release() noexcept {
+    closeGui();   // the window goes before the plugin does
+    timers_.clear();
+    fds_.clear();
+    unregisterSelf();
     stopProcessing();
     deactivate();
     if (plugin_) {
@@ -199,6 +241,10 @@ void ClapPluginInstance::release() noexcept {
         plugin_ = nullptr;
     }
     latencyExt_ = nullptr;
+    guiExt_ = nullptr;
+    stateExt_ = nullptr;
+    timerExt_ = nullptr;
+    fdExt_ = nullptr;
     factory_ = nullptr;
     if (entry_) {
         if (entry_->deinit) {
@@ -338,6 +384,7 @@ bool ClapPluginInstance::processStereo(
     std::size_t transportBlockStartFrame,
     std::span<const ClapParamEvent> paramEvents
 ) noexcept {
+    tlAudioThread = true;   // (for the plugin's thread check)
     if (!plugin_ || !active_ || !plugin_->process) {
         queuedParamCount_.store(0u, std::memory_order_release);
         return false;
@@ -518,16 +565,298 @@ bool ClapPluginInstance::processStereo(
     return status != CLAP_PROCESS_ERROR;
 }
 
-const void* ClapPluginInstance::hostGetExtension(
-    const clap_host_t* /*host*/,
-    const char* /*extensionId*/
-) noexcept {
+namespace {
+
+std::mutex gRegistryMutex;
+std::vector<ClapPluginInstance*> gRegistry;
+std::thread::id gMainThread;
+std::atomic<bool> gMainThreadSet{false};
+
+std::uint64_t nowMs() noexcept {
+    using namespace std::chrono;
+    return static_cast<std::uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+constexpr std::size_t kMaxStateBytes = 64u * 1024u * 1024u;   // a plugin state bigger than this is refused
+
+struct ReadCtx {
+    const std::vector<std::uint8_t>* data;
+    std::size_t pos;
+};
+
+} // namespace
+
+// The functions the plugin calls on the host. `host->host_data` is the ClapPluginInstance.
+struct ClapHostBridge {
+    static ClapPluginInstance* self(const clap_host_t* host) noexcept {
+        return host != nullptr ? static_cast<ClapPluginInstance*>(host->host_data) : nullptr;
+    }
+
+    // gui
+    static void guiResizeHintsChanged(const clap_host_t*) noexcept {}
+    static bool guiRequestResize(const clap_host_t*, std::uint32_t, std::uint32_t) noexcept { return false; }
+    static bool guiRequestShow(const clap_host_t*) noexcept { return false; }
+    static bool guiRequestHide(const clap_host_t*) noexcept { return false; }
+    static void guiClosed(const clap_host_t* host, bool wasDestroyed) noexcept {
+        if (ClapPluginInstance* p = self(host)) {
+            p->guiWasDestroyed_.store(wasDestroyed);
+            p->guiClosedByPlugin_.store(true);
+        }
+    }
+    // timer-support
+    static bool registerTimer(const clap_host_t* host, std::uint32_t periodMs, clap_id* id) noexcept {
+        ClapPluginInstance* p = self(host);
+        if (p == nullptr || id == nullptr) return false;
+        ClapPluginInstance::Timer t;
+        t.id = p->nextTimerId_++;
+        t.periodMs = std::max<std::uint32_t>(periodMs, 10u);
+        t.nextMs = nowMs() + t.periodMs;
+        p->timers_.push_back(t);
+        *id = t.id;
+        return true;
+    }
+    static bool unregisterTimer(const clap_host_t* host, clap_id id) noexcept {
+        ClapPluginInstance* p = self(host);
+        if (p == nullptr) return false;
+        const auto it = std::find_if(p->timers_.begin(), p->timers_.end(), [id](const ClapPluginInstance::Timer& t) { return t.id == id; });
+        if (it == p->timers_.end()) return false;
+        p->timers_.erase(it);
+        return true;
+    }
+    // posix-fd-support
+    static bool registerFd(const clap_host_t* host, int fd, clap_posix_fd_flags_t flags) noexcept {
+        ClapPluginInstance* p = self(host);
+        if (p == nullptr || fd < 0) return false;
+        p->fds_.push_back(ClapPluginInstance::FdWatch{fd, flags});
+        return true;
+    }
+    static bool modifyFd(const clap_host_t* host, int fd, clap_posix_fd_flags_t flags) noexcept {
+        ClapPluginInstance* p = self(host);
+        if (p == nullptr) return false;
+        for (auto& w : p->fds_) if (w.fd == fd) { w.flags = flags; return true; }
+        return false;
+    }
+    static bool unregisterFd(const clap_host_t* host, int fd) noexcept {
+        ClapPluginInstance* p = self(host);
+        if (p == nullptr) return false;
+        const auto it = std::find_if(p->fds_.begin(), p->fds_.end(), [fd](const ClapPluginInstance::FdWatch& w) { return w.fd == fd; });
+        if (it == p->fds_.end()) return false;
+        p->fds_.erase(it);
+        return true;
+    }
+    // thread-check
+    static bool isMainThread(const clap_host_t*) noexcept {
+        return !gMainThreadSet.load() || std::this_thread::get_id() == gMainThread;
+    }
+    static bool isAudioThread(const clap_host_t*) noexcept { return tlAudioThread; }
+    // log
+    static void log(const clap_host_t* host, clap_log_severity severity, const char* msg) noexcept {
+        if (severity < CLAP_LOG_WARNING || msg == nullptr) return;   // only problems
+        std::cerr << "AURA: plugin says: " << msg << '\n';
+        (void)host;
+    }
+    // state
+    static void stateMarkDirty(const clap_host_t* host) noexcept {
+        if (ClapPluginInstance* p = self(host)) p->stateDirty_.store(true);
+    }
+    // params (not used yet: the plugin's own window changes its settings itself)
+    static void paramsRescan(const clap_host_t*, clap_param_rescan_flags) noexcept {}
+    static void paramsClear(const clap_host_t*, clap_id, clap_param_clear_flags) noexcept {}
+    static void paramsRequestFlush(const clap_host_t*) noexcept {}
+};
+
+const void* ClapPluginInstance::hostGetExtension(const clap_host_t* /*host*/, const char* id) noexcept {
+    if (id == nullptr) return nullptr;
+    static const clap_host_gui_t gui{ClapHostBridge::guiResizeHintsChanged, ClapHostBridge::guiRequestResize,
+                                     ClapHostBridge::guiRequestShow, ClapHostBridge::guiRequestHide, ClapHostBridge::guiClosed};
+    static const clap_host_timer_support_t timer{ClapHostBridge::registerTimer, ClapHostBridge::unregisterTimer};
+    static const clap_host_posix_fd_support_t fd{ClapHostBridge::registerFd, ClapHostBridge::modifyFd, ClapHostBridge::unregisterFd};
+    static const clap_host_thread_check_t threads{ClapHostBridge::isMainThread, ClapHostBridge::isAudioThread};
+    static const clap_host_log_t logger{ClapHostBridge::log};
+    static const clap_host_state_t state{ClapHostBridge::stateMarkDirty};
+    static const clap_host_params_t params{ClapHostBridge::paramsRescan, ClapHostBridge::paramsClear, ClapHostBridge::paramsRequestFlush};
+    if (std::strcmp(id, CLAP_EXT_GUI) == 0) return &gui;
+    if (std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0) return &timer;
+    if (std::strcmp(id, CLAP_EXT_POSIX_FD_SUPPORT) == 0) return &fd;
+    if (std::strcmp(id, CLAP_EXT_THREAD_CHECK) == 0) return &threads;
+    if (std::strcmp(id, CLAP_EXT_LOG) == 0) return &logger;
+    if (std::strcmp(id, CLAP_EXT_STATE) == 0) return &state;
+    if (std::strcmp(id, CLAP_EXT_PARAMS) == 0) return &params;
     return nullptr;
 }
 
 void ClapPluginInstance::hostRequestRestart(const clap_host_t* /*host*/) noexcept {}
 void ClapPluginInstance::hostRequestProcess(const clap_host_t* /*host*/) noexcept {}
-void ClapPluginInstance::hostRequestCallback(const clap_host_t* /*host*/) noexcept {}
+void ClapPluginInstance::hostRequestCallback(const clap_host_t* host) noexcept {
+    if (ClapPluginInstance* p = ClapHostBridge::self(host)) p->callbackRequested_.store(true);
+}
+
+void ClapPluginInstance::registerSelf() noexcept {
+    if (plugin_ == nullptr) return;
+    std::lock_guard<std::mutex> lock(gRegistryMutex);
+    if (std::find(gRegistry.begin(), gRegistry.end(), this) == gRegistry.end()) gRegistry.push_back(this);
+}
+
+void ClapPluginInstance::unregisterSelf() noexcept {
+    std::lock_guard<std::mutex> lock(gRegistryMutex);
+    gRegistry.erase(std::remove(gRegistry.begin(), gRegistry.end(), this), gRegistry.end());
+}
+
+void ClapPluginInstance::setMainThread() noexcept {
+    gMainThread = std::this_thread::get_id();
+    gMainThreadSet.store(true);
+}
+
+bool ClapPluginInstance::needsFastPump() noexcept {
+    std::lock_guard<std::mutex> lock(gRegistryMutex);
+    for (const ClapPluginInstance* p : gRegistry) {
+        if (p->guiOpen_) return true;
+    }
+    return false;
+}
+
+void ClapPluginInstance::pumpAll() noexcept {
+    std::vector<ClapPluginInstance*> all;
+    {
+        std::lock_guard<std::mutex> lock(gRegistryMutex);
+        all = gRegistry;
+    }
+    for (ClapPluginInstance* p : all) {
+        {
+            std::lock_guard<std::mutex> lock(gRegistryMutex);   // (a callback may have destroyed it)
+            if (std::find(gRegistry.begin(), gRegistry.end(), p) == gRegistry.end()) continue;
+        }
+        p->pumpOne();
+    }
+}
+
+void ClapPluginInstance::pumpOne() noexcept {
+    if (plugin_ == nullptr) return;
+    if (callbackRequested_.exchange(false) && plugin_->on_main_thread) plugin_->on_main_thread(plugin_);
+
+    if (timerExt_ != nullptr && timerExt_->on_timer && !timers_.empty()) {
+        const std::uint64_t now = nowMs();
+        std::vector<clap_id> due;
+        for (Timer& t : timers_) {
+            if (now >= t.nextMs) {
+                t.nextMs = now + t.periodMs;
+                due.push_back(t.id);
+            }
+        }
+        for (const clap_id id : due) {
+            const bool still = std::any_of(timers_.begin(), timers_.end(), [id](const Timer& t) { return t.id == id; });
+            if (still) timerExt_->on_timer(plugin_, id);
+        }
+    }
+
+    if (fdExt_ != nullptr && fdExt_->on_fd && !fds_.empty()) {
+        std::vector<pollfd> pfds;
+        for (const FdWatch& w : fds_) {
+            short ev = 0;
+            if (w.flags & CLAP_POSIX_FD_READ) ev |= POLLIN;
+            if (w.flags & CLAP_POSIX_FD_WRITE) ev |= POLLOUT;
+            pfds.push_back(pollfd{w.fd, ev, 0});
+        }
+        if (poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 0) > 0) {
+            for (const pollfd& pf : pfds) {
+                if (pf.revents == 0) continue;
+                std::uint32_t f = 0;
+                if (pf.revents & POLLIN) f |= CLAP_POSIX_FD_READ;
+                if (pf.revents & POLLOUT) f |= CLAP_POSIX_FD_WRITE;
+                if (pf.revents & (POLLERR | POLLHUP | POLLNVAL)) f |= CLAP_POSIX_FD_ERROR;
+                const bool still = std::any_of(fds_.begin(), fds_.end(), [&pf](const FdWatch& w) { return w.fd == pf.fd; });
+                if (still) fdExt_->on_fd(plugin_, pf.fd, f);
+            }
+        }
+    }
+
+    if (guiClosedByPlugin_.exchange(false)) {   // the user closed the plugin's window
+        const bool destroyed = guiWasDestroyed_.exchange(false);
+        if (guiCreated_ && guiExt_ != nullptr && !destroyed) guiExt_->destroy(plugin_);
+        guiCreated_ = false;
+        guiOpen_ = false;
+        stateDirty_.store(true);   // the settings may have changed in there
+    }
+}
+
+bool ClapPluginInstance::openGui(const std::string& title, std::string& why) {
+    if (plugin_ == nullptr || guiExt_ == nullptr) {
+        why = "This plugin has no window.";
+        return false;
+    }
+    if (guiOpen_) return true;
+    if (!guiCreated_) {
+        const char* apis[] = {CLAP_WINDOW_API_X11, CLAP_WINDOW_API_WAYLAND};
+        bool made = false;
+        for (const char* api : apis) {
+            if (guiExt_->is_api_supported(plugin_, api, true) && guiExt_->create(plugin_, api, true)) {
+                made = true;
+                break;
+            }
+        }
+        if (!made) {
+            why = "This plugin cannot open a floating window here.";
+            return false;
+        }
+        guiCreated_ = true;
+    }
+    if (guiExt_->suggest_title) guiExt_->suggest_title(plugin_, title.c_str());
+    if (!guiExt_->show(plugin_)) {
+        guiExt_->destroy(plugin_);
+        guiCreated_ = false;
+        why = "The plugin would not show its window.";
+        return false;
+    }
+    guiOpen_ = true;
+    guiClosedByPlugin_.store(false);
+    return true;
+}
+
+void ClapPluginInstance::closeGui() noexcept {
+    if (guiCreated_ && guiExt_ != nullptr) {
+        if (guiOpen_ && guiExt_->hide) guiExt_->hide(plugin_);
+        guiExt_->destroy(plugin_);
+        stateDirty_.store(true);
+    }
+    guiCreated_ = false;
+    guiOpen_ = false;
+    guiClosedByPlugin_.store(false);
+}
+
+bool ClapPluginInstance::saveState(std::vector<std::uint8_t>& out) {
+    out.clear();
+    if (plugin_ == nullptr || stateExt_ == nullptr) return false;
+    clap_ostream_t stream{};
+    stream.ctx = &out;
+    stream.write = [](const clap_ostream_t* s, const void* buffer, std::uint64_t size) -> std::int64_t {
+        auto* v = static_cast<std::vector<std::uint8_t>*>(s->ctx);
+        if (v->size() + size > kMaxStateBytes) return -1;
+        const auto* p = static_cast<const std::uint8_t*>(buffer);
+        v->insert(v->end(), p, p + size);
+        return static_cast<std::int64_t>(size);
+    };
+    if (!stateExt_->save(plugin_, &stream)) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+bool ClapPluginInstance::loadState(const std::vector<std::uint8_t>& in) {
+    if (plugin_ == nullptr || stateExt_ == nullptr || in.empty()) return false;
+    ReadCtx ctx{&in, 0};
+    clap_istream_t stream{};
+    stream.ctx = &ctx;
+    stream.read = [](const clap_istream_t* s, void* buffer, std::uint64_t size) -> std::int64_t {
+        auto* c = static_cast<ReadCtx*>(s->ctx);
+        const std::size_t left = c->data->size() - c->pos;
+        const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(size, left));
+        if (n > 0) std::memcpy(buffer, c->data->data() + c->pos, n);
+        c->pos += n;
+        return static_cast<std::int64_t>(n);
+    };
+    return stateExt_->load(plugin_, &stream);
+}
 
 ClapLibrary::ClapLibrary(const std::string& path) {
     open(path);

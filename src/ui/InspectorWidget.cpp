@@ -58,6 +58,7 @@ InspectorWidget::Mode InspectorWidget::modeOf(const InspectorState& s) noexcept 
     }
     for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
         m.fxParams[i] = s.view.fx[i].used ? std::clamp(s.view.fx[i].paramCount, 0, 4) : -1;
+        m.fxGui[i] = s.view.fx[i].used && s.view.fx[i].hasGui;
     }
     return m;
 }
@@ -149,6 +150,10 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
                 row.remove = RectPx{x + w - 22.0f, y, 22.0f, kBtnH};
                 row.name = RectPx{x + 26.0f + 6.0f, y, std::max(0.0f, w - 26.0f - 6.0f - 22.0f - 4.0f), kBtnH};
                 y += kBtnH + 4.0f;
+                if (m.fxGui[i]) {
+                    row.open = RectPx{x, y, w, kBtnH};
+                    y += kBtnH + 4.0f;
+                }
                 for (int p = 0; p < m.fxParams[i]; ++p) {
                     row.param[static_cast<std::size_t>(p)] = RectPx{x, y, w, kBoxH};
                     y += kBoxH + 4.0f;
@@ -504,6 +509,7 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             if (!v.fx[i].used) continue;
             if (at(g.fx[i].on)) { s.fxBypassReady = true; s.fxSlot = static_cast<int>(i); return; }
             if (at(g.fx[i].remove)) { s.fxRemoveReady = true; s.fxSlot = static_cast<int>(i); return; }
+            if (mode.fxGui[i] && at(g.fx[i].open)) { s.fxOpenReady = true; s.fxSlot = static_cast<int>(i); return; }
         }
         for (int t = 0; t < 2; ++t) {
             if (at(g.fxAdd[static_cast<std::size_t>(t)]) && mode.fxAddOk) {
@@ -850,6 +856,7 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                         button(row.on, "On", !fx.bypassed, true);
                         words.text(fx.name, row.name.x, row.name.y + (row.name.h - lineH) * 0.5f, row.name, ink);
                         button(row.remove, "x", false, true);
+                        if (mode.fxGui[i]) button(row.open, fx.guiOpen ? "Close window" : "Open window", fx.guiOpen, true);
                         for (int p = 0; p < std::clamp(fx.paramCount, 0, 4); ++p) {
                             const RectPx r = row.param[static_cast<std::size_t>(p)];
                             const InspectorView::FxParam& fp = fx.params[static_cast<std::size_t>(p)];

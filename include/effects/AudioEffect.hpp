@@ -36,6 +36,9 @@ public:
     [[nodiscard]] virtual float param(std::size_t /*index*/) const noexcept { return 0.0f; }
     virtual void setParam(std::size_t /*index*/, float /*value*/) noexcept {}
 
+    // UI thread: the effect was taken out of its chain (a plugin closes its window here).
+    virtual void leftChain() noexcept {}
+
     // Called on setup/control thread to configure sample rate and preallocate buffers.
     virtual void prepare(double sampleRate, std::size_t maxBlockFrames) = 0;
 

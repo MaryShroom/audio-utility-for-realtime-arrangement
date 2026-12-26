@@ -29,9 +29,10 @@ std::unique_ptr<AudioEffect> makeEffect(const std::string& typeKey) {
 
 std::unique_ptr<AudioEffect> cloneEffect(const AudioEffect& source) {
     if (const auto* clap = dynamic_cast<const ClapEffect*>(&source)) {
-        // A second instance of the same plugin (its settings are not copied yet).
+        // A second instance of the same plugin, with the same settings.
         auto copy = std::make_unique<ClapEffect>(clap->pluginPath(), clap->pluginId(), clap->pluginName());
         copy->setBypassed(source.isBypassed());
+        copy->setState(clap->stateBlob());
         return copy;
     }
     auto copy = makeEffect(std::string(source.typeKey()));
@@ -133,6 +134,7 @@ std::unique_ptr<AudioEffect> FxChain::remove(std::size_t slot) {
         }
         std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
+    if (slots_[slot].owner) slots_[slot].owner->leftChain();
     return std::move(slots_[slot].owner);
 }
 

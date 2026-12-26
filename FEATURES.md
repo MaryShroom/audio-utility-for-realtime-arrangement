@@ -25,7 +25,7 @@ Offline render runs the graph faster than real time to a WAV. The transport Rend
 
 Automation breakpoints exist in the engine (volume, pan, filter cutoff) and are not shown or edited in the UI.
 
-Every track and every return bus has an FX chain of 8 slots behind `AudioEffect`, run after the track's CLAP plugin and before the sends and fader (bus: before the bus fader). Built-in effects: stereo delay and one-pole filter. CLAP effects (audio-effect plugins found in `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`, `$CLAP_PATH`, and `clap_path=` lines in `settings.conf`) load into the same slots. They have no settings UI, no window, no saved state, and no latency compensation yet. A plugin missing at open stays as a "(missing)" pass-through slot and keeps its path. After Stop or Pause, effects keep running on silence for 5 seconds so echoes fade out; Stop clears them at the next Play, Pause does not. Not done: reordering effects, tails of muted or removed tracks.
+Every track and every return bus has an FX chain of 8 slots behind `AudioEffect`, run after the track's CLAP plugin and before the sends and fader (bus: before the bus fader). Built-in effects: stereo delay and one-pole filter. CLAP effects (audio-effect plugins found in `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`, `$CLAP_PATH`, and `clap_path=` lines in `settings.conf`) load into the same slots. Each CLAP slot has an Open window button: the plugin shows its own floating window (X11, else Wayland), and the host serves the plugin's timers, file-descriptor watches and callbacks. The plugin's settings are saved in the project and come back on open (kept even if the plugin is missing). Window changes are not undo steps. No latency compensation yet. A plugin missing at open stays as a "(missing)" pass-through slot and keeps its path. After Stop or Pause, effects keep running on silence for 5 seconds so echoes fade out; Stop clears them at the next Play, Pause does not. Not done: reordering effects, tails of muted or removed tracks.
 
 ## Arrangement and transport
 
@@ -70,6 +70,6 @@ Not done: browser and inspector as OS windows, document shortcuts while an extra
 - Resampling clips to the project sample rate
 - Freeing unused audio buffers and unused pattern slots
 - Audio-clip pitch
-- Plugin window, plugin settings and saved state
+- Plugin settings as sliders inside AURA, and plugin latency compensation
 - Render dialog (name, folder, loop range, FLAC, tail)
 - User theme from a JSON file

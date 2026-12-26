@@ -31,6 +31,7 @@ struct ProjectEffect {
     std::string pluginPath;
     std::string pluginId;
     std::string pluginName;
+    std::vector<std::uint8_t> pluginState;   // the plugin's own settings (CLAP state), saved as base64
 };
 
 struct ProjectReturnBus {

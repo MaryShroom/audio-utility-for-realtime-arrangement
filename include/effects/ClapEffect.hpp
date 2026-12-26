@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 // A CLAP audio-effect plugin as one slot of an FxChain. If the plugin cannot be loaded (the file
 // moved, or the plugin is not installed on this computer) the effect stays in the chain as a
@@ -27,6 +28,18 @@ public:
         return instance_ ? instance_->getReportedLatencySamples() : 0u;
     }
 
+    // ---- UI thread ----
+    [[nodiscard]] bool hasGui() const noexcept { return instance_ && instance_->hasGui(); }
+    [[nodiscard]] bool guiOpen() const noexcept { return instance_ && instance_->guiOpen(); }
+    bool openGui(std::string& why);   // the plugin's own floating window
+    void closeGui() noexcept { if (instance_) instance_->closeGui(); }
+    void leftChain() noexcept override { closeGui(); }
+    // The plugin's settings (CLAP state) as bytes: empty when it has none. Looked up again only when
+    // the plugin said they changed or its window is open; otherwise the last copy is returned. A
+    // missing plugin keeps the bytes it was given, so saving the project does not lose them.
+    [[nodiscard]] const std::vector<std::uint8_t>& stateBlob() const;
+    void setState(const std::vector<std::uint8_t>& bytes);
+
     void prepare(double sampleRate, std::size_t maxBlockFrames) override;
     void reset() noexcept override;
     void process(std::span<float> left, std::span<float> right) noexcept override;
@@ -40,4 +53,5 @@ private:
     std::unique_ptr<ClapPluginInstance> instance_;   // built in place, never moved (see ClapLibrary)
     std::size_t maxFrames_{1024};
     std::int64_t steadyTime_{0};
+    mutable std::vector<std::uint8_t> state_;   // last known settings
 };

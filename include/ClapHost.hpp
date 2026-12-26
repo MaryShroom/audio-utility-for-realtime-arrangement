@@ -7,6 +7,7 @@
 #include <clap/clap.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -78,6 +79,7 @@ struct ClapParamEvent {
 }
 
 class ClapPluginInstance {
+    friend struct ClapHostBridge;   // the host callbacks the plugin calls (ClapHost.cpp)
 public:
     static constexpr std::size_t kMaxBlockNoteEvents = 256;
     static constexpr std::size_t kMaxBlockParamEvents = 256;
@@ -115,6 +117,26 @@ public:
 
     // Audio thread. Asks the plugin to forget its tails (CLAP plugin->reset). Only while processing.
     void reset() noexcept;
+
+    // ---- Main thread: the plugin's own window and its saved settings ----
+    // The window is a floating one (the plugin opens its own top-level window, X11 first, then Wayland).
+    [[nodiscard]] bool hasGui() const noexcept { return guiExt_ != nullptr; }
+    [[nodiscard]] bool guiOpen() const noexcept { return guiOpen_; }
+    bool openGui(const std::string& title, std::string& why);
+    void closeGui() noexcept;
+    // The plugin's settings as an opaque blob (CLAP state extension). False: no state, or it failed.
+    bool saveState(std::vector<std::uint8_t>& out);
+    bool loadState(const std::vector<std::uint8_t>& in);
+    // True once after the plugin said its settings changed (or its window closed).
+    [[nodiscard]] bool takeStateDirty() noexcept { return stateDirty_.exchange(false, std::memory_order_acq_rel); }
+
+    // Once per UI frame, main thread: runs the timers, the file-descriptor watches and the callbacks
+    // the plugins asked for (a plugin window does not work without this), and finishes closing windows.
+    static void pumpAll() noexcept;
+    // True while some plugin has a window open or a timer running: the UI should wake up often.
+    [[nodiscard]] static bool needsFastPump() noexcept;
+    // The thread that calls pumpAll (for the plugin's thread check). Call once at start.
+    static void setMainThread() noexcept;
 
     // Queries CLAP_EXT_LATENCY if exposed by the plugin
     [[nodiscard]] std::uint32_t getReportedLatencySamples() const noexcept;
@@ -175,12 +197,31 @@ private:
     static void hostRequestRestart(const clap_host_t* host) noexcept;
     static void hostRequestProcess(const clap_host_t* host) noexcept;
     static void hostRequestCallback(const clap_host_t* host) noexcept;
+    void pumpOne() noexcept;
+    void registerSelf() noexcept;
+    void unregisterSelf() noexcept;
+    void copyHostState(ClapPluginInstance& other) noexcept;   // for the move operations
 
     void* dlHandle_{nullptr};
     const clap_plugin_entry_t* entry_{nullptr};
     const clap_plugin_factory_t* factory_{nullptr};
     const clap_plugin_t* plugin_{nullptr};
     const clap_plugin_latency_t* latencyExt_{nullptr};
+    const clap_plugin_gui_t* guiExt_{nullptr};
+    const clap_plugin_state_t* stateExt_{nullptr};
+    const clap_plugin_timer_support_t* timerExt_{nullptr};
+    const clap_plugin_posix_fd_support_t* fdExt_{nullptr};
+    struct Timer { clap_id id{0}; std::uint32_t periodMs{0}; std::uint64_t nextMs{0}; };
+    struct FdWatch { int fd{-1}; std::uint32_t flags{0}; };
+    std::vector<Timer> timers_;
+    std::vector<FdWatch> fds_;
+    clap_id nextTimerId_{1};
+    bool guiCreated_{false};
+    bool guiOpen_{false};
+    std::atomic<bool> guiClosedByPlugin_{false};
+    std::atomic<bool> guiWasDestroyed_{false};
+    std::atomic<bool> callbackRequested_{false};
+    std::atomic<bool> stateDirty_{false};
 
     std::string hostName_;
     std::string hostVersion_;

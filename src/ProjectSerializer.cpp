@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -11,6 +12,42 @@
 namespace fs = std::filesystem;
 
 namespace {
+
+const char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+std::string base64Encode(const std::vector<std::uint8_t>& in) {
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4);
+    for (std::size_t i = 0; i < in.size(); i += 3) {
+        const std::uint32_t b0 = in[i];
+        const std::uint32_t b1 = i + 1 < in.size() ? in[i + 1] : 0u;
+        const std::uint32_t b2 = i + 2 < in.size() ? in[i + 2] : 0u;
+        const std::uint32_t v = (b0 << 16) | (b1 << 8) | b2;
+        out.push_back(kB64[(v >> 18) & 63]);
+        out.push_back(kB64[(v >> 12) & 63]);
+        out.push_back(i + 1 < in.size() ? kB64[(v >> 6) & 63] : '=');
+        out.push_back(i + 2 < in.size() ? kB64[v & 63] : '=');
+    }
+    return out;
+}
+
+// Bad characters end the decoding (what was read so far is returned).
+std::vector<std::uint8_t> base64Decode(const std::string& in) {
+    std::vector<std::uint8_t> out;
+    std::uint32_t acc = 0;
+    int bits = 0;
+    for (const char c : in) {
+        const char* p = c != '\0' ? std::strchr(kB64, c) : nullptr;
+        if (p == nullptr) break;   // '=' or junk
+        acc = (acc << 6) | static_cast<std::uint32_t>(p - kB64);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push_back(static_cast<std::uint8_t>((acc >> bits) & 0xFF));
+        }
+    }
+    return out;
+}
 
 std::string fadeCurveToString(FadeCurve curve) noexcept {
     switch (curve) {
@@ -156,6 +193,7 @@ JsonValue serializeEffects(const std::vector<ProjectEffect>& fx) {
             plugin.emplace("path", JsonValue(e.pluginPath));
             plugin.emplace("id", JsonValue(e.pluginId));
             plugin.emplace("name", JsonValue(e.pluginName));
+            if (!e.pluginState.empty()) plugin.emplace("state", JsonValue(base64Encode(e.pluginState)));
             obj.emplace("plugin", JsonValue(std::move(plugin)));
         }
         arr.emplace_back(std::move(obj));
@@ -183,6 +221,7 @@ std::vector<ProjectEffect> parseEffects(const JsonValue& owner) {
             e.pluginPath = getStringField(*pl, "path").value_or("");
             e.pluginId = getStringField(*pl, "id").value_or("");
             e.pluginName = getStringField(*pl, "name").value_or("");
+            e.pluginState = base64Decode(getStringField(*pl, "state").value_or(""));
         }
         if (e.type == "clap" && e.pluginId.empty()) continue;   // nothing to load
         out.push_back(std::move(e));

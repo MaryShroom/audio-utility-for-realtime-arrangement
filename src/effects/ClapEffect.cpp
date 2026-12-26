@@ -26,6 +26,33 @@ ClapEffect::ClapEffect(std::string path, std::string id, std::string name)
     }
 }
 
+bool ClapEffect::openGui(std::string& why) {
+    if (instance_ == nullptr) {
+        why = "The plugin is missing.";
+        return false;
+    }
+    return instance_->openGui(name_, why);
+}
+
+const std::vector<std::uint8_t>& ClapEffect::stateBlob() const {
+    if (instance_ != nullptr) {
+        // (takeStateDirty first: it must be consumed even while the window is open)
+        const bool dirty = instance_->takeStateDirty();
+        if (dirty || instance_->guiOpen()) {
+            std::vector<std::uint8_t> fresh;
+            if (instance_->saveState(fresh)) state_ = std::move(fresh);
+        }
+    }
+    return state_;
+}
+
+void ClapEffect::setState(const std::vector<std::uint8_t>& bytes) {
+    state_ = bytes;
+    if (instance_ != nullptr && !bytes.empty() && !instance_->loadState(bytes)) {
+        std::cerr << "AURA: CLAP plugin " << name_ << " did not accept its saved settings\n";
+    }
+}
+
 void ClapEffect::prepare(double sampleRate, std::size_t maxBlockFrames) {
     maxFrames_ = std::max<std::size_t>(maxBlockFrames, 1);
     if (instance_ == nullptr) return;

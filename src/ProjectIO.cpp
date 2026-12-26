@@ -25,6 +25,7 @@ std::vector<ProjectEffect> captureFx(const FxChain& chain) {
             pe.pluginPath = clap->pluginPath();
             pe.pluginId = clap->pluginId();
             pe.pluginName = clap->pluginName();
+            pe.pluginState = clap->stateBlob();
         }
         for (std::size_t i = 0; i < e->paramCount(); ++i) pe.params.emplace_back(e->paramInfo(i).name, e->param(i));
         out.push_back(std::move(pe));
@@ -41,6 +42,7 @@ void applyFx(FxChain& chain, const std::vector<ProjectEffect>& fx) {
             ? std::unique_ptr<AudioEffect>(std::make_unique<ClapEffect>(pe.pluginPath, pe.pluginId, pe.pluginName))
             : makeEffect(pe.type);
         if (!e) continue;
+        if (auto* clap = dynamic_cast<ClapEffect*>(e.get()); clap != nullptr && !pe.pluginState.empty()) clap->setState(pe.pluginState);
         for (const auto& [name, value] : pe.params) {
             for (std::size_t i = 0; i < e->paramCount(); ++i) {
                 if (name == e->paramInfo(i).name) e->setParam(i, value);
