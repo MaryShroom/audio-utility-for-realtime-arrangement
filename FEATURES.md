@@ -1,7 +1,7 @@
 # AURA features
 
 Linux DAW (Ubuntu 24.04+), C++20, CMake + Ninja, ALSA, SDL2 + OpenGL 3.3.
-Compared with `TODO.md` on `main` at `a4670e0` plus the CLAP-in-chain patch (2026-12-26).
+Compared with `TODO.md` on `main` at `a4670e0` plus the CLAP-in-chain patch and the bottom FX tab (2026-12-26).
 
 A checked box in `TODO.md` is treated as implemented. A box that says "built, not yet tried" is implemented in code and not confirmed in the running app. An open box with no "built" note is not implemented.
 
@@ -25,7 +25,7 @@ Offline render runs the graph faster than real time to a WAV. The transport Rend
 
 Automation breakpoints exist in the engine (volume, pan, filter cutoff) and are not shown or edited in the UI.
 
-Every track and every return bus has an FX chain of 8 slots behind `AudioEffect`, run after the track's CLAP plugin and before the sends and fader (bus: before the bus fader). Built-in effects: stereo delay and one-pole filter. CLAP effects (audio-effect plugins found in `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`, `$CLAP_PATH`, and `clap_path=` lines in `settings.conf`) load into the same slots. Each CLAP slot has an Open window button: the plugin shows its own floating window (X11, else Wayland); a plugin that has none gets a plain AURA window to draw into (X11 only, fixed size). The host serves the plugin's timers, file-descriptor watches and callbacks. The plugin's settings are saved in the project and come back on open (kept even if the plugin is missing). Window changes are not undo steps. No latency compensation yet. A plugin missing at open stays as a "(missing)" pass-through slot and keeps its path. After Stop or Pause, effects keep running on silence for 5 seconds so echoes fade out; Stop clears them at the next Play, Pause does not. Each effect row has ^ and v buttons to move it up or down the chain (undoable). Not done: drag to reorder, tails of muted or removed tracks.
+Every track and every return bus has an FX chain of 8 slots behind `AudioEffect`, run after the track's CLAP plugin and before the sends and fader (bus: before the bus fader). Built-in effects: stereo delay and one-pole filter. CLAP effects (audio-effect plugins found in `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`, `$CLAP_PATH`, and `clap_path=` lines in `settings.conf`) load into the same slots. Each CLAP slot has an Open window button: the plugin shows its own floating window (X11, else Wayland); a plugin that has none gets a plain AURA window to draw into (X11 only, fixed size). The host serves the plugin's timers, file-descriptor watches and callbacks. The plugin's settings are saved in the project and come back on open (kept even if the plugin is missing). Window changes are not undo steps. No latency compensation yet. A plugin missing at open stays as a "(missing)" pass-through slot and keeps its path. After Stop or Pause, effects keep running on silence for 5 seconds so echoes fade out; Stop clears them at the next Play, Pause does not. Each effect row has ^ and v buttons to move it up or down the chain (undoable). The bottom panel has a third tab, FX (docked only), with the picked effect's settings as wide sliders; the inspector's list is then slim. Not done: drag to reorder, tails of muted or removed tracks.
 
 ## Arrangement and transport
 

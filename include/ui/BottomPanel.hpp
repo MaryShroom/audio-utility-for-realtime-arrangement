@@ -15,10 +15,13 @@ namespace aura::ui {
 class QuadBatch;
 
 struct BottomPanelState {
-    enum class Tab : std::uint8_t { Mixer, PianoRoll };
-    static constexpr int kTabCount = 2;
+    // The FX tab is docked only: it has no floater (kTabCount counts the tabs that can float).
+    enum class Tab : std::uint8_t { Mixer, PianoRoll, Fx };
+    static constexpr int kTabCount = 2;     // tabs that can pop out: Mixer, PianoRoll
+    static constexpr int kStripCount = 3;   // tabs in the strip: those two and Fx
     [[nodiscard]] static constexpr int index(Tab t) noexcept { return static_cast<int>(t); }
-    [[nodiscard]] static constexpr Tab tabAt(int i) noexcept { return i == 0 ? Tab::Mixer : Tab::PianoRoll; }
+    [[nodiscard]] static constexpr Tab tabAt(int i) noexcept { return i == 0 ? Tab::Mixer : i == 1 ? Tab::PianoRoll : Tab::Fx; }
+    [[nodiscard]] static constexpr bool canFloat(Tab t) noexcept { return t != Tab::Fx; }
 
     Tab tab{Tab::Mixer};   // the docked tab that is showing (always one that is not floating)
     bool collapsed{false};
@@ -56,9 +59,9 @@ struct BottomPanelState {
 
     [[nodiscard]] Floater& floater(Tab t) noexcept { return floaters[index(t)]; }
     [[nodiscard]] const Floater& floater(Tab t) const noexcept { return floaters[index(t)]; }
-    [[nodiscard]] bool isFloating(Tab t) const noexcept { return floater(t).floating; }
+    [[nodiscard]] bool isFloating(Tab t) const noexcept { return canFloat(t) && floater(t).floating; }
     // Floating as an in-app frame (not in an OS window): the ones that are drawn, moved and resized here.
-    [[nodiscard]] bool isFloatingInApp(Tab t) const noexcept { return floater(t).floating && !floater(t).osWindow; }
+    [[nodiscard]] bool isFloatingInApp(Tab t) const noexcept { return canFloat(t) && floater(t).floating && !floater(t).osWindow; }
     [[nodiscard]] bool anyFloating() const noexcept { return floaters[0].floating || floaters[1].floating; }
     [[nodiscard]] bool allFloating() const noexcept { return floaters[0].floating && floaters[1].floating; }
     [[nodiscard]] bool anyFloatDrag() const noexcept {
@@ -70,9 +73,10 @@ struct BottomPanelState {
 
     // The docked tab must be one that is docked.
     void keepDockedTabValid() noexcept {
-        if (isFloating(tab) && !allFloating()) tab = (tab == Tab::Mixer) ? Tab::PianoRoll : Tab::Mixer;
+        if (isFloating(tab) && !allFloating()) tab = isFloating(Tab::Mixer) ? Tab::PianoRoll : Tab::Mixer;
     }
     void dock(Tab t) noexcept {
+        if (!canFloat(t)) { tab = t; collapsed = false; return; }
         floater(t).floating = false;
         floater(t).osWindow = false;
         floater(t).drag = FloatDrag::None;
@@ -88,13 +92,14 @@ struct BottomPanelState {
         collapsed = false;
     }
     void popOut(Tab t) noexcept {
+        if (!canFloat(t)) return;
         floater(t).floating = true;
         floatTop = t;   // `collapsed` is left alone: a folded panel stays folded when a tab pops out
         keepDockedTabValid();
     }
 };
 
-// The tab strip above the bottom workspace (MIXER / PIANO ROLL) plus snap and collapse controls.
+// The tab strip above the bottom workspace (MIXER / PIANO ROLL / FX) plus snap and collapse controls.
 class BottomPanel {
 public:
     static constexpr float kTabH = 18.0f;

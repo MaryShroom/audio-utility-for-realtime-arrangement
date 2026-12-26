@@ -53,7 +53,7 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         take("left_width", 0, 4000, out.leftWidth);
         take("right_width", 0, 4000, out.rightWidth);
         take("bottom_height", 0, 4000, out.bottomHeight);
-        take("bottom_tab", 0, 1, out.bottomTab);
+        take("bottom_tab", 0, 2, out.bottomTab);
         take("snap", 0, 2, out.snapIndex);
         take("timeline_zoom", 4, 160, out.timelineZoom);
         take("timeline_snap", 0, 4, out.timelineSnap);

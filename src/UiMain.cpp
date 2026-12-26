@@ -30,6 +30,7 @@
 #include "ui/SidePanel.hpp"
 #include "ui/BrowserWidget.hpp"
 #include "ui/InspectorWidget.hpp"
+#include "ui/FxPanelWidget.hpp"
 #include "ui/ProjectDialog.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
@@ -582,7 +583,8 @@ int main(int argc, char** argv) {
     leftPanelState.collapsed = settings.leftCollapsed;
     rightPanelState.collapsed = settings.rightCollapsed;
     panelState.collapsed = settings.bottomCollapsed;
-    panelState.tab = settings.bottomTab == 1 ? aura::ui::BottomPanelState::Tab::PianoRoll
+    panelState.tab = settings.bottomTab == 2 ? aura::ui::BottomPanelState::Tab::Fx
+                   : settings.bottomTab == 1 ? aura::ui::BottomPanelState::Tab::PianoRoll
                                              : aura::ui::BottomPanelState::Tab::Mixer;
     // Floating panels from the last run (their rect is clamped into the window when drawn).
     {
@@ -1406,7 +1408,8 @@ int main(int argc, char** argv) {
         int outTab = -1;
         if (panelState.windowTab >= 0) {
             outTab = panelState.windowTab;
-        } else if ((mouse.windowBottomPressed || panelState.windowRequested) && !panelState.allFloating()) {
+        } else if ((mouse.windowBottomPressed || panelState.windowRequested) && !panelState.allFloating() &&
+                   aura::ui::BottomPanelState::canFloat(panelState.tab)) {   // (the FX tab has no window)
             outTab = aura::ui::BottomPanelState::index(panelState.tab);
         }
         panelState.windowTab = -1;
@@ -1472,6 +1475,10 @@ int main(int argc, char** argv) {
 
             ui::InspectorView& iv = inspectorState.view;
             iv = ui::InspectorView{};
+            // Is the bottom panel's FX tab on screen (docked, not folded)? Then it holds the effect sliders.
+            const bool fxTabShown = layout.mixerVisible && !layout.collapsed && !panelState.collapsed &&
+                                    !panelState.allFloating() && panelState.tab == aura::ui::BottomPanelState::Tab::Fx;
+            const ui::RectPx fxTabContent = fxTabShown ? aura::ui::BottomPanel::contentRect(layout.mixer, false) : ui::RectPx{};
             const int st = timelineState.selTrack;
             if (st >= 0 && static_cast<std::size_t>(st) < mixer.trackCount() &&
                 !mixer.trackAt(static_cast<std::size_t>(st)).isRemoved()) {
@@ -1555,6 +1562,7 @@ int main(int argc, char** argv) {
                 clapScanner.start(settings.clapFolders);
             }
             iv.fxPlugins = &clapLabels;
+            iv.fxBottomShown = fxTabShown && fxTabContent.w > 0.0f && fxTabContent.h > 0.0f;
 
             // The FX tab shows the chain of the selected track (target -1) or of a return bus.
             iv.buses = static_cast<int>(mixer.returnBusCount());
@@ -1603,6 +1611,12 @@ int main(int argc, char** argv) {
             }
 
             ui::InspectorWidget::update(inspectorState, im, rawMouse, dtSec, body);
+            // The sliders of the bottom FX tab report through the same flags, handled right below.
+            if (iv.fxBottomShown) {
+                ui::FxPanelWidget::update(inspectorState, mouse, fxTabContent);
+            } else {
+                inspectorState.fxpDrag = false;
+            }
 
             // The name and number boxes need typed characters.
             const bool wantTyping = inspectorState.editField != ui::InspectorState::None;
@@ -1678,6 +1692,12 @@ int main(int argc, char** argv) {
                         undoStack.execute(std::make_unique<FxSlotCommand>(
                             *chain, free, FxSlotCommand::Mode::Add, makeEffect(static_cast<FxType>(is.fxAddType))));
                     }
+                }
+            }
+            if (is.fxSelectReady) {   // an effect's name was clicked: show it in the bottom FX tab (a folded panel stays folded)
+                is.fxSelectReady = false;
+                if (layout.mixerVisible && !layout.collapsed && !panelState.collapsed && !panelState.allFloating()) {
+                    panelState.tab = aura::ui::BottomPanelState::Tab::Fx;
                 }
             }
             is.fxParamReady = is.fxCommitReady = is.fxChoiceReady = is.fxResetReady = false;
@@ -2481,7 +2501,7 @@ int main(int argc, char** argv) {
             now.leftCollapsed = leftPanelState.collapsed;
             now.rightCollapsed = rightPanelState.collapsed;
             now.bottomCollapsed = panelState.collapsed;
-            now.bottomTab = panelState.tab == aura::ui::BottomPanelState::Tab::PianoRoll ? 1 : 0;
+            now.bottomTab = aura::ui::BottomPanelState::index(panelState.tab);
             now.snapIndex = std::min<int>(rollState.snapIndex, 2);
             now.timelineZoom = static_cast<int>(std::lround(timelineState.pxPerBeat));
             now.timelineSnap = timelineState.snapIndex;
@@ -2521,6 +2541,7 @@ int main(int argc, char** argv) {
         const auto updateTabContent = [&](BTab tab, aura::ui::RectPx content,
                                           const aura::ui::MouseInputState& tabIn) {
             if (content.w <= 0.0f || content.h <= 0.0f) return;
+            if (tab == BTab::Fx) return;   // (handled with the inspector's FX flags, earlier in the frame)
             if (tab == BTab::PianoRoll) {
                 if (rollPattern == nullptr) return;
                 const std::size_t notesBefore = rollPattern->notes().size();

@@ -13,6 +13,7 @@
 #include "ui/SidePanel.hpp"
 #include "ui/BrowserWidget.hpp"
 #include "ui/InspectorWidget.hpp"
+#include "ui/FxPanelWidget.hpp"
 #include "ui/ProjectDialog.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
@@ -106,6 +107,7 @@ private: // Draw UI
     TransportIndicator transportIndicator_{};
     BrowserWidget browserWidget_{};
     InspectorWidget inspectorWidget_{};
+    FxPanelWidget fxPanelWidget_{};
     SidePanel leftPanel_{SidePanel::Side::Left};
     SidePanel rightPanel_{SidePanel::Side::Right};
     TimelineWidget timelineWidget_{};

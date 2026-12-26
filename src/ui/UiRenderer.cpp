@@ -471,7 +471,12 @@ void UiRenderer::render(
     const PianoRollState& roll = (rollState != nullptr) ? *rollState : kDefaultRoll;
     auto drawTabBody = [&](BottomPanelState::Tab tab, RectPx content) noexcept {
         if (content.w <= 0.0f || content.h <= 0.0f) return;
-        if (tab == BottomPanelState::Tab::PianoRoll && (rollPattern == nullptr || rollInstance == nullptr)) {
+        if (tab == BottomPanelState::Tab::Fx) {
+            if (inspector != nullptr) {
+                fxPanelWidget_.render(
+                    quadBatch_, *inspector, smallFontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
+            }
+        } else if (tab == BottomPanelState::Tab::PianoRoll && (rollPattern == nullptr || rollInstance == nullptr)) {
             pianoRollWidget_.renderEmpty(
                 quadBatch_, fontAtlas_, glyphScratch_, content, w, h, enableFn, disableFn, scissorFn);
         } else if (tab == BottomPanelState::Tab::PianoRoll) {

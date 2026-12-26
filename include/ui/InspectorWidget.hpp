@@ -77,6 +77,9 @@ struct InspectorView {
     int fxCount{0};
     // The CLAP effects found on this computer, as "Name  (vendor)" (null: none). Shown by "+ Plugin".
     const std::vector<std::string>* fxPlugins{nullptr};
+    // The bottom panel's FX tab is on screen: it holds the sliders, so the FX list here is slim.
+    // (Otherwise the sliders stay in this list, so nothing is out of reach when the bottom panel is folded.)
+    bool fxBottomShown{false};
 };
 
 // What the inspector remembers between frames, and what it asks UiMain to do (the *Ready flags
@@ -156,6 +159,14 @@ struct InspectorState {
     float fxCommitTo{0.0f};
     int fxSlot{0};
     int fxParam{0};
+    // The effect shown in the bottom FX tab (-1 or an empty slot: the first effect). Clicking an effect's name selects it.
+    int fxSel{-1};
+    bool fxSelectReady{false};    // an effect's name was clicked: UiMain shows the bottom FX tab
+    // A slider of the bottom FX tab that is held (it reports through the same flags as the ones above).
+    bool fxpDrag{false};
+    int fxpSlot{0};
+    int fxpParam{0};
+    float fxpFrom{0.0f};
     bool fxDrag{false};           // a slider is held (internal)
     int fxDragSlot{0};
     int fxDragParam{0};

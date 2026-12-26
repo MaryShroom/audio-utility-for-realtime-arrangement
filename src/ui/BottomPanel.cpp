@@ -23,14 +23,20 @@ constexpr float kSnapLabelGap = 8.0f;
 
 using Tab = BottomPanelState::Tab;
 
-float tabWidth(Tab t) noexcept { return t == Tab::Mixer ? 84.0f : 104.0f; }
-const char* tabName(Tab t) noexcept { return t == Tab::Mixer ? "MIXER" : "PIANO ROLL"; }
+float tabWidth(Tab t) noexcept { return t == Tab::Mixer ? 84.0f : t == Tab::Fx ? 60.0f : 104.0f; }
+const char* tabName(Tab t) noexcept { return t == Tab::Mixer ? "MIXER" : t == Tab::Fx ? "FX" : "PIANO ROLL"; }
+
+// The pop-out and own-window buttons are for the tabs that can leave the strip: not for FX.
+bool popButtons(const BottomPanelState& state) noexcept { return BottomPanelState::canFloat(state.tab); }
+float popWidth(const BottomPanelState& state) noexcept {
+    return popButtons(state) ? (kFloatBtnW + kSnapGap + kOsBtnW) : 0.0f;
+}
 
 // Docked tab buttons sit side by side, left to right, in the same order always. A tab that is
 // floating has no button here.
 float tabsWidth(const BottomPanelState& state) noexcept {
     float w = 0.0f;
-    for (int i = 0; i < BottomPanelState::kTabCount; ++i) {
+    for (int i = 0; i < BottomPanelState::kStripCount; ++i) {
         const Tab t = BottomPanelState::tabAt(i);
         if (state.isFloating(t)) continue;
         if (w > 0.0f) w += kTabGap;
@@ -41,7 +47,7 @@ float tabsWidth(const BottomPanelState& state) noexcept {
 
 RectPx tabRect(RectPx panel, const BottomPanelState& state, Tab tab) noexcept {
     float x = panel.x;
-    for (int i = 0; i < BottomPanelState::kTabCount; ++i) {
+    for (int i = 0; i < BottomPanelState::kStripCount; ++i) {
         const Tab t = BottomPanelState::tabAt(i);
         if (state.isFloating(t)) continue;
         if (t == tab) return RectPx{x, panel.y, tabWidth(t), BottomPanel::kTabH};
@@ -52,7 +58,7 @@ RectPx tabRect(RectPx panel, const BottomPanelState& state, Tab tab) noexcept {
 
 // The collapse arrow and the pop-out button sit at the right end of the docked strip.
 bool toggleFits(RectPx panel, const BottomPanelState& state) noexcept {
-    return panel.w >= (tabsWidth(state) + kToggleBtnW + kSnapGap + kFloatBtnW + kSnapGap + kOsBtnW + kRightPad + 16.0f);
+    return panel.w >= (tabsWidth(state) + kToggleBtnW + kSnapGap + popWidth(state) + kRightPad + 16.0f);
 }
 
 RectPx toggleButton(RectPx panel) noexcept {
@@ -75,7 +81,7 @@ RectPx osButton(RectPx panel) noexcept {
 }
 
 float reservedRight(RectPx panel, const BottomPanelState& state) noexcept {
-    return toggleFits(panel, state) ? (kToggleBtnW + kSnapGap + kFloatBtnW + kSnapGap + kOsBtnW + kSnapGap) : 0.0f;
+    return toggleFits(panel, state) ? (kToggleBtnW + kSnapGap + popWidth(state) + kSnapGap) : 0.0f;
 }
 
 // Snap buttons exist only if the strip is wide enough for tabs, toggle, and buttons.
@@ -159,6 +165,7 @@ void BottomPanel::update(
             if (dx * dx + dy * dy >= kDragOutPx * kDragOutPx) {
                 const Tab t = BottomPanelState::tabAt(state.pressedTab);
                 state.pressedTab = -1;
+                if (!BottomPanelState::canFloat(t)) return;   // the FX tab stays in the strip
                 BottomPanelState::Floater& f = state.floater(t);
                 if (!(f.rect.w > 0.0f) || !(f.rect.h > 0.0f)) {
                     f.rect.w = defaultFloatW(t);
@@ -199,17 +206,17 @@ void BottomPanel::update(
         return;
     }
 
-    if (toggleFits(panel, state) && pointInRect(floatButton(panel), mouse.x, mouse.y)) {
+    if (toggleFits(panel, state) && popButtons(state) && pointInRect(floatButton(panel), mouse.x, mouse.y)) {
         state.popOut(state.tab);   // pops out where it was last, or near the bottom the first time
         return;
     }
 
-    if (toggleFits(panel, state) && pointInRect(osButton(panel), mouse.x, mouse.y)) {
+    if (toggleFits(panel, state) && popButtons(state) && pointInRect(osButton(panel), mouse.x, mouse.y)) {
         state.windowRequested = true;   // UiMain decides what the shown tab can do
         return;
     }
 
-    for (int i = 0; i < BottomPanelState::kTabCount; ++i) {
+    for (int i = 0; i < BottomPanelState::kStripCount; ++i) {
         const Tab t = BottomPanelState::tabAt(i);
         if (state.isFloating(t) || !pointInRect(tabRect(panel, state, t), mouse.x, mouse.y)) continue;
         state.tab = t;
@@ -514,7 +521,7 @@ void BottomPanel::renderTabBar(
             paint.fill(strip, strip, theme::kPaper);
 
             const bool rollActive = (state.tab == Tab::PianoRoll);
-            for (int i = 0; i < BottomPanelState::kTabCount; ++i) {
+            for (int i = 0; i < BottomPanelState::kStripCount; ++i) {
                 const Tab t = BottomPanelState::tabAt(i);
                 if (state.isFloating(t)) continue;
                 const bool active = !state.collapsed && state.tab == t;
@@ -543,15 +550,17 @@ void BottomPanel::renderTabBar(
 
 
             if (toggleFits(panel, state)) {
-                const RectPx orr = osButton(panel);
-                paint.fill(orr, strip, theme::kPaper);
-                paint.outline(orr, strip, theme::kInk);
-                icons.drawInSlot(b, IconId::PopOut, orr, viewportW, viewportH, theme::kInk);
+                if (popButtons(state)) {
+                    const RectPx orr = osButton(panel);
+                    paint.fill(orr, strip, theme::kPaper);
+                    paint.outline(orr, strip, theme::kInk);
+                    icons.drawInSlot(b, IconId::PopOut, orr, viewportW, viewportH, theme::kInk);
 
-                const RectPx fr = floatButton(panel);
-                paint.fill(fr, strip, theme::kPaper);
-                paint.outline(fr, strip, theme::kInk);
-                icons.drawInSlot(b, IconId::FloatOut, fr, viewportW, viewportH, theme::kInk);
+                    const RectPx fr = floatButton(panel);
+                    paint.fill(fr, strip, theme::kPaper);
+                    paint.outline(fr, strip, theme::kInk);
+                    icons.drawInSlot(b, IconId::FloatOut, fr, viewportW, viewportH, theme::kInk);
+                }
 
                 const RectPx tr = toggleButton(panel);
                 paint.fill(tr, strip, theme::kPaper);
