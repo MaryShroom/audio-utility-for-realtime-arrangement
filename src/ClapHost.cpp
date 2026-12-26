@@ -286,11 +286,53 @@ bool ClapPluginInstance::activate(
     }
     sampleRate_ = safeSr;
     active_ = true;
+    queryPorts();
     if (separateInput_) {
         inScratchL_.assign(safeMax, 0.0f);
         inScratchR_.assign(safeMax, 0.0f);
     }
+    monoIn_.assign(safeMax, 0.0f);
+    monoOut_.assign(safeMax, 0.0f);
+    silence_.assign(safeMax, 0.0f);
+    sink_.assign(safeMax, 0.0f);
     return true;
+}
+
+void ClapPluginInstance::queryPorts() noexcept {
+    inPorts_ = outPorts_ = 1;   // (what a plugin without the extension gets)
+    inPortCh_ = {{2, 0, 0, 0}};
+    outPortCh_ = {{2, 0, 0, 0}};
+    if (!plugin_ || !plugin_->get_extension) return;
+    const auto* ext = static_cast<const clap_plugin_audio_ports_t*>(plugin_->get_extension(plugin_, CLAP_EXT_AUDIO_PORTS));
+    if (ext == nullptr || ext->count == nullptr || ext->get == nullptr) return;
+    for (int dir = 0; dir < 2; ++dir) {
+        const bool isInput = dir == 0;
+        const std::uint32_t total = ext->count(plugin_, isInput);
+        const std::uint32_t used = std::min<std::uint32_t>(total, static_cast<std::uint32_t>(kMaxPorts));
+        auto& chans = isInput ? inPortCh_ : outPortCh_;
+        chans = {{0, 0, 0, 0}};
+        for (std::uint32_t i = 0; i < used; ++i) {
+            clap_audio_port_info_t info{};
+            if (!ext->get(plugin_, i, isInput, &info)) { chans[i] = 2; continue; }
+            chans[i] = std::clamp<std::uint32_t>(info.channel_count, 1u, static_cast<std::uint32_t>(kMaxChannels));
+        }
+        (isInput ? inPorts_ : outPorts_) = used;
+    }
+}
+
+std::string ClapPluginInstance::portsSummary() const {
+    std::string s;
+    for (int dir = 0; dir < 2; ++dir) {
+        const auto& chans = dir == 0 ? inPortCh_ : outPortCh_;
+        const std::uint32_t n = dir == 0 ? inPorts_ : outPorts_;
+        s += dir == 0 ? "in [" : " out [";
+        for (std::uint32_t i = 0; i < n; ++i) {
+            if (i > 0) s += ' ';
+            s += std::to_string(chans[i]);
+        }
+        s += ']';
+    }
+    return s;
 }
 
 void ClapPluginInstance::reset() noexcept {
@@ -549,33 +591,75 @@ bool ClapPluginInstance::processStereo(
         transportPtr = &transportEvent_;
     }
 
+    // The track's audio goes to the first input port; the plugin writes its first output port back.
+    if (n > silence_.size()) return false;   // (more frames than activate() was told: cannot happen, ClapEffect splits)
+    const float* srcL = left.data();
+    const float* srcR = right.data();
     if (separateInput_ && n <= inScratchL_.size() && n <= inScratchR_.size()) {
         std::copy_n(left.data(), n, inScratchL_.data());
         std::copy_n(right.data(), n, inScratchR_.data());
-        inputChannelPtrs_[0] = inScratchL_.data();
-        inputChannelPtrs_[1] = inScratchR_.data();
-    } else {
-        inputChannelPtrs_[0] = left.data();
-        inputChannelPtrs_[1] = right.data();
+        srcL = inScratchL_.data();
+        srcR = inScratchR_.data();
     }
-    outputChannelPtrs_[0] = left.data();
-    outputChannelPtrs_[1] = right.data();
-    inputBuffer_.data32 = inputChannelPtrs_.data();
-    outputBuffer_.data32 = outputChannelPtrs_.data();
+    const std::uint32_t in0 = inPortCh_[0];
+    if (inPorts_ > 0) {
+        if (in0 == 1) {   // a mono port: the two sides mixed
+            for (std::size_t i = 0; i < n; ++i) monoIn_[i] = 0.5f * (srcL[i] + srcR[i]);
+        }
+        for (std::uint32_t p = 0; p < inPorts_; ++p) {
+            const std::uint32_t ch = inPortCh_[p];
+            for (std::uint32_t c = 0; c < kMaxChannels; ++c) {
+                float* ptr = silence_.data();
+                if (p == 0) {
+                    if (in0 == 1) ptr = monoIn_.data();
+                    else if (c == 0) ptr = const_cast<float*>(srcL);
+                    else if (c == 1) ptr = const_cast<float*>(srcR);
+                }
+                inPortPtrs_[p][c] = ptr;
+            }
+            inPortBufs_[p] = clap_audio_buffer_t{};
+            inPortBufs_[p].data32 = inPortPtrs_[p].data();
+            inPortBufs_[p].channel_count = ch;
+            inPortBufs_[p].constant_mask = p == 0 ? 0u : 0xFFFFFFFFu;
+        }
+    }
+    for (std::uint32_t p = 0; p < outPorts_; ++p) {
+        const std::uint32_t ch = outPortCh_[p];
+        for (std::uint32_t c = 0; c < kMaxChannels; ++c) {
+            float* ptr = sink_.data();
+            if (p == 0) {
+                if (ch == 1) ptr = monoOut_.data();
+                else if (c == 0) ptr = left.data();
+                else if (c == 1) ptr = right.data();
+            }
+            outPortPtrs_[p][c] = ptr;
+        }
+        outPortBufs_[p] = clap_audio_buffer_t{};
+        outPortBufs_[p].data32 = outPortPtrs_[p].data();
+        outPortBufs_[p].channel_count = ch;
+    }
 
     clap_process_t proc{};
     proc.steady_time = steadyTimeSamples;
     proc.frames_count = static_cast<std::uint32_t>(n);
     proc.transport = transportPtr;
-    proc.audio_inputs = &inputBuffer_;
-    proc.audio_outputs = &outputBuffer_;
-    proc.audio_inputs_count = 1;
-    proc.audio_outputs_count = 1;
+    proc.audio_inputs = inPorts_ > 0 ? inPortBufs_.data() : nullptr;
+    proc.audio_outputs = outPorts_ > 0 ? outPortBufs_.data() : nullptr;
+    proc.audio_inputs_count = inPorts_;
+    proc.audio_outputs_count = outPorts_;
     proc.in_events = &inEvents_;
     proc.out_events = &outEvents_;
 
     const clap_process_status status = plugin_->process(plugin_, &proc);
-    return status != CLAP_PROCESS_ERROR;
+    if (outPorts_ > 0 && outPortCh_[0] == 1) {   // a mono output goes to both sides
+        std::copy_n(monoOut_.data(), n, left.data());
+        std::copy_n(monoOut_.data(), n, right.data());
+    }
+    if (status == CLAP_PROCESS_ERROR) {
+        processError_.store(true, std::memory_order_relaxed);
+        return false;
+    }
+    return true;
 }
 
 namespace {
@@ -755,6 +839,10 @@ void ClapPluginInstance::pumpAll() noexcept {
 void ClapPluginInstance::pumpOne() noexcept {
     if (plugin_ == nullptr) return;
     if (callbackRequested_.exchange(false) && plugin_->on_main_thread) plugin_->on_main_thread(plugin_);
+    if (processError_.exchange(false)) {
+        std::cerr << "AURA: plugin " << (plugin_->desc && plugin_->desc->name ? plugin_->desc->name : "?")
+                  << " reported a processing error (its sound is not used)\n";
+    }
 
     if (timerExt_ != nullptr && timerExt_->on_timer && !timers_.empty()) {
         const std::uint64_t now = nowMs();

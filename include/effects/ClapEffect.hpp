@@ -52,6 +52,7 @@ private:
     std::string error_;
     std::unique_ptr<ClapPluginInstance> instance_;   // built in place, never moved (see ClapLibrary)
     std::size_t maxFrames_{1024};
+    bool portsLogged_{false};   // the audio port layout is written to stderr once
     std::int64_t steadyTime_{0};
     mutable std::vector<std::uint8_t> state_;   // last known settings
 };

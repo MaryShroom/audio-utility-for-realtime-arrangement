@@ -129,6 +129,10 @@ public:
     // place (the safe choice for plugins that do not declare in-place support). Allocates in activate().
     void setSeparateInput(bool separate) noexcept { separateInput_ = separate; }
 
+    // Main thread, after activate(): how the plugin lays out its audio ports, e.g. "in [2] out [2]"
+    // (channels per port; "in [1 sidechain:2] out [1]": a mono plugin with a second input).
+    [[nodiscard]] std::string portsSummary() const;
+
     // Audio thread. Asks the plugin to forget its tails (CLAP plugin->reset). Only while processing.
     void reset() noexcept;
 
@@ -248,6 +252,19 @@ private:
     bool active_{false};
     bool processing_{false};
     bool separateInput_{false};
+
+    // The plugin's audio ports (from the audio-ports extension; none reported: one stereo in, one stereo out).
+    // Port 0 gets the track's audio (a mono port gets L+R mixed down and its output goes to both sides);
+    // any other input port gets silence, any other output port is thrown away.
+    static constexpr std::size_t kMaxPorts = 4;
+    static constexpr std::size_t kMaxChannels = 8;
+    std::uint32_t inPorts_{1}, outPorts_{1};
+    std::array<std::uint32_t, kMaxPorts> inPortCh_{{2, 0, 0, 0}}, outPortCh_{{2, 0, 0, 0}};
+    std::vector<float> monoIn_, monoOut_, silence_, sink_;
+    std::array<std::array<float*, kMaxChannels>, kMaxPorts> inPortPtrs_{}, outPortPtrs_{};
+    std::array<clap_audio_buffer_t, kMaxPorts> inPortBufs_{}, outPortBufs_{};
+    void queryPorts() noexcept;
+    std::atomic<bool> processError_{false};   // set on the audio thread, reported by pumpAll
     std::vector<float> inScratchL_;
     std::vector<float> inScratchR_;
     std::string lastError_;

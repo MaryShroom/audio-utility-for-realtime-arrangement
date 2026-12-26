@@ -62,6 +62,10 @@ void ClapEffect::prepare(double sampleRate, std::size_t maxBlockFrames) {
         std::cerr << "AURA: CLAP plugin " << name_ << " could not start: " << error_ << '\n';
     }
     steadyTime_ = 0;
+    if (!portsLogged_) {
+        portsLogged_ = true;
+        std::cerr << "AURA: plugin " << name_ << " audio ports: " << instance_->portsSummary() << '\n';
+    }
 }
 
 void ClapEffect::reset() noexcept {
