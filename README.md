@@ -59,6 +59,24 @@ cmake --build build-asan-headless
 ./build-asan-headless/aura
 ```
 
+If there are warnings about `calloc` made inside a plugin library's own start-up code complaining while load the plugins, add leak suppress `_dl_init` in ASan
+
+``` bash
+cat << 'EOF' > ./build-asan/lsan.supp
+leak:_dl_init
+EOF
+# Or for headless mode build
+cat << 'EOF' > ./build-asan-headless/lsan.supp
+leak:_dl_init
+EOF
+
+# And run with TSAN_OPTIONS
+LSAN_OPTIONS=suppressions=lsan.supp ./build-asan/aura
+
+# Or run with TSAN_OPTIONS in headless mode
+LSAN_OPTIONS=suppressions=lsan.supp ./build-asan-headless/aura
+```
+
 ### Debug with ThreadSanitizer Build (UI)
 
 #### User Interface Mode
