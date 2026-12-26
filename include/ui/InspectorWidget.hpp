@@ -80,7 +80,7 @@ struct InspectorView {
 // What the inspector remembers between frames, and what it asks UiMain to do (the *Ready flags
 // are set for one frame; UiMain clears them).
 struct InspectorState {
-    enum Field : int { None = -1, Name = 0, Start = 1, Length = 2, FadeIn = 3, FadeOut = 4, ClipGain = 5 };   // ClipGain: a dB value typed into the gain slider's place
+    enum Field : int { None = -1, Name = 0, Start = 1, Length = 2, FadeIn = 3, FadeOut = 4, ClipGain = 5, Filter = 6 };   // ClipGain: a dB value typed into the gain slider's place; Filter: the plugin search box
 
     InspectorView view;
     float scrollY{0.0f};         // how far the content is scrolled up (glides to targetScrollY)
@@ -137,6 +137,7 @@ struct InspectorState {
     bool fxAddReady{false};       // "+ Delay" / "+ Filter": put that effect (`fxAddType`, an FxType) in the first free slot
     int fxAddType{0};
     bool fxPicking{false};        // "+ Plugin" was pressed: the tab shows the list of plugins to choose from
+    std::string fxFilter;         // what was typed in the plugin search box (while typing: `editText`)
     bool fxPickReady{false};      // one was chosen: `fxPickIndex` in the list (InspectorView::fxPlugins)
     int fxPickIndex{0};
     bool fxRemoveReady{false};    // the x of slot `fxSlot`
@@ -170,7 +171,7 @@ public:
     static constexpr float kMinBodyW = 150.0f;
     static constexpr float kScrollbarW = 4.0f;
     static constexpr std::size_t kSectionCount = 4;   // the tabs: TRACK, SENDS, CLIP, FX
-    static constexpr int kMaxPick = 64;               // the plugin list shows at most this many
+    static constexpr int kMaxPick = 12;               // the plugin list shows this many matches at most (type to narrow it)
     static constexpr float kTabH = 20.0f;             // the tab row at the top (it does not scroll)
     enum Section : std::size_t { SecTrack = 0, SecSends = 1, SecClip = 2, SecFx = 3 };
     static constexpr std::size_t kSends = 16;         // send slots per track at most (kMaxSendsPerTrack)
@@ -194,7 +195,9 @@ public:
         bool fxAvailable{false};
         bool fxAddOk{false};
         bool fxPicking{false};
-        int pickCount{0};   // rows of the plugin list
+        int pickCount{0};   // rows of the plugin list (matches shown)
+        int pickTotal{0};   // all matches of the search text
+        std::array<int, kMaxPick> pickIdx{};   // row -> index in InspectorView::fxPlugins
         std::array<int, InspectorView::kFxSlots> fxParams{};   // per slot: how many settings, -1 = empty slot
     };
     [[nodiscard]] static Mode modeOf(const InspectorState& s) noexcept;
@@ -204,7 +207,7 @@ public:
         RectPx noTrack{};                  // the "No track selected." line
         std::array<RectPx, kSectionCount> tab{};   // the tab buttons
         RectPx noSends{};
-        RectPx fxTarget{}, noFx{}, fxAddPlugin{}, pickHint{}, pickCancel{};
+        RectPx fxTarget{}, noFx{}, fxAddPlugin{}, pickHint{}, pickFilter{}, pickCancel{};
         std::array<RectPx, kMaxPick> pick{};
         std::array<RectPx, 2> fxAdd{};   // "+ Delay", "+ Filter"
         struct FxRow {

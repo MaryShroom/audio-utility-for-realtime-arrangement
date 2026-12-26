@@ -6,6 +6,7 @@
 #include "ui/TrackColours.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +19,19 @@ namespace {
 
 bool visible(RectPx body) noexcept {
     return body.w >= InspectorWidget::kMinBodyW && body.h > 60.0f;
+}
+
+// Is `needle` somewhere in `hay`, ignoring upper / lower case? (No allocation: modeOf is noexcept.)
+bool containsNoCase(const std::string& hay, const std::string& needle) noexcept {
+    if (needle.empty()) return true;
+    if (needle.size() > hay.size()) return false;
+    for (std::size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+        std::size_t k = 0;
+        while (k < needle.size() &&
+               std::tolower(static_cast<unsigned char>(hay[i + k])) == std::tolower(static_cast<unsigned char>(needle[k]))) ++k;
+        if (k == needle.size()) return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -34,8 +48,14 @@ InspectorWidget::Mode InspectorWidget::modeOf(const InspectorState& s) noexcept 
     m.fxAvailable = s.view.fxAvailable;
     m.fxAddOk = s.view.fxCount < static_cast<int>(InspectorView::kFxSlots);
     m.fxPicking = s.fxPicking && s.view.fxAvailable;
-    m.pickCount = s.view.fxPlugins != nullptr
-        ? static_cast<int>(std::min<std::size_t>(s.view.fxPlugins->size(), kMaxPick)) : 0;
+    if (m.fxPicking && s.view.fxPlugins != nullptr) {
+        const std::string& filter = s.editField == InspectorState::Filter ? s.editText : s.fxFilter;
+        for (std::size_t i = 0; i < s.view.fxPlugins->size(); ++i) {
+            if (!containsNoCase((*s.view.fxPlugins)[i], filter)) continue;
+            if (m.pickCount < kMaxPick) m.pickIdx[static_cast<std::size_t>(m.pickCount++)] = static_cast<int>(i);
+            ++m.pickTotal;
+        }
+    }
     for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
         m.fxParams[i] = s.view.fx[i].used ? std::clamp(s.view.fx[i].paramCount, 0, 4) : -1;
     }
@@ -112,6 +132,8 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
         if (m.fxAvailable && m.fxPicking) {
             g.pickHint = RectPx{x, y, w, 16.0f};
             y += 20.0f;
+            g.pickFilter = RectPx{x, y, w, kBoxH};
+            y += kBoxH + 6.0f;
             for (int i = 0; i < m.pickCount; ++i) {
                 g.pick[static_cast<std::size_t>(i)] = RectPx{x, y, w, kBtnH};
                 y += kBtnH + 3.0f;
@@ -231,6 +253,13 @@ std::string InspectorWidget::panText(float pan) {
 
 void InspectorWidget::beginEdit(InspectorState& s, int field) noexcept {
     const InspectorView& v = s.view;
+    if (field == InspectorState::Filter) {   // the plugin search box: starts empty, no track needed
+        s.editText = s.fxFilter;
+        s.editField = field;
+        s.editAnchor = 0;
+        s.editCursor = s.editText.size();
+        return;
+    }
     if (!v.hasTrack) return;
     if (field == InspectorState::Name) {
         s.editText = v.trackName;
@@ -277,10 +306,12 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
     if (s.editField != InspectorState::None) {
         namespace te = textedit;
         const int f = s.editField;
-        const bool isNumber = f != InspectorState::Name;
-        const bool stale = !v.hasTrack || v.track != s.editTrack ||
-                           (isNumber && (!v.hasClip || v.clipMidi || v.clip != s.editClip));
-        const RectPx box = f == InspectorState::ClipGain ? g.clipGain
+        const bool isFilter = f == InspectorState::Filter;
+        const bool isNumber = f != InspectorState::Name && !isFilter;
+        const bool stale = isFilter ? !(s.fxPicking && mode.tab == SecFx)
+                         : (!v.hasTrack || v.track != s.editTrack ||
+                            (isNumber && (!v.hasClip || v.clipMidi || v.clip != s.editClip)));
+        const RectPx box = isFilter ? g.pickFilter : f == InspectorState::ClipGain ? g.clipGain
                          : isNumber ? g.field[static_cast<std::size_t>(f - 1)] : g.name;
         const bool inBox = pointInRect(box, mouse.x, mouse.y);
         if (stale || rawMouse.deselectPressed) {   // Esc, or the selection moved on: cancel
@@ -288,7 +319,9 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             return;
         }
         if (rawMouse.enterKey || (mouse.leftPressed && !inBox)) {
-            if (!isNumber) {
+            if (isFilter) {
+                s.fxFilter = s.editText;
+            } else if (!isNumber) {
                 if (s.editText.find_first_not_of(' ') != std::string::npos && s.editText != v.trackName) {
                     s.renameReady = true;
                     s.renameText = s.editText;
@@ -449,10 +482,11 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             return;
         }
         if (mode.fxPicking) {
+            if (at(g.pickFilter)) { beginEdit(s, InspectorState::Filter); return; }
             for (int i = 0; i < mode.pickCount; ++i) {
                 if (at(g.pick[static_cast<std::size_t>(i)])) {
                     s.fxPickReady = true;
-                    s.fxPickIndex = i;
+                    s.fxPickIndex = mode.pickIdx[static_cast<std::size_t>(i)];
                     s.fxPicking = false;
                     return;
                 }
@@ -460,7 +494,12 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             if (at(g.pickCancel)) s.fxPicking = false;
             return;
         }
-        if (at(g.fxAddPlugin) && mode.fxAddOk) { s.fxPicking = true; return; }
+        if (at(g.fxAddPlugin) && mode.fxAddOk) {   // the search box is ready for typing
+            s.fxPicking = true;
+            s.fxFilter.clear();
+            beginEdit(s, InspectorState::Filter);
+            return;
+        }
         for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
             if (!v.fx[i].used) continue;
             if (at(g.fx[i].on)) { s.fxBypassReady = true; s.fxSlot = static_cast<int>(i); return; }
@@ -787,10 +826,19 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 if (!v.fxAvailable) {
                     words.text("No track selected.", g.noFx.x, g.noFx.y, body, theme::kSoft);
                 } else if (mode.fxPicking) {
-                    words.text(mode.pickCount > 0 ? "Choose a plugin:" : "No CLAP effects found.", g.pickHint.x, g.pickHint.y, body, theme::kSoft);
+                    const std::size_t all = v.fxPlugins != nullptr ? v.fxPlugins->size() : 0;
+                    char hint[64];
+                    if (all == 0) std::snprintf(hint, sizeof hint, "No CLAP effects found.");
+                    else if (mode.pickTotal == 0) std::snprintf(hint, sizeof hint, "No match in %zu plugins.", all);
+                    else if (mode.pickTotal > mode.pickCount) std::snprintf(hint, sizeof hint, "%d of %d: type to narrow", mode.pickCount, mode.pickTotal);
+                    else std::snprintf(hint, sizeof hint, "%d plugin%s", mode.pickTotal, mode.pickTotal == 1 ? "" : "s");
+                    words.text(hint, g.pickHint.x, g.pickHint.y, body, theme::kSoft);
+                    textBox(g.pickFilter, s.editField == InspectorState::Filter ? s.editText : s.fxFilter,
+                            s.editField == InspectorState::Filter, true);
                     for (int i = 0; i < mode.pickCount; ++i) {
                         const RectPx r = g.pick[static_cast<std::size_t>(i)];
-                        button(r, fitTextEllipsis(font, (*v.fxPlugins)[static_cast<std::size_t>(i)].c_str(), r.w - 8.0f).c_str(), false, true);
+                        const std::string& label = (*v.fxPlugins)[static_cast<std::size_t>(mode.pickIdx[static_cast<std::size_t>(i)])];
+                        button(r, fitTextEllipsis(font, label.c_str(), r.w - 8.0f).c_str(), false, true);
                     }
                     button(g.pickCancel, "Cancel", false, true);
                 } else {

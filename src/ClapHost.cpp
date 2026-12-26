@@ -75,6 +75,7 @@ ClapPluginInstance::ClapPluginInstance(
         return;
     }
 
+    host_.clap_version = CLAP_VERSION;   // 0.0.0 here made plugins that check it (LSP) refuse to be created
     host_.host_data = this;
     host_.name = hostName_.c_str();
     host_.vendor = "MaryShroom";
