@@ -88,6 +88,8 @@ set(AURA_ENGINE_SOURCES
     src/UndoStack.cpp
     src/ClapHost.cpp
     src/FxChain.cpp
+    src/ClapScanner.cpp
+    src/effects/ClapEffect.cpp
     src/effects/OnePoleFilter.cpp
     src/effects/StereoDelay.cpp
 )

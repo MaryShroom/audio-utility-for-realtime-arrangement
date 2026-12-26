@@ -33,6 +33,9 @@ InspectorWidget::Mode InspectorWidget::modeOf(const InspectorState& s) noexcept 
     m.tab = std::clamp(s.tab, 0, static_cast<int>(kSectionCount) - 1);
     m.fxAvailable = s.view.fxAvailable;
     m.fxAddOk = s.view.fxCount < static_cast<int>(InspectorView::kFxSlots);
+    m.fxPicking = s.fxPicking && s.view.fxAvailable;
+    m.pickCount = s.view.fxPlugins != nullptr
+        ? static_cast<int>(std::min<std::size_t>(s.view.fxPlugins->size(), kMaxPick)) : 0;
     for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
         m.fxParams[i] = s.view.fx[i].used ? std::clamp(s.view.fx[i].paramCount, 0, 4) : -1;
     }
@@ -106,7 +109,17 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
     if (m.tab == SecFx) {
         g.fxTarget = RectPx{x, y, w, kBtnH};
         y += kBtnH + 8.0f;
-        if (m.fxAvailable) {
+        if (m.fxAvailable && m.fxPicking) {
+            g.pickHint = RectPx{x, y, w, 16.0f};
+            y += 20.0f;
+            for (int i = 0; i < m.pickCount; ++i) {
+                g.pick[static_cast<std::size_t>(i)] = RectPx{x, y, w, kBtnH};
+                y += kBtnH + 3.0f;
+            }
+            y += 5.0f;
+            g.pickCancel = RectPx{x, y, w, kBtnH};
+            y += kBtnH;
+        } else if (m.fxAvailable) {
             for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
                 if (m.fxParams[i] < 0) continue;
                 auto& row = g.fx[i];
@@ -123,6 +136,8 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
             const float half = std::max(0.0f, (w - 4.0f) * 0.5f);
             g.fxAdd[0] = RectPx{x, y, half, kBtnH};
             g.fxAdd[1] = RectPx{x + half + 4.0f, y, half, kBtnH};
+            y += kBtnH + 4.0f;
+            g.fxAddPlugin = RectPx{x, y, w, kBtnH};
             y += kBtnH;
         } else {
             g.noFx = RectPx{x, y, w, 16.0f};
@@ -430,8 +445,22 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
     if (mode.tab == SecFx && mouse.leftPressed) {
         if (at(g.fxTarget)) {   // track -> bus 1 -> bus 2 ... -> track
             s.fxTarget = s.fxTarget + 1 < v.buses ? s.fxTarget + 1 : -1;
+            s.fxPicking = false;
             return;
         }
+        if (mode.fxPicking) {
+            for (int i = 0; i < mode.pickCount; ++i) {
+                if (at(g.pick[static_cast<std::size_t>(i)])) {
+                    s.fxPickReady = true;
+                    s.fxPickIndex = i;
+                    s.fxPicking = false;
+                    return;
+                }
+            }
+            if (at(g.pickCancel)) s.fxPicking = false;
+            return;
+        }
+        if (at(g.fxAddPlugin) && mode.fxAddOk) { s.fxPicking = true; return; }
         for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
             if (!v.fx[i].used) continue;
             if (at(g.fx[i].on)) { s.fxBypassReady = true; s.fxSlot = static_cast<int>(i); return; }
@@ -757,6 +786,13 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 button(g.fxTarget, fitTextEllipsis(font, v.fxTargetName, g.fxTarget.w - 8.0f).c_str(), false, true);
                 if (!v.fxAvailable) {
                     words.text("No track selected.", g.noFx.x, g.noFx.y, body, theme::kSoft);
+                } else if (mode.fxPicking) {
+                    words.text(mode.pickCount > 0 ? "Choose a plugin:" : "No CLAP effects found.", g.pickHint.x, g.pickHint.y, body, theme::kSoft);
+                    for (int i = 0; i < mode.pickCount; ++i) {
+                        const RectPx r = g.pick[static_cast<std::size_t>(i)];
+                        button(r, fitTextEllipsis(font, (*v.fxPlugins)[static_cast<std::size_t>(i)].c_str(), r.w - 8.0f).c_str(), false, true);
+                    }
+                    button(g.pickCancel, "Cancel", false, true);
                 } else {
                     for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
                         const InspectorView::FxSlot& fx = v.fx[i];
@@ -782,6 +818,7 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                     // (the order is FxType: Delay = 0, Filter = 1)
                     button(g.fxAdd[0], "+ Delay", false, mode.fxAddOk);
                     button(g.fxAdd[1], "+ Filter", false, mode.fxAddOk);
+                    button(g.fxAddPlugin, "+ Plugin...", false, mode.fxAddOk);
                 }
             }
 

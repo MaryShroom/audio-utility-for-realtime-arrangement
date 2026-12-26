@@ -1,5 +1,6 @@
 #include "FxChain.hpp"
 
+#include "effects/ClapEffect.hpp"
 #include "effects/OnePoleFilter.hpp"
 #include "effects/StereoDelay.hpp"
 
@@ -27,6 +28,12 @@ std::unique_ptr<AudioEffect> makeEffect(const std::string& typeKey) {
 }
 
 std::unique_ptr<AudioEffect> cloneEffect(const AudioEffect& source) {
+    if (const auto* clap = dynamic_cast<const ClapEffect*>(&source)) {
+        // A second instance of the same plugin (its settings are not copied yet).
+        auto copy = std::make_unique<ClapEffect>(clap->pluginPath(), clap->pluginId(), clap->pluginName());
+        copy->setBypassed(source.isBypassed());
+        return copy;
+    }
     auto copy = makeEffect(std::string(source.typeKey()));
     if (!copy) return nullptr;
     for (std::size_t i = 0; i < source.paramCount(); ++i) copy->setParam(i, source.param(i));

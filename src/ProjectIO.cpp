@@ -1,5 +1,7 @@
 #include "ProjectIO.hpp"
 
+#include "effects/ClapEffect.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -19,6 +21,11 @@ std::vector<ProjectEffect> captureFx(const FxChain& chain) {
         pe.slot = slot;
         pe.type = e->typeKey();
         pe.bypass = e->isBypassed();
+        if (const auto* clap = dynamic_cast<const ClapEffect*>(e)) {
+            pe.pluginPath = clap->pluginPath();
+            pe.pluginId = clap->pluginId();
+            pe.pluginName = clap->pluginName();
+        }
         for (std::size_t i = 0; i < e->paramCount(); ++i) pe.params.emplace_back(e->paramInfo(i).name, e->param(i));
         out.push_back(std::move(pe));
     }
@@ -30,7 +37,9 @@ void applyFx(FxChain& chain, const std::vector<ProjectEffect>& fx) {
     chain.clear();
     for (const ProjectEffect& pe : fx) {
         if (pe.slot >= kMaxFxSlots) continue;
-        std::unique_ptr<AudioEffect> e = makeEffect(pe.type);
+        std::unique_ptr<AudioEffect> e = pe.type == "clap"
+            ? std::unique_ptr<AudioEffect>(std::make_unique<ClapEffect>(pe.pluginPath, pe.pluginId, pe.pluginName))
+            : makeEffect(pe.type);
         if (!e) continue;
         for (const auto& [name, value] : pe.params) {
             for (std::size_t i = 0; i < e->paramCount(); ++i) {

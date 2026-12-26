@@ -151,6 +151,13 @@ JsonValue serializeEffects(const std::vector<ProjectEffect>& fx) {
         JsonValue::Object params;
         for (const auto& [name, value] : e.params) params.emplace(name, JsonValue(static_cast<double>(value)));
         obj.emplace("params", JsonValue(std::move(params)));
+        if (e.type == "clap") {
+            JsonValue::Object plugin;
+            plugin.emplace("path", JsonValue(e.pluginPath));
+            plugin.emplace("id", JsonValue(e.pluginId));
+            plugin.emplace("name", JsonValue(e.pluginName));
+            obj.emplace("plugin", JsonValue(std::move(plugin)));
+        }
         arr.emplace_back(std::move(obj));
     }
     return JsonValue(std::move(arr));
@@ -172,6 +179,12 @@ std::vector<ProjectEffect> parseEffects(const JsonValue& owner) {
                 if (value.isNumber()) e.params.emplace_back(name, static_cast<float>(*value.asNumber()));
             }
         }
+        if (const JsonValue* pl = getField(eVal, "plugin"); pl != nullptr && pl->isObject()) {
+            e.pluginPath = getStringField(*pl, "path").value_or("");
+            e.pluginId = getStringField(*pl, "id").value_or("");
+            e.pluginName = getStringField(*pl, "name").value_or("");
+        }
+        if (e.type == "clap" && e.pluginId.empty()) continue;   // nothing to load
         out.push_back(std::move(e));
     }
     return out;

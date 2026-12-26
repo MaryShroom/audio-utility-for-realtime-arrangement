@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <utility>
 #include <cmath>
+#include <cstring>
 
 std::uint32_t ClapPluginInstance::inEventsSize(const clap_input_events_t* list) noexcept {
     if (!list || !list->ctx) return 0;
@@ -227,7 +228,15 @@ bool ClapPluginInstance::activate(
     }
     sampleRate_ = safeSr;
     active_ = true;
+    if (separateInput_) {
+        inScratchL_.assign(safeMax, 0.0f);
+        inScratchR_.assign(safeMax, 0.0f);
+    }
     return true;
+}
+
+void ClapPluginInstance::reset() noexcept {
+    if (plugin_ && processing_ && plugin_->reset) plugin_->reset(plugin_);
 }
 
 void ClapPluginInstance::deactivate() noexcept {
@@ -479,8 +488,15 @@ bool ClapPluginInstance::processStereo(
         transportPtr = &transportEvent_;
     }
 
-    inputChannelPtrs_[0] = left.data();
-    inputChannelPtrs_[1] = right.data();
+    if (separateInput_ && n <= inScratchL_.size() && n <= inScratchR_.size()) {
+        std::copy_n(left.data(), n, inScratchL_.data());
+        std::copy_n(right.data(), n, inScratchR_.data());
+        inputChannelPtrs_[0] = inScratchL_.data();
+        inputChannelPtrs_[1] = inScratchR_.data();
+    } else {
+        inputChannelPtrs_[0] = left.data();
+        inputChannelPtrs_[1] = right.data();
+    }
     outputChannelPtrs_[0] = left.data();
     outputChannelPtrs_[1] = right.data();
     inputBuffer_.data32 = inputChannelPtrs_.data();
@@ -618,6 +634,11 @@ std::vector<ClapPluginInfo> ClapLibrary::listPlugins() const {
         if (desc->name) info.name = desc->name;
         if (desc->version) info.version = desc->version;
         if (desc->vendor) info.vendor = desc->vendor;
+        if (desc->features != nullptr) {
+            for (const char* const* f = desc->features; *f != nullptr; ++f) {
+                if (std::strcmp(*f, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT) == 0) info.audioEffect = true;
+            }
+        }
         result.push_back(std::move(info));
     }
     return result;
@@ -635,4 +656,14 @@ ClapPluginInstance ClapLibrary::createInstance(const std::string& pluginId) {
     const clap_plugin_factory_t* ownedFactory = std::exchange(factory_, nullptr);
 
     return ClapPluginInstance(ownedHandle, ownedEntry, ownedFactory, pluginId);
+}
+
+std::unique_ptr<ClapPluginInstance> ClapLibrary::createInstanceInPlace(const std::string& pluginId) {
+    if (!isOpen() || !factory_) {
+        return std::make_unique<ClapPluginInstance>(nullptr, nullptr, nullptr, pluginId);
+    }
+    void* ownedHandle = std::exchange(handle_, nullptr);
+    const clap_plugin_entry_t* ownedEntry = std::exchange(entry_, nullptr);
+    const clap_plugin_factory_t* ownedFactory = std::exchange(factory_, nullptr);
+    return std::make_unique<ClapPluginInstance>(ownedHandle, ownedEntry, ownedFactory, pluginId);
 }

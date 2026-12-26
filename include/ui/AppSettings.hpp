@@ -1,6 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
+#include <vector>
 
 namespace aura::ui {
 
@@ -23,6 +25,7 @@ struct AppSettings {
     bool timelineFollow{false};   // scroll along with the playhead
     bool menusOwnWindow{false};   // right-click menus open as their own borderless window
     int theme{0};                 // 0 = Paper, 1 = Dark, 2 = Blueprint
+    std::vector<std::string> clapFolders;   // extra folders to look for .clap plugins in (clap_path= lines)
 
     // Floating panels: whether each one is out of its dock, and where it sits (pixels, w == 0: not
     // placed yet). The window keeps a restored panel inside the window.

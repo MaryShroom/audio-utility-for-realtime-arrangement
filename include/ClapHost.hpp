@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -19,6 +20,7 @@ struct ClapPluginInfo {
     std::string name;
     std::string version;
     std::string vendor;
+    bool audioEffect{false};   // its features include "audio-effect"
 };
 
 struct ClapParamEvent {
@@ -107,6 +109,13 @@ public:
     bool startProcessing() noexcept;
     void stopProcessing() noexcept;
 
+    // Main thread, before activate(): give the plugin its own input buffers instead of processing in
+    // place (the safe choice for plugins that do not declare in-place support). Allocates in activate().
+    void setSeparateInput(bool separate) noexcept { separateInput_ = separate; }
+
+    // Audio thread. Asks the plugin to forget its tails (CLAP plugin->reset). Only while processing.
+    void reset() noexcept;
+
     // Queries CLAP_EXT_LATENCY if exposed by the plugin
     [[nodiscard]] std::uint32_t getReportedLatencySamples() const noexcept;
 
@@ -180,6 +189,9 @@ private:
     double sampleRate_{48000.0};
     bool active_{false};
     bool processing_{false};
+    bool separateInput_{false};
+    std::vector<float> inScratchL_;
+    std::vector<float> inScratchR_;
     std::string lastError_;
 
     // Preallocated audio-thread buffer & event descriptors (zero heap allocations in processStereo)
@@ -219,6 +231,10 @@ public:
 
     [[nodiscard]] std::vector<ClapPluginInfo> listPlugins() const;
     [[nodiscard]] ClapPluginInstance createInstance(const std::string& pluginId);
+    // Like createInstance, but the instance is built in place on the heap and never moved. Use this
+    // one: the plugin keeps a pointer to the instance's host struct, and moving the instance would
+    // leave that pointer dangling.
+    [[nodiscard]] std::unique_ptr<ClapPluginInstance> createInstanceInPlace(const std::string& pluginId);
 
 private:
     void releaseHandleOnly() noexcept;

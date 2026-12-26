@@ -9,6 +9,8 @@
 #include "Metronome.hpp"
 #include "UndoStack.hpp"
 #include "ClipCommands.hpp"
+#include "ClapScanner.hpp"
+#include "effects/ClapEffect.hpp"
 #include "OfflineRenderer.hpp"
 #include "ProjectIO.hpp"
 #include "TrackCommands.hpp"
@@ -438,6 +440,14 @@ int main(int argc, char** argv) {
     // loaded once and kept for the whole session (the audio thread points at them), so they are
     // never freed while the clips may still play.
     aura::ui::BrowserState browserState;
+
+    // CLAP effects installed on this computer. A worker thread looks for them; the lists are copied
+    // here whenever the scan has found something new.
+    ClapScanner clapScanner;
+    std::vector<ClapPluginEntry> clapPlugins;
+    std::vector<std::string> clapLabels;   // "Name  (vendor)", the inspector's plugin list
+    unsigned clapSeenGeneration = ~0u;
+    clapScanner.start(settings.clapFolders);
     bool browserTyping = false;   // the pattern-name box has the keyboard (text input is on)
 
     // The inspector (right panel): the selected track and clip.
@@ -1524,6 +1534,23 @@ int main(int argc, char** argv) {
                 }
             }
 
+            if (clapScanner.generation() != clapSeenGeneration) {
+                clapSeenGeneration = clapScanner.generation();
+                clapPlugins = clapScanner.results();
+                clapLabels.clear();
+                browserState.plugins.clear();
+                for (const ClapPluginEntry& p : clapPlugins) {
+                    clapLabels.push_back(p.vendor.empty() ? p.name : p.name + "  (" + p.vendor + ")");
+                    browserState.plugins.push_back({p.name, p.vendor});
+                }
+            }
+            browserState.pluginsScanning = clapScanner.running();
+            if (browserState.rescanReady) {
+                browserState.rescanReady = false;
+                clapScanner.start(settings.clapFolders);
+            }
+            iv.fxPlugins = &clapLabels;
+
             // The FX tab shows the chain of the selected track (target -1) or of a return bus.
             iv.buses = static_cast<int>(mixer.returnBusCount());
             if (inspectorState.fxTarget >= iv.buses) inspectorState.fxTarget = -1;   // that bus is gone (a smaller project was opened)
@@ -1608,6 +1635,18 @@ int main(int argc, char** argv) {
                 if (is.fxRemoveReady && e != nullptr) {
                     undoStack.execute(std::make_unique<FxSlotCommand>(*chain, slot, FxSlotCommand::Mode::Remove, nullptr));
                 }
+                if (is.fxPickReady && is.fxPickIndex >= 0 && static_cast<std::size_t>(is.fxPickIndex) < clapPlugins.size()) {
+                    const ClapPluginEntry& entry = clapPlugins[static_cast<std::size_t>(is.fxPickIndex)];
+                    const std::size_t free = chain->firstFree();
+                    if (free < kMaxFxSlots) {
+                        auto plugin = std::make_unique<ClapEffect>(entry.path, entry.id, entry.name);
+                        if (plugin->isMissing()) {
+                            toastState.push("Could not load " + entry.name + ": " + plugin->loadError(), aura::ui::ToastLevel::Error);
+                        } else {
+                            undoStack.execute(std::make_unique<FxSlotCommand>(*chain, free, FxSlotCommand::Mode::Add, std::move(plugin)));
+                        }
+                    }
+                }
                 if (is.fxAddReady) {
                     const std::size_t free = chain->firstFree();
                     if (free < kMaxFxSlots && is.fxAddType >= 0 && is.fxAddType < static_cast<int>(kFxTypeCount)) {
@@ -1617,7 +1656,7 @@ int main(int argc, char** argv) {
                 }
             }
             is.fxParamReady = is.fxCommitReady = is.fxChoiceReady = is.fxResetReady = false;
-            is.fxBypassReady = is.fxRemoveReady = is.fxAddReady = false;
+            is.fxBypassReady = is.fxRemoveReady = is.fxAddReady = is.fxPickReady = false;
             if (iv.hasTrack) {
                 MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(iv.track));
                 if (is.gainReady) t.setGain(is.newGain);

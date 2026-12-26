@@ -106,6 +106,15 @@ struct BrowserState {
     };
     std::vector<PeakEntry> peakCache;    // thumbnails, so a long file is scanned once
 
+    // PLUGINS tab: the CLAP effects found on this computer (UiMain fills the list).
+    struct PluginRow {
+        std::string name;
+        std::string vendor;
+    };
+    std::vector<PluginRow> plugins;
+    bool pluginsScanning{false};
+    bool rescanReady{false};             // one frame: "Rescan" was clicked
+
     // A short message under the list ("Not a 48 kHz file", ...).
     std::string status;
     float statusSec{0.0f};

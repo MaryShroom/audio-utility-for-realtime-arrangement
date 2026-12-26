@@ -27,6 +27,10 @@ struct ProjectEffect {
     std::string type;   // AudioEffect::typeKey(), e.g. "delay"
     bool bypass{false};
     std::vector<std::pair<std::string, float>> params;
+    // type "clap": which plugin (the file and the plugin's id inside it)
+    std::string pluginPath;
+    std::string pluginId;
+    std::string pluginName;
 };
 
 struct ProjectReturnBus {

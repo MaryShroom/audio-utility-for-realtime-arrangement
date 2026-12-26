@@ -73,6 +73,8 @@ struct InspectorView {
     bool fxAvailable{false};   // there is a chain to show (a track is selected, or a bus is the target)
     std::array<FxSlot, kFxSlots> fx{};
     int fxCount{0};
+    // The CLAP effects found on this computer, as "Name  (vendor)" (null: none). Shown by "+ Plugin".
+    const std::vector<std::string>* fxPlugins{nullptr};
 };
 
 // What the inspector remembers between frames, and what it asks UiMain to do (the *Ready flags
@@ -134,6 +136,9 @@ struct InspectorState {
     int fxTarget{-1};
     bool fxAddReady{false};       // "+ Delay" / "+ Filter": put that effect (`fxAddType`, an FxType) in the first free slot
     int fxAddType{0};
+    bool fxPicking{false};        // "+ Plugin" was pressed: the tab shows the list of plugins to choose from
+    bool fxPickReady{false};      // one was chosen: `fxPickIndex` in the list (InspectorView::fxPlugins)
+    int fxPickIndex{0};
     bool fxRemoveReady{false};    // the x of slot `fxSlot`
     bool fxBypassReady{false};    // the On button of slot `fxSlot`
     bool fxChoiceReady{false};    // a choice button (slot `fxSlot`, setting `fxParam`) was pressed: step to the next one
@@ -165,6 +170,7 @@ public:
     static constexpr float kMinBodyW = 150.0f;
     static constexpr float kScrollbarW = 4.0f;
     static constexpr std::size_t kSectionCount = 4;   // the tabs: TRACK, SENDS, CLIP, FX
+    static constexpr int kMaxPick = 64;               // the plugin list shows at most this many
     static constexpr float kTabH = 20.0f;             // the tab row at the top (it does not scroll)
     enum Section : std::size_t { SecTrack = 0, SecSends = 1, SecClip = 2, SecFx = 3 };
     static constexpr std::size_t kSends = 16;         // send slots per track at most (kMaxSendsPerTrack)
@@ -187,6 +193,8 @@ public:
         int tab{0};
         bool fxAvailable{false};
         bool fxAddOk{false};
+        bool fxPicking{false};
+        int pickCount{0};   // rows of the plugin list
         std::array<int, InspectorView::kFxSlots> fxParams{};   // per slot: how many settings, -1 = empty slot
     };
     [[nodiscard]] static Mode modeOf(const InspectorState& s) noexcept;
@@ -196,7 +204,8 @@ public:
         RectPx noTrack{};                  // the "No track selected." line
         std::array<RectPx, kSectionCount> tab{};   // the tab buttons
         RectPx noSends{};
-        RectPx fxTarget{}, noFx{};
+        RectPx fxTarget{}, noFx{}, fxAddPlugin{}, pickHint{}, pickCancel{};
+        std::array<RectPx, kMaxPick> pick{};
         std::array<RectPx, 2> fxAdd{};   // "+ Delay", "+ Filter"
         struct FxRow {
             RectPx on{}, name{}, remove{};

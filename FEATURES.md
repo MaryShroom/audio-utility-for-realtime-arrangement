@@ -1,7 +1,7 @@
 # AURA features
 
 Linux DAW (Ubuntu 24.04+), C++20, CMake + Ninja, ALSA, SDL2 + OpenGL 3.3.
-Compared with `TODO.md` on `main` at `1e22822` (2026-12-25).
+Compared with `TODO.md` on `main` at `a4670e0` plus the CLAP-in-chain patch (2026-12-26).
 
 A checked box in `TODO.md` is treated as implemented. A box that says "built, not yet tried" is implemented in code and not confirmed in the running app. An open box with no "built" note is not implemented.
 
@@ -15,17 +15,17 @@ Audio clips are float PCM from WAV (`dr_wav`). Sample rate must match the projec
 
 MIDI notes live in patterns. Clips on a track point at a pattern by id and add start, length, offset, and transpose. Each MIDI track has its own 16-voice synth (triangle by default, ADSR). Scheduling is in sample frames. A seek or a tempo change releases hanging notes and turns on notes the playhead lands inside. Playback loops with a sample-accurate wrap. The metronome clicks on the beat, including across the loop start.
 
-Sends are pre or post fader, up to 16 slots and 16 return buses. CLAP 1.2.11 plugins can be loaded on tracks and return buses. The host forwards notes, transport, and parameter changes, and compensates reported plugin latency.
+Sends are pre or post fader, up to 16 slots and 16 return buses. CLAP 1.2.11 plugins can be loaded on tracks and return buses, and CLAP effects can sit in the FX chain. The host forwards notes, transport, and parameter changes, and compensates reported plugin latency.
 
 Recording captures ALSA input through a lock-free ring into a WAV written on another thread. The record buttons in the UI are not connected.
 
-Projects save as JSON (`.aura`, format 2): tracks, audio and MIDI clips, patterns, colours, mixer state, sends, return buses, tempo, time signature, and the loop. Format 1 files still open. Not saved: automation, CLAP plugins, per-track synth settings, zoom, scroll, playhead.
+Projects save as JSON (`.aura`, format 2): tracks, audio and MIDI clips, patterns, colours, mixer state, sends, return buses, tempo, time signature, and the loop. Format 1 files still open. Each track and bus also saves its FX chain (built-in effect settings; for a CLAP effect the plugin path, id, and name, not its settings). Not saved: automation, CLAP plugin settings, per-track synth settings, zoom, scroll, playhead.
 
 Offline render runs the graph faster than real time to a WAV. The transport Render button writes `<name> render.wav` beside the project, shows progress, and can cancel. The loop and the metronome are left out. CLAP plugins in a render are not checked.
 
 Automation breakpoints exist in the engine (volume, pan, filter cutoff) and are not shown or edited in the UI.
 
-Built-in effects (one-pole filter, stereo delay) exist behind `AudioEffect`. They are not on a per-track effect slot.
+Every track and every return bus has an FX chain of 8 slots behind `AudioEffect`, run after the track's CLAP plugin and before the sends and fader (bus: before the bus fader). Built-in effects: stereo delay and one-pole filter. CLAP effects (audio-effect plugins found in `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`, `$CLAP_PATH`, and `clap_path=` lines in `settings.conf`) load into the same slots. They have no settings UI, no window, no saved state, and no latency compensation yet. A plugin missing at open stays as a "(missing)" pass-through slot and keeps its path. After Stop or Pause, effects keep running on silence for 5 seconds so echoes fade out; Stop clears them at the next Play, Pause does not. Not done: reordering effects, tails of muted or removed tracks.
 
 ## Arrangement and transport
 
@@ -39,15 +39,15 @@ Loop: drag a range, loop on or off, drag the edges. The loop is stored in the pr
 
 Piano roll: draw, move, resize, delete, velocity lane, zoom, snap. It edits the pattern of the selected MIDI clip. Notes past the clip end are silent. The roll does not draw the clip end.
 
-Mixer: faders, pan, M/S, master fader, names, meters. Strip fader, pan, and M/S edits undo, including header M/S. Return-bus strips (name, meter, fader, pan, mute) are in the code and not yet tried. The master fader does not undo. There are no send knobs on the strips.
+Mixer: faders, pan, M/S, master fader, names, meters. Strip fader, pan, and M/S edits undo, including header M/S. Return-bus strips (name, meter, fader, pan, mute) are in the code and not yet tried; their meters fall like the tracks'. The master fader does not undo. There are no send knobs on the strips.
 
 ## Browser, inspector, files
 
 FILES lists the start folder, expands folders, and scrolls. Drag a `.wav` onto an audio lane (undoable). Wrong sample rate, MIDI lanes, and files over 256 MB are refused. A dropped WAV is read on a worker thread. Double-click a `.aura` file to open it. `aura project.aura` and a file-manager association work, including `file://` URLs.
 
-CLIPS lists pattern and audio cards. New pattern, drag onto a lane, rename, duplicate, delete. Deleting a pattern hides it; the slot is not freed, and its clips are not removed. The PLUGINS tab is a placeholder.
+CLIPS lists pattern and audio cards. New pattern, drag onto a lane, rename, duplicate, delete. Deleting a pattern hides it; the slot is not freed, and its clips are not removed. PLUGINS lists the scanned CLAP effects (name, vendor) with a Rescan button; it is built and not yet tried.
 
-The inspector is three tabs: TRACK, SENDS, CLIP. TRACK: name, colour, volume, pan, mute, solo. CLIP: MIDI pattern info, make unique, duplicate, transpose (per clip, saved, applied in playback and render, not drawn in the piano roll). Audio clip: start, length, fades, gain slider, typed gain in dB, waveform drawn at that gain. SENDS: on/off, bus, pre/post, level, add send, add bus. These inspector controls are in the code; `TODO.md` still marks most of them not yet tried. There is no FX chain and no track input/output routing.
+The inspector is four tabs: TRACK, SENDS, CLIP, FX. TRACK: name, colour, volume, pan, mute, solo. CLIP: MIDI pattern info, make unique, duplicate, transpose (per clip, saved, applied in playback and render, not drawn in the piano roll). Audio clip: start, length, fades, gain slider, typed gain in dB, waveform drawn at that gain. SENDS: on/off, bus, pre/post, level, add send, add bus. These inspector controls are in the code; `TODO.md` still marks most of them not yet tried. FX: a target button steps through the track and each return bus; each slot has On, name, remove, and a slider per setting; "+ Delay", "+ Filter", "+ Plugin..." add effects. Add, remove, bypass, and each slider drag undo. There is no track input/output routing.
 
 Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), and Open (`Ctrl+O`) are implemented. The title shows `*` when dirty, and the first close only warns. Not built: recent files, reopen last project, skip a missing WAV instead of refusing the file.
 
@@ -70,6 +70,6 @@ Not done: browser and inspector as OS windows, document shortcuts while an extra
 - Resampling clips to the project sample rate
 - Freeing unused audio buffers and unused pattern slots
 - Audio-clip pitch
-- Plugin UI, bypass, and a plugin chain in the inspector
+- Plugin window, plugin settings and saved state
 - Render dialog (name, folder, loop range, FLAC, tail)
 - User theme from a JSON file

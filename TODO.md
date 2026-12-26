@@ -147,7 +147,7 @@
   - [x] Move a MIDI clip to another MIDI track by dragging (over an audio lane it stays on the last MIDI track; one undo step, "Move MIDI Clip To Track")
   - [ ] CLIPS: delete a pattern together with its clips, or free its slot; undo for rename, new and duplicate; copy, paste and mouse placement in the rename box
   - [ ] CLIPS: remove or relink audio files from the AUDIO CLIPS list
-  - [ ] PLUGINS tab (still a placeholder)
+  - [ ] PLUGINS tab: lists the scanned CLAP effects with a Rescan button (see the CLAP in the FX chain item). Built, not yet tried
 - [ ] **Per-track synths (MIDI tracks with their own instrument)**
   - [x] Give each MIDI track its own `PolySynth`, created only for MIDI tracks, instead of the one shared `pianoSynth` in `UiMain` (replaces the shared-synth step above)
   - [x] Render each track's synth into that track's buffer inside `Mixer`, so fader, pan, mute, solo and meter work on MIDI tracks
@@ -194,7 +194,7 @@
   - [x] Drag a `.wav` onto an audio lane to add an undoable clip (refuses MIDI lanes, other sample rates, files over 256 MB)
   - [ ] Scrollbar dragging
   - [x] CLIPS tab: pattern and audio cards, + new pattern, drag onto lanes, rename / duplicate / delete (see Patterns and MIDI tracks)
-  - [ ] PLUGINS tab (placeholder now)
+  - [ ] PLUGINS tab: lists the scanned CLAP effects (built, not yet tried; see the FX chain item)
   - [ ] Inspector (right panel, follows the selected track and clip). Built, not yet tried: TRACK (name by double-click, colour swatches, volume and pan sliders with double-click reset, M / S) and CLIP (MIDI: pattern name, bars, used xK, Make unique, Duplicate; audio: file name, start / length / fade in / fade out in seconds, each edit one undo step). The panel scrolls with the mouse wheel (smooth, like the timeline) when it is taller than the window; the TRACK / SENDS / CLIP sections are tabs (see the tabs item below); docked side panels are at least 160 px wide
   - [ ] Undo / redo keep the selected clip when it is still in the list (built, not yet tried; used to deselect). After an undo that adds or removes clips the selection can land on a neighbour clip: give clips an id if that bothers
   - [ ] Browser lists scroll smoothly with the wheel (built, not yet tried)
@@ -210,7 +210,9 @@
   - [ ] Audio clip pitch (needs a pitch shifter)
   - [ ] Inspector tabs: TRACK / SENDS / CLIP are three tabs in a row at the top of the panel (same look as the browser's tabs) instead of three headings you fold; one section shows at a time, the tab row stays put while the content scrolls, switching tabs scrolls back to the top. The open tab is not saved in settings. Built, not yet tried
   - [ ] FX chain (built-in effects): every track and every return bus has 8 effect slots (`FxChain`), run in order after the CLAP plugin and before the sends and fader (bus: before the bus fader). Effects: Delay (time, feedback, mix) and Filter (low / high-pass, cutoff). The inspector's 4th tab FX shows one chain at a time; the top button steps through "Track: name", Bus 1, Bus 2 ...; per effect: On button (bypass), name, x (remove), a slider per setting (double-click = default; the Filter's mode is a button that steps), "+ Delay" / "+ Filter" at the bottom. Add, remove, bypass and each finished slider drag are one undo step each (removing keeps the effect, so undo brings back its settings). Saved in the project (optional `"fx"` on tracks and buses, settings by name; an effect this version does not know is skipped), copied by Duplicate track, rendered by Render. The audio thread never waits: taking an effect out waits (UI side, at most one block) until the audio thread has let go of it. Tried and working: effects on tracks and buses, pre / post sends into a bus effect, undo / redo, bypass, save and reopen. Fixed after trying: the return buses' level bars now fall like the tracks' do, and stopping used to clear the effects' tails at once (no old echo at the next play). Now built, not yet tried: after Stop or Pause the effects keep running on silence for 5 seconds, so echoes and reverb fade out; Stop clears the effects when the next play starts (Play pressed during a tail cuts it), Pause does not (resume goes on). Only when some track or bus has an effect. Not done: reordering effects, a muted or removed track's tail (it is cut), effect latency for delay compensation (the two effects have none), a real window for each effect, more effects (reverb, EQ, compressor)
-  - [ ] CLAP plugins in the FX chain (the PLUGINS tab is still a placeholder)
+  - [ ] CLAP plugins in the FX chain: the FX tab has "+ Plugin..." under "+ Delay" / "+ Filter"; it lists the installed CLAP effects (audio-effect plugins only) with a Cancel row. A plugin takes a slot like a built-in effect (add / remove / bypass undo, copied by Duplicate track, saved in the project as path + id + name). The PLUGINS tab lists the same plugins (name, vendor) with a Rescan button. Folders scanned, on a background thread at start: `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`, `$CLAP_PATH`, plus any `clap_path=/some/folder` lines in `settings.conf`. A plugin that cannot be found or loaded when a project opens stays in its slot as "(missing) name", passes the sound through, and is saved again with the same path and id. Each plugin is loaded in this process and never moved in memory (a moved instance would leave the plugin with a dangling host pointer). Built, not yet tried with a real plugin (Surge XT FX is the one to try); checked only with a fake CLAP plugin in a throwaway test. Not done: the plugin's own window, plugin settings (no sliders, no saved state: a reopened plugin starts at its defaults), latency compensation, transport info for the plugin, reorder
+  - [ ] Setting for pre-send mute: "Mute kills everything" or "Mute does not kill pre-sends" (idea)
+  - [ ] Select several tracks at once, e.g. to colour their strips in one go (idea)
   - [ ] Inspector: track Input / Output (input needs recording; output needs routing to a bus)
   - [ ] Undo for volume, pan, mute and solo: built for the inspector (a drag or a double-click reset is one step; not yet tried). Mixer strips (fader and pan drags, M / S clicks) tried and working. Still built, not yet tried: return buses, the detached mixer window, and the M / S buttons in the timeline's track headers, one step each (a drag that ends where it began adds none). Not undoable yet: the master fader
   - [ ] Mixer M / S buttons use the same inverted look as the track header buttons when on (dark fill, light letter), so they show in the blueprint theme. Built, not yet tried
@@ -266,7 +268,7 @@
   - [ ] Open recent, reopen the last project on start
   - [ ] Open with a missing WAV: offer to skip that clip instead of refusing the whole project
   - [ ] The pattern store only grows: opening several projects in one run fills the 256 slots (free unused patterns)
-  - [ ] Not saved yet: automation lanes, hosted CLAP plugins, per-track synth settings, zoom / scroll, playhead
+  - [ ] Not saved yet: automation lanes, CLAP plugin settings (the chain's plugin path and id are saved), per-track synth settings, zoom / scroll, playhead
 - [ ] **Recording**
   - [ ] Wire the record-arm button and a record transport button to `AudioRecorder`
 - [ ] **Export**
@@ -276,7 +278,7 @@
   - [ ] Render keeps the loop region and the metronome out (by design for now); hosted CLAP plugins are not checked in a render
 - [ ] **Sends and plugins**
   - [ ] Send knobs on mixer strips and return-bus strips
-  - [ ] CLAP plugins in the inspector's chain (add, bypass, open the plugin window). Built-in effects: see the FX chain item above
+  - [ ] CLAP plugins in the inspector's chain: add, bypass and remove are built (not yet tried); open the plugin window is not. Built-in effects: see the FX chain item above
   
 ## Misc
 *Engine and housekeeping tasks that don't belong to a specific phase.*

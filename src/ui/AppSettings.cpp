@@ -34,6 +34,11 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         if (eq == std::string::npos) continue;
 
         const std::string_view key(line.data(), eq);
+        if (key == "clap_path") {   // the only setting that is text: a folder, one per line
+            const std::string folder = line.substr(eq + 1);
+            if (!folder.empty() && out.clapFolders.size() < 32) out.clapFolders.push_back(folder);
+            continue;
+        }
         int value = 0;
         const char* first = line.data() + eq + 1;
         const char* last = line.data() + line.size();
@@ -98,6 +103,7 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "timeline_follow=" << (timelineFollow ? 1 : 0) << '\n'
         << "menus_own_window=" << (menusOwnWindow ? 1 : 0) << '\n'
         << "theme=" << theme << '\n';
+    for (const std::string& folder : clapFolders) out << "clap_path=" << folder << '\n';
     for (int i = 0; i < kFloatSlots; ++i) {
         const std::string base = std::string("float_") + kFloatNames[i];
         const FloatPlace& f = floats[i];

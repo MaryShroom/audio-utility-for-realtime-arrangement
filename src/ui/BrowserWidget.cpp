@@ -182,6 +182,9 @@ RectPx BrowserWidget::listRect(RectPx body) noexcept {
 }
 
 float BrowserWidget::maxScroll(const BrowserState& s, RectPx body) noexcept {
+    if (s.tab == BrowserState::Tab::Plugins) {   // (the Rescan button above the list does not scroll)
+        return std::max(0.0f, static_cast<float>(s.plugins.size()) * kRowH - (listRect(body).h - kRowH));
+    }
     const float content = s.tab == BrowserState::Tab::Clips ? cardsHeight(s) : static_cast<float>(s.rows.size()) * kRowH;
     return std::max(0.0f, content - listRect(body).h);
 }
@@ -514,6 +517,18 @@ void BrowserWidget::update(BrowserState& s, const MouseInputState& mouse, const 
         }
         return;
     }
+    if (s.tab == BrowserState::Tab::Plugins) {
+        const RectPx list = listRect(body);
+        s.scrollY = std::clamp(s.scrollY, 0.0f, maxScroll(s, body));
+        if (pointInRect(list, mouse.x, mouse.y) && mouse.wheelY != 0.0f && !mouse.ctrlHeld) {
+            s.targetScrollY -= mouse.wheelY * scrollStep(kRowH * 3.0f, list.h);
+        }
+        if (mouse.leftPressed && !s.pluginsScanning &&
+            pointInRect(RectPx{list.x, list.y, list.w, kRowH}, mouse.x, mouse.y)) {
+            s.rescanReady = true;
+        }
+        return;
+    }
     if (s.tab != BrowserState::Tab::Files) return;
 
     const RectPx list = listRect(body);
@@ -685,11 +700,31 @@ void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAt
                 renderCards(paint, words, font, s, body);
                 return;
             }
-            if (s.tab != BrowserState::Tab::Files) {
-                drawWrapped(words, font, "Plugins will be listed here.",
-                            RectPx{body.x, body.y + kTabH, body.w, std::max(0.0f, body.h - kTabH)}, body, theme::kSoft, true, 6);
+            if (s.tab == BrowserState::Tab::Plugins) {
+                const RectPx list = listRect(body);
+                const RectPx button{list.x + 2.0f, list.y + 1.0f, list.w - 4.0f, kRowH - 2.0f};
+                paint.outline(button, body, s.pluginsScanning ? theme::kSoft : theme::kInk);
+                words.centred(s.pluginsScanning ? "Scanning..." : "Rescan", button, body,
+                              s.pluginsScanning ? theme::kSoft : theme::kInk);
+                const RectPx rows{list.x, list.y + kRowH, list.w, std::max(0.0f, list.h - kRowH)};
+                if (s.plugins.empty()) {
+                    drawWrapped(words, font, s.pluginsScanning ? "Looking for CLAP plugins..." :
+                                "No CLAP effects found. AURA looks in ~/.clap, /usr/lib/clap, /usr/local/lib/clap, CLAP_PATH and the clap_path lines of settings.conf.",
+                                rows, body, theme::kSoft, true, 4);
+                }
+                for (std::size_t i = 0; i < s.plugins.size(); ++i) {
+                    const float y = rows.y + static_cast<float>(i) * kRowH - s.scrollY;
+                    if (y + kRowH < rows.y) continue;
+                    if (y >= rows.y + rows.h) break;
+                    const float ty = y + (kRowH - lineH) * 0.5f;
+                    const BrowserState::PluginRow& pr = s.plugins[i];
+                    const float vw = rows.w > 190.0f ? font.measureTextWidth(pr.vendor.c_str()) + 8.0f : 0.0f;
+                    words.text(fitTextEllipsis(font, pr.name.c_str(), rows.w - 12.0f - vw).c_str(), rows.x + 6.0f, ty, rows, theme::kInk);
+                    if (vw > 0.0f) words.text(pr.vendor.c_str(), rows.x + rows.w - vw, ty, rows, theme::kSoft);
+                }
                 return;
             }
+            if (s.tab != BrowserState::Tab::Files) return;
 
             const RectPx list = listRect(body);
             if (s.rows.empty()) {
