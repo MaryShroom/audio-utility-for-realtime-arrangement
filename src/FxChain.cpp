@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <thread>
+#include <utility>
 
 std::unique_ptr<AudioEffect> makeEffect(FxType type) {
     switch (type) {
@@ -136,6 +137,26 @@ std::unique_ptr<AudioEffect> FxChain::remove(std::size_t slot) {
     }
     if (slots_[slot].owner) slots_[slot].owner->leftChain();
     return std::move(slots_[slot].owner);
+}
+
+bool FxChain::swapSlots(std::size_t a, std::size_t b) {
+    if (a >= kMaxFxSlots || b >= kMaxFxSlots || a == b) return false;
+    if (!slots_[a].owner && !slots_[b].owner) return false;
+    // Same handshake as remove(): take both away, wait until the audio thread is not inside process().
+    slots_[a].live.store(nullptr, std::memory_order_seq_cst);
+    slots_[b].live.store(nullptr, std::memory_order_seq_cst);
+    using clock = std::chrono::steady_clock;
+    const auto giveUp = clock::now() + std::chrono::milliseconds(250);
+    bool stuck = false;
+    while (busy_.load(std::memory_order_seq_cst)) {
+        if (clock::now() > giveUp) { stuck = true; break; }
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    if (!stuck) std::swap(slots_[a].owner, slots_[b].owner);
+    // (stuck: put everything back as it was; nothing was freed, so the audio thread can use it again)
+    slots_[a].live.store(slots_[a].owner.get(), std::memory_order_seq_cst);
+    slots_[b].live.store(slots_[b].owner.get(), std::memory_order_seq_cst);
+    return !stuck;
 }
 
 void FxChain::clear() {

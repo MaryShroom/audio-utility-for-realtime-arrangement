@@ -143,6 +143,8 @@ struct InspectorState {
     bool fxPickReady{false};      // one was chosen: `fxPickIndex` in the list (InspectorView::fxPlugins)
     int fxPickIndex{0};
     bool fxRemoveReady{false};    // the x of slot `fxSlot`
+    bool fxMoveReady{false};      // the up / down button of slot `fxSlot`: move it by `fxMoveDir` (-1 up, +1 down)
+    int fxMoveDir{0};
     bool fxOpenReady{false};      // the Open / Close window button of slot `fxSlot` (a plugin's own window)
     bool fxBypassReady{false};    // the On button of slot `fxSlot`
     bool fxChoiceReady{false};    // a choice button (slot `fxSlot`, setting `fxParam`) was pressed: step to the next one
@@ -202,6 +204,7 @@ public:
         int pickTotal{0};   // all matches of the search text
         std::array<int, kMaxPick> pickIdx{};   // row -> index in InspectorView::fxPlugins
         std::array<int, InspectorView::kFxSlots> fxParams{};   // per slot: how many settings, -1 = empty slot
+        std::array<bool, InspectorView::kFxSlots> fxUp{}, fxDown{};   // per slot: another effect before / after it
         std::array<bool, InspectorView::kFxSlots> fxGui{};     // per slot: a plugin window button under the name
     };
     [[nodiscard]] static Mode modeOf(const InspectorState& s) noexcept;
@@ -215,7 +218,7 @@ public:
         std::array<RectPx, kMaxPick> pick{};
         std::array<RectPx, 2> fxAdd{};   // "+ Delay", "+ Filter"
         struct FxRow {
-            RectPx on{}, name{}, remove{}, open{};
+            RectPx on{}, name{}, up{}, down{}, remove{}, open{};
             std::array<RectPx, 4> param{};
         };
         std::array<FxRow, InspectorView::kFxSlots> fx{};

@@ -1644,6 +1644,15 @@ int main(int argc, char** argv) {
                 if (is.fxRemoveReady && e != nullptr) {
                     undoStack.execute(std::make_unique<FxSlotCommand>(*chain, slot, FxSlotCommand::Mode::Remove, nullptr));
                 }
+                if (is.fxMoveReady && e != nullptr && (is.fxMoveDir == -1 || is.fxMoveDir == 1)) {   // swap with the next effect up / down
+                    std::size_t other = slot;
+                    if (is.fxMoveDir < 0) {
+                        for (std::size_t j = slot; j-- > 0;) if (chain->at(j) != nullptr) { other = j; break; }
+                    } else {
+                        for (std::size_t j = slot + 1; j < kMaxFxSlots; ++j) if (chain->at(j) != nullptr) { other = j; break; }
+                    }
+                    if (other != slot) undoStack.execute(std::make_unique<FxMoveCommand>(*chain, slot, other));
+                }
                 if (is.fxOpenReady) {   // a plugin's own window (not an undo step: it changes nothing in the project by itself)
                     if (auto* ce = dynamic_cast<ClapEffect*>(e)) {
                         std::string why;
@@ -1672,7 +1681,7 @@ int main(int argc, char** argv) {
                 }
             }
             is.fxParamReady = is.fxCommitReady = is.fxChoiceReady = is.fxResetReady = false;
-            is.fxBypassReady = is.fxRemoveReady = is.fxAddReady = is.fxPickReady = is.fxOpenReady = false;
+            is.fxBypassReady = is.fxRemoveReady = is.fxAddReady = is.fxPickReady = is.fxOpenReady = is.fxMoveReady = false;
             if (iv.hasTrack) {
                 MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(iv.track));
                 if (is.gainReady) t.setGain(is.newGain);

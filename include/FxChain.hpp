@@ -60,6 +60,11 @@ public:
     // one audio block. Null when the slot is empty. If the audio thread seems stuck the effect is
     // leaked on purpose (a use after free would be worse) and null is returned.
     [[nodiscard]] std::unique_ptr<AudioEffect> remove(std::size_t slot);
+    // UI thread. Swaps what is in two slots (either may be empty), so the effects run in the other
+    // order. Both are taken away from the audio thread for the time it needs to finish its block, so
+    // for up to one block neither runs; nothing is allocated or destroyed. False (nothing changed)
+    // when a slot is out of range, both are empty, or the audio thread seems stuck.
+    bool swapSlots(std::size_t a, std::size_t b);
     void clear();
     // UI thread. Replaces this chain by copies of `other`'s effects.
     void copyFrom(const FxChain& other);

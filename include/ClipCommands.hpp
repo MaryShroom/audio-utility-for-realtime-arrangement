@@ -315,6 +315,21 @@ private:
     std::unique_ptr<AudioEffect> effect_;   // set while the effect is out of the chain
 };
 
+// An effect moved to another place in the chain (the two slots swap).
+class FxMoveCommand final : public Command {
+public:
+    FxMoveCommand(FxChain& chain, std::size_t a, std::size_t b) : chain_(&chain), a_(a), b_(b) {}
+
+    [[nodiscard]] std::string label() const override { return "Move Effect"; }
+    void execute() override { done_ = chain_->swapSlots(a_, b_); }
+    void undo() override { if (done_) chain_->swapSlots(a_, b_); }
+
+private:
+    FxChain* chain_;
+    std::size_t a_, b_;
+    bool done_{false};   // false when the audio thread did not let go (nothing moved, nothing to undo)
+};
+
 // One effect's bypass, or one of its settings (one finished drag or click).
 class FxSettingCommand final : public Command {
 public:
