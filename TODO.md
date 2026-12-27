@@ -270,7 +270,15 @@
 *The engine already has these; they need a way to reach them from the UI.*
 
 - [ ] **Automation lanes**
-  - [ ] Show / edit `AutomationLane` breakpoints under a track (volume, pan)
+  - [ ] Show / edit `AutomationLane` breakpoints under a track (volume, pan). Design: a lane per parameter under its track or return bus (picked from a dropdown), the curve belongs to the track and not to a clip (moving a clip does not move it). Automation clips / loopable items may come later. Steps:
+    - [ ] 1. Store points in beats (not frames) so a tempo change keeps the curve with the music; bump the project format, convert format 2 lanes on open (frames to beats at the saved BPM)
+    - [ ] 2. A stable parameter id for a lane's target instead of the `"track.gain"` string: track gain / pan / mute, send level, effect slot + parameter (built-in effects and CLAP `param_id`); a lane whose target is gone is kept in the file but does nothing
+    - [ ] 3. A shape per segment, stored on the point it starts at: Linear, Hold (staircase) and Smooth (cosine S-curve); `valueAtFrame` / `evaluateBlock` handle all three, Hold is what mute and choice parameters use. Unit tests for the three shapes and for edges (before the first point, after the last, two points on one frame)
+    - [ ] 4. The live mixer applies the lanes while playing (today only the offline render does, so what you hear and what you render differ): once per block, audio thread, no locks or allocation; the edited lane is handed over by swapping a copy (like the FX chain), never edited in place; applied at the track's input time so it stays aligned with plugin delay compensation
+    - [ ] 5. The faders / pan knobs / effect sliders show the automated value while a lane is active; a drag by hand overrides it until the next play (a write / latch mode can come later)
+    - [ ] 6. UI: show a lane under its track (a fold button and a parameter picker on the track), drawn as a curve with a soft fill under it and round points, grid lines at 0 / 25 / 50 / 75 / 100 %, the shape name shown. Click adds a point, drag moves it (snapped like clips), right-click deletes or picks the shape of the segment, double-click on a segment steps through the shapes. One gesture is one undo step
+    - [ ] 7. Save and load the lanes with the project (they are in the file format, not yet read back in the UI), copy them with Duplicate track, and render them offline with the same code as live
+    - [ ] 8. Later: automation items (movable, loopable blocks on a lane), recording a knob move while playing (write / touch / latch), curve tension handles, a lane for a return bus level
 - [x] **Project save / load** *(tried in the real app)*
   - [x] Save with `Ctrl+S`: `untitled.aura` in the browser's folder the first time (never over an existing file), then the same file. Format 2 keeps tracks, audio and MIDI clips, patterns, colours, gain / pan / mute / solo, sends, return buses, tempo, time signature and the loop. Format 1 files still open.
   - [x] Open: double-click a `.aura` file in the browser FILES tab. Asks once (same double-click again) when there are unsaved changes. A bad file, a missing WAV or a WAV of another sample rate leaves the current project untouched.
@@ -313,7 +321,7 @@
 - [x] **Extended CLAP Hosting**
   - [x] Forward MIDI/note events (`clap_event_note`) and `Transport` state (`clap_event_transport`) to CLAP plugins per audio block
   - [x] Removed the unused `LatencyCompensator` class (`syncClapPluginLatency`); `LatencyCompensator.hpp/.cpp` now only hold `SampleDelayLine`, which the mixer, the offline render and the click use. Built, no change in sound expected
-  - [ ] Settings dropdown: "Click: follows the sound / on the playhead" (saved as `click_follows_sound=`, default follows). Follows: the metronome is delayed by `totalLatencySamples()` so it stays with the mix you hear. On the playhead: no delay, the click is early by that much but matches the playhead and grid. Built, not yet tried
+  - [x] Settings dropdown: "Click: follows the sound / on the playhead" (saved as `click_follows_sound=`, default follows). Follows: the metronome is delayed by `totalLatencySamples()` so it stays with the mix you hear. On the playhead: no delay, the click is early by that much but matches the playhead and grid. Tried and working
   - [x] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
   - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
 - [x] **UI Polish & Additional Widgets**
