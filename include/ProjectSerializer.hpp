@@ -124,7 +124,7 @@ struct ProjectMidiClip {
 };
 
 struct ProjectSession {
-    static constexpr int kFormatVersion = 2;   // 1 files (no MIDI tracks, colours or loop) still load
+    static constexpr int kFormatVersion = 3;   // 1 files (no MIDI tracks, colours or loop) and 2 files (automation points in frames) still load
     int formatVersion{kFormatVersion};
     std::string projectName{"Untitled Project"};
     ProjectTransportData transport;

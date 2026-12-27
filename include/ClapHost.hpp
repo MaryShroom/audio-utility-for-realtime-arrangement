@@ -35,11 +35,12 @@ struct ClapParamEvent {
     const AutomationLane& lane,
     std::size_t startFrame,
     std::size_t numFrames,
+    double framesPerBeat,   // sampleRate * 60 / bpm: the lane's points are in beats
     clap_id paramId,
     std::span<ClapParamEvent> outEvents,
     void* cookie = nullptr
 ) noexcept {
-    if (numFrames == 0 || outEvents.empty()) {
+    if (numFrames == 0 || outEvents.empty() || !(framesPerBeat > 0.0)) {
         return 0;
     }
 
@@ -49,7 +50,7 @@ struct ClapParamEvent {
     // Emit initial value at block start (sampleOffset = 0)
     outEvents[written++] = ClapParamEvent{
         .paramId = paramId,
-        .value = static_cast<double>(lane.valueAtFrame(startFrame)),
+        .value = static_cast<double>(lane.valueAtFrame(startFrame, framesPerBeat)),
         .sampleOffset = 0u,
         .cookie = cookie
     };
@@ -61,16 +62,18 @@ struct ClapParamEvent {
     const std::size_t endFrame = startFrame + numFrames;
     for (const AutomationPoint& pt : lane.points()) {
         if (written >= maxCount) break;
-        if (pt.frame <= startFrame) {
-            continue;
-        }
-        if (pt.frame >= endFrame) {
+        const double ptFrameD = pt.beat * framesPerBeat;
+        if (!(ptFrameD < static_cast<double>(endFrame))) {
             break;
+        }
+        const std::size_t ptFrame = static_cast<std::size_t>(ptFrameD);
+        if (ptFrame <= startFrame) {
+            continue;
         }
         outEvents[written++] = ClapParamEvent{
             .paramId = paramId,
             .value = static_cast<double>(pt.value),
-            .sampleOffset = static_cast<std::uint32_t>(pt.frame - startFrame),
+            .sampleOffset = static_cast<std::uint32_t>(ptFrame - startFrame),
             .cookie = cookie
         };
     }

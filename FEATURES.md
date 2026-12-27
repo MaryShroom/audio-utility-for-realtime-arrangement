@@ -19,7 +19,7 @@ Sends are pre or post fader, up to 16 slots and 16 return buses. CLAP 1.2.11 plu
 
 Recording captures ALSA input through a lock-free ring into a WAV written on another thread. The record buttons in the UI are not connected.
 
-Projects save as JSON (`.aura`, format 2): tracks, audio and MIDI clips, patterns, colours, mixer state, sends, return buses, tempo, time signature, and the loop. Format 1 files still open. Each track and bus also saves its FX chain (built-in effect settings; for a CLAP effect the plugin path, id, and name, not its settings). Not saved: automation, CLAP plugin settings, per-track synth settings, zoom, scroll, playhead.
+Projects save as JSON (`.aura`, format 3): tracks, audio and MIDI clips, patterns, colours, mixer state, sends, return buses, tempo, time signature, and the loop. Format 1 and 2 files still open. Automation points are stored in beats (format 2 stored frames; they are converted at open). Each track and bus also saves its FX chain (built-in effect settings; for a CLAP effect the plugin path, id, and name, not its settings). Not saved: automation, CLAP plugin settings, per-track synth settings, zoom, scroll, playhead.
 
 Offline render runs the graph faster than real time to a WAV. The transport Render button writes `<name> render.wav` beside the project, shows progress, and can cancel. The loop and the metronome are left out. CLAP plugins in a render are not checked.
 

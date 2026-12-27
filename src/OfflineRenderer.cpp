@@ -18,24 +18,34 @@ namespace {
 void applySessionAutomationForFrame(
     Mixer& mixer,
     const ProjectSession& session,
-    std::size_t frame
+    std::size_t frame,
+    double framesPerBeat
 ) noexcept {
     const std::size_t count = std::min(mixer.trackCount(), session.tracks.size());
     for (std::size_t i = 0; i < count; ++i) {
         MixerTrack& mTrack = mixer.trackAt(i);
         for (const AutomationLane& lane : session.tracks[i].automationLanes) {
             if (lane.targetParam() == "track.gain") {
-                mTrack.setGain(lane.valueAtFrame(frame));
+                mTrack.setGain(lane.valueAtFrame(frame, framesPerBeat));
             } else if (lane.targetParam() == "track.pan") {
-                mTrack.setPan(lane.valueAtFrame(frame));
+                mTrack.setPan(lane.valueAtFrame(frame, framesPerBeat));
             }
         }
     }
 }
 
+// Frames in one beat at the session's tempo (120 BPM when the tempo is bad).
+double sessionFramesPerBeat(const ProjectSession& session, unsigned int sampleRate) noexcept {
+    const double bpm = (std::isfinite(session.transport.bpm) && session.transport.bpm > 0.0)
+        ? session.transport.bpm
+        : 120.0;
+    return static_cast<double>(sampleRate) * 60.0 / bpm;
+}
+
 std::size_t inferSessionTotalFrames(const ProjectSession& session, unsigned int sampleRate) noexcept {
     constexpr std::size_t kMaxSafeFrames = (std::numeric_limits<std::size_t>::max)() / 4;
     std::size_t maxFrames = 0;
+    const double framesPerBeat = sessionFramesPerBeat(session, sampleRate);
 
     for (const auto& track : session.tracks) {
         for (const auto& clip : track.clips) {
@@ -47,7 +57,10 @@ std::size_t inferSessionTotalFrames(const ProjectSession& session, unsigned int 
         }
         for (const auto& lane : track.automationLanes) {
             for (const auto& pt : lane.points()) {
-                if (pt.frame <= kMaxSafeFrames && pt.frame > maxFrames) maxFrames = pt.frame;
+                const double ptFrames = pt.beat * framesPerBeat;
+                if (std::isfinite(ptFrames) && ptFrames >= 0.0 && ptFrames <= static_cast<double>(kMaxSafeFrames)) {
+                    maxFrames = std::max(maxFrames, static_cast<std::size_t>(ptFrames));
+                }
             }
         }
     }
@@ -211,7 +224,7 @@ bool OfflineRenderJob::step(double budgetSeconds) {
             metronome_->renderBlock(std::span<float>(clickMono_).first(nFrames), *transport_, blockStartFrame, nFrames);
         }
         if (config_.renderTracks) {
-            applySessionAutomationForFrame(*mixer_, session_, blockStartFrame);
+            applySessionAutomationForFrame(*mixer_, session_, blockStartFrame, sessionFramesPerBeat(session_, config_.sampleRate));
             mixer_->renderMaster(blockStartFrame, nFrames, std::span<float>(mixLeft_).first(nFrames),
                                  std::span<float>(mixRight_).first(nFrames));
         }

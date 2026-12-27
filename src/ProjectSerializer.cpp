@@ -298,7 +298,7 @@ JsonValue serializeAutomationLanes(const std::vector<AutomationLane>& lanes) {
         pts.reserve(lane.size());
         for (const auto& pt : lane.points()) {
             JsonValue::Object ptObj;
-            ptObj.emplace("frame", JsonValue(pt.frame));
+            ptObj.emplace("beat", JsonValue(pt.beat));
             ptObj.emplace("value", JsonValue(static_cast<double>(pt.value)));
             pts.emplace_back(std::move(ptObj));
         }
@@ -414,7 +414,7 @@ JsonValue serializeMidiClips(const std::vector<ProjectMidiClip>& midiClips) {
 
 std::string projectToJson(const ProjectSession& session) {
     JsonValue::Object root;
-    root.emplace("formatVersion", JsonValue(session.formatVersion));
+    root.emplace("formatVersion", JsonValue(ProjectSession::kFormatVersion));   // always written in the current format
     root.emplace("projectName", JsonValue(session.projectName));
     root.emplace("transport", serializeTransport(session.transport));
     root.emplace("audioSources", serializeAudioSources(session.audioSources));
@@ -486,6 +486,7 @@ ProjectLoadResult loadProjectFromFile(
             out.transport.sampleRate = static_cast<unsigned int>(*sr);
     }
 
+    const unsigned int savedSampleRate = out.transport.sampleRate;   // the rate the file's frame numbers are in
     const unsigned int targetSampleRate =
         overrideSampleRate.value_or(out.transport.sampleRate);
     out.transport.sampleRate = targetSampleRate;
@@ -616,9 +617,16 @@ ProjectLoadResult loadProjectFromFile(
                         for (const JsonValue& pVal : *ptsArr->asArray()) {
                             if (!pVal.isObject()) continue;
 
-                            const auto frame = getSizeTField(pVal, "frame");
                             const auto val = getNumberField(pVal, "value");
-                            if (frame && val) lane.addOrSetPoint(*frame, static_cast<float>(*val));
+                            if (!val) continue;
+                            // Format 3 stores "beat". Older files stored "frame" at the file's sample rate
+                            // and tempo: convert it (the tempo is read before the tracks).
+                            if (const auto beat = getNumberField(pVal, "beat")) {
+                                lane.addOrSetPoint(*beat, static_cast<float>(*val));
+                            } else if (const auto frame = getSizeTField(pVal, "frame")) {
+                                const double framesPerBeat = static_cast<double>(savedSampleRate) * 60.0 / out.transport.bpm;
+                                lane.addOrSetPoint(static_cast<double>(*frame) / framesPerBeat, static_cast<float>(*val));
+                            }
                         }
                     }
                     track.automationLanes.push_back(std::move(lane));
