@@ -118,7 +118,7 @@
   - [x] Implement Command pattern history stack for non-destructive edits
   - [ ] Measure plugin/effect processing latency and align tracks automatically (Plugin Delay Compensation). Only the pieces exist (`LatencyCompensator`, `SampleDelayLine`, the plugin's reported latency); nothing in the mixer uses them yet, so a track with a laggy plugin plays late. Steps below
     - [x] 1. `AudioEffect::latencySamples()` (0 for the built-in effects, the reported value for a CLAP plugin). Built, not yet tried
-    - [ ] 2. Add up the latency of each track and bus chain (control thread) whenever the chain changes: add, remove, reorder, load, project open. Keep a bypassed plugin's latency, so toggling it does not shift the timing. Store it in an atomic
+    - [x] 2. The latency of each track and bus chain is added up (`FxChain::latencySamples()`, `Mixer::trackLatencySamples` / `busLatencySamples`) whenever the chain changes: add, remove, reorder, clear, copy, project open. A bypassed effect still counts, so toggling it does not shift the timing. Built, not yet tried with a plugin that reports latency; nothing uses the numbers yet
     - [ ] 3. Mixer: a `SampleDelayLine` per track (and bus) set to the longest chain latency minus its own; a send adds to the bus path. Zero allocation on the audio thread; delay lines sized when the chain changes
     - [ ] 4. Delay the sidechain source to line up with the track it ducks; the offline render uses the same delays
     - [ ] 5. Handle the plugin's `latency.changed` request (recompute); show the total latency of a chain in the FX tab

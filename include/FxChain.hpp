@@ -87,6 +87,14 @@ public:
     std::size_t sidechainSources(int* out) const noexcept;
     // Audio thread (or with the audio stopped). Clears every effect's tail (delay lines, filter memory).
     void reset() noexcept;
+    // The samples the whole chain delays the sound by: the sum of its effects' latencySamples(). A bypassed
+    // effect still counts (its latency stays, so switching it on or off does not shift the timing). Worked
+    // out on the UI thread whenever the chain changes (prepare, insert, remove, swap, clear, copy), so any
+    // thread may read it.
+    [[nodiscard]] std::uint32_t latencySamples() const noexcept { return latency_.load(std::memory_order_acquire); }
+    // UI thread. Asks every effect again and stores the new sum. The chain calls it itself; call it when a
+    // plugin says its latency changed.
+    void updateLatency() noexcept;
     // Audio thread. True when at least one effect is in the chain.
     [[nodiscard]] bool active() const noexcept;
 
@@ -96,6 +104,7 @@ private:
         std::unique_ptr<AudioEffect> owner;        // UI thread only
     };
     std::array<Slot, kMaxFxSlots> slots_{};
+    std::atomic<std::uint32_t> latency_{0};
     mutable std::atomic<bool> busy_{false};   // the audio thread is inside process()
     double sampleRate_{48000.0};
     std::size_t maxFrames_{1024};

@@ -280,6 +280,11 @@ public:
         returnBusesInUse_.store(std::clamp(count, kDefaultReturnBuses, kMaxReturnBuses), std::memory_order_release);
     }
 
+    // UI / control thread. The samples a track's (or a return bus's) sound is delayed by before it leaves: its
+    // effects (FxChain::latencySamples) plus its hosted plugin, if one is attached. 0 for a bad index.
+    [[nodiscard]] std::uint32_t trackLatencySamples(std::size_t index) const;
+    [[nodiscard]] std::uint32_t busLatencySamples(std::size_t index) const;
+
     [[nodiscard]] ReturnBus& returnBusAt(std::size_t index) {
         return returnBuses_.at(index);
     }

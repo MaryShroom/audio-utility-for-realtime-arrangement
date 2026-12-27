@@ -84,6 +84,24 @@ struct PanGains {
 }
 } // namespace
 
+namespace {
+[[nodiscard]] std::uint32_t pluginLatency(const ClapPluginInstance* plugin) noexcept {
+    return (plugin && plugin->isValid()) ? plugin->getReportedLatencySamples() : 0u;
+}
+} // namespace
+
+std::uint32_t Mixer::trackLatencySamples(std::size_t index) const {
+    if (index >= trackCount()) return 0;
+    const MixerTrack& t = trackAt(index);
+    return t.fx.latencySamples() + pluginLatency(t.getClapPlugin());
+}
+
+std::uint32_t Mixer::busLatencySamples(std::size_t index) const {
+    if (index >= kMaxReturnBuses) return 0;
+    const ReturnBus& b = returnBusAt(index);
+    return b.fx.latencySamples() + pluginLatency(b.getClapPlugin());
+}
+
 void Mixer::prepare(std::size_t maxFrames, double sampleRate) {
     scratchLeft_.assign(maxFrames, 0.0f);
     scratchRight_.assign(maxFrames, 0.0f);

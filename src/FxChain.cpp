@@ -98,6 +98,16 @@ void FxChain::prepare(double sampleRate, std::size_t maxFrames) {
     for (auto& s : slots_) {
         if (s.owner) s.owner->prepare(sampleRate_, maxFrames_);
     }
+    updateLatency();   // a plugin knows its latency only once it is prepared
+}
+
+void FxChain::updateLatency() noexcept {
+    std::uint64_t sum = 0;
+    for (const auto& s : slots_) {
+        if (s.owner) sum += s.owner->latencySamples();
+    }
+    constexpr std::uint64_t kMax = 0xFFFFFFFFu;
+    latency_.store(static_cast<std::uint32_t>(sum < kMax ? sum : kMax), std::memory_order_release);
 }
 
 std::size_t FxChain::count() const noexcept {
@@ -119,6 +129,7 @@ bool FxChain::insert(std::size_t slot, std::unique_ptr<AudioEffect> effect) {
     AudioEffect* raw = effect.get();
     slots_[slot].owner = std::move(effect);
     slots_[slot].live.store(raw, std::memory_order_seq_cst);
+    updateLatency();
     return true;
 }
 
@@ -133,12 +144,15 @@ std::unique_ptr<AudioEffect> FxChain::remove(std::size_t slot) {
     while (busy_.load(std::memory_order_seq_cst)) {
         if (clock::now() > giveUp) {
             (void)slots_[slot].owner.release();   // leaked on purpose, see the header
+            updateLatency();
             return nullptr;
         }
         std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
     if (slots_[slot].owner) slots_[slot].owner->leftChain();
-    return std::move(slots_[slot].owner);
+    std::unique_ptr<AudioEffect> removed = std::move(slots_[slot].owner);
+    updateLatency();
+    return removed;
 }
 
 bool FxChain::swapSlots(std::size_t a, std::size_t b) {
@@ -158,6 +172,7 @@ bool FxChain::swapSlots(std::size_t a, std::size_t b) {
     // (stuck: put everything back as it was; nothing was freed, so the audio thread can use it again)
     slots_[a].live.store(slots_[a].owner.get(), std::memory_order_seq_cst);
     slots_[b].live.store(slots_[b].owner.get(), std::memory_order_seq_cst);
+    updateLatency();
     return !stuck;
 }
 
