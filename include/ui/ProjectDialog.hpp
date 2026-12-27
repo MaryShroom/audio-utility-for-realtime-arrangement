@@ -36,6 +36,9 @@ struct ProjectDialogState {
     std::vector<ProjectFileItem> items;
     int selected{-1};
     int firstRow{0};
+    int lastPressRow{-1};        // the row the last press was on (a double-click needs the same row twice)
+
+    bool dragging{false};        // Save As: the left button went down in the name box and is still held
 
     // What the box asks for (set for one frame; the caller clears them).
     bool saveReady{false};       // Save pressed: `text` is the name
@@ -47,6 +50,7 @@ public:
     static constexpr float kW = 420.0f;
     static constexpr float kPad = 12.0f;
     static constexpr float kRowH = 22.0f;
+    static constexpr float kListBorder = 1.0f;   // the rows sit inside the list's outline
     static constexpr float kBtnH = 24.0f;
     static constexpr float kBtnW = 80.0f;
     static constexpr int kMaxRows = 10;
@@ -66,7 +70,9 @@ public:
     [[nodiscard]] static std::vector<ProjectFileItem> scan(const std::vector<std::string>& dirs, std::size_t limit = 200);
 
     // `mouse` is the real mouse (the rest of the program gets none while this is open).
-    static void update(ProjectDialogState& s, const MouseInputState& mouse, int viewW, int viewH) noexcept;
+    // `font` turns a click in the name box into a place in the text.
+    static void update(ProjectDialogState& s, const MouseInputState& mouse, const FontAtlas& font,
+                       int viewW, int viewH) noexcept;
 
     static void render(QuadBatch& batch, const ProjectDialogState& s, const FontAtlas& font,
                        std::vector<GlyphQuadPx>& glyphScratch, int viewW, int viewH);

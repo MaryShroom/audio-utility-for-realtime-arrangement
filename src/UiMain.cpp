@@ -855,7 +855,7 @@ int main(int argc, char** argv) {
                     }
                 }
             } else {
-                PD::update(projectDialog, rawMouse, window.drawableWidth(), window.drawableHeight());
+                PD::update(projectDialog, rawMouse, renderer.font(), window.drawableWidth(), window.drawableHeight());
             }
             const bool wantTyping = projectDialog.mode == PDMode::SaveAs;
             if (wantTyping != projectDialogTyping) {

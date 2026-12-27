@@ -163,7 +163,8 @@
 - [ ] **Notification popup (toast)**
   - [x] App-wide toasts (`ToastState` / `ToastWidget`): levels info / warning / error, errors stay until clicked and the click is used up, wrapped text kept inside the window; Save / Open / drop / track errors / "could not save settings" use them
   - [x] Checked in the app: Save, a 44.1 kHz WAV drop (error), a 70 MB WAV loading without freezing the UI
-  - [ ] Not tried: Open with unsaved changes, the other levels
+  - [x] Tried: Open with unsaved changes
+  - [ ] Not tried: the other toast levels
   - [ ] Wrap long text (`wrapText`), keep it inside the window at any size, never block clicks on what is under it
 - [ ] **Icons (`IconAtlas`)**
   - [x] FloatOut / DockIn come from the atlas; `IconAtlas::drawInSlot` is the one place that centres an icon on whole pixels
@@ -262,11 +263,12 @@
 
 - [ ] **Automation lanes**
   - [ ] Show / edit `AutomationLane` breakpoints under a track (volume, pan)
-- [ ] **Project save / load** *(built, not yet tried in the real app: tick after testing)*
-  - [ ] Save with `Ctrl+S`: `untitled.aura` in the browser's folder the first time (never over an existing file), then the same file. Format 2 keeps tracks, audio and MIDI clips, patterns, colours, gain / pan / mute / solo, sends, return buses, tempo, time signature and the loop. Format 1 files still open.
-  - [ ] Open: double-click a `.aura` file in the browser FILES tab. Asks once (same double-click again) when there are unsaved changes. A bad file, a missing WAV or a WAV of another sample rate leaves the current project untouched.
-  - [ ] Save As (`Ctrl+Shift+S`, a name box in the window) and Open (`Ctrl+O`, a list of the `.aura` files in the project folder and the browser folder, newest first). Built, not yet tried. Asks before replacing an existing file (Enter again). Opening with unsaved changes asks once, like the browser double-click.
-  - [ ] Unsaved changes: `*` in the window title, and closing the window the first time only warns (close again within 6 seconds to quit). Built, not yet tried.
+- [x] **Project save / load** *(tried in the real app)*
+  - [x] Save with `Ctrl+S`: `untitled.aura` in the browser's folder the first time (never over an existing file), then the same file. Format 2 keeps tracks, audio and MIDI clips, patterns, colours, gain / pan / mute / solo, sends, return buses, tempo, time signature and the loop. Format 1 files still open.
+  - [x] Open: double-click a `.aura` file in the browser FILES tab. Asks once (same double-click again) when there are unsaved changes. A bad file, a missing WAV or a WAV of another sample rate leaves the current project untouched.
+  - [x] Save As (`Ctrl+Shift+S`, a name box in the window) and Open (`Ctrl+O`, a list of the `.aura` files in the project folder and the browser folder, newest first). Tried and working. Asks before replacing an existing file (Enter again). Opening with unsaved changes asks once, like the browser double-click.
+  - [x] Unsaved changes: `*` in the window title, and closing the window the first time only warns (close again within 6 seconds to quit). Tried and working.
+  - [ ] Save As / Open box fixes, built, not yet tried: the highlighted row sits inside the list border (it covered the top line); a double-click opens only when both clicks are on the same row (two quick clicks on different rows used to open the second); mouse in the Save As name box (click puts the cursor, drag selects, double-click selects all). Not done: copy / paste in the name box
   - [x] Open a project from the command line (`aura my.aura`) and from the file manager (double-click) via `packaging/install-file-association.sh`. Tried on Ubuntu and CachyOS (some file managers pass a `file://` address, now handled).
   - [ ] Open recent, reopen the last project on start
   - [ ] Open with a missing WAV: offer to skip that clip instead of refusing the whole project

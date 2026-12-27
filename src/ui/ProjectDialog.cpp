@@ -23,6 +23,21 @@ std::string fitEnd(const FontAtlas& font, const std::string& text, float maxW) {
     return "..." + t;
 }
 
+// The byte offset (between two characters) nearest to `x` in `text` drawn from `x0`.
+std::size_t byteAtX(const FontAtlas& font, const std::string& text, float x0, float x) {
+    std::size_t best = 0;
+    float bestDist = std::abs(x - x0);
+    std::size_t i = 0;
+    while (i < text.size()) {
+        ++i;
+        while (i < text.size() && textedit::isContinuation(text[i])) ++i;
+        const float cx = x0 + font.measureTextWidth(text.substr(0, i).c_str());
+        const float d = std::abs(x - cx);
+        if (d < bestDist) { bestDist = d; best = i; }
+    }
+    return best;
+}
+
 } // namespace
 
 ProjectDialog::Geo ProjectDialog::geo(const ProjectDialogState& s, int viewW, int viewH) noexcept {
@@ -33,7 +48,7 @@ ProjectDialog::Geo ProjectDialog::geo(const ProjectDialogState& s, int viewW, in
         h += 24.0f + 6.0f + 16.0f + 6.0f + 16.0f;   // name box, folder, message
     } else {
         g.rows = std::clamp(static_cast<int>(s.items.size()), 3, kMaxRows);
-        h += static_cast<float>(g.rows) * kRowH + 6.0f + 16.0f;   // list, the chosen file's folder
+        h += static_cast<float>(g.rows) * kRowH + 2.0f * kListBorder + 6.0f + 16.0f;   // list, the chosen file's folder
     }
     h += 10.0f + kBtnH + kPad;
     g.box = RectPx{std::floor((static_cast<float>(viewW) - w) * 0.5f),
@@ -49,7 +64,7 @@ ProjectDialog::Geo ProjectDialog::geo(const ProjectDialogState& s, int viewW, in
         g.error = RectPx{g.box.x + kPad, y, w - 2.0f * kPad, 16.0f};
         y += 16.0f;
     } else {
-        g.list = RectPx{g.box.x + kPad, y, w - 2.0f * kPad, static_cast<float>(g.rows) * kRowH};
+        g.list = RectPx{g.box.x + kPad, y, w - 2.0f * kPad, static_cast<float>(g.rows) * kRowH + 2.0f * kListBorder};
         y += g.list.h + 6.0f;
         g.hint = RectPx{g.box.x + kPad, y, w - 2.0f * kPad, 16.0f};
         y += 16.0f;
@@ -126,7 +141,8 @@ std::vector<ProjectFileItem> ProjectDialog::scan(const std::vector<std::string>&
     return out;
 }
 
-void ProjectDialog::update(ProjectDialogState& s, const MouseInputState& m, int viewW, int viewH) noexcept {
+void ProjectDialog::update(ProjectDialogState& s, const MouseInputState& m, const FontAtlas& font,
+                           int viewW, int viewH) noexcept {
     if (s.mode == ProjectDialogState::Mode::None) return;
     const Geo g = geo(s, viewW, viewH);
     const auto at = [&](RectPx r) { return pointInRect(r, m.x, m.y); };
@@ -146,6 +162,17 @@ void ProjectDialog::update(ProjectDialogState& s, const MouseInputState& m, int 
         const bool extend = m.shiftHeld;
         s.cursor = std::min(s.cursor, s.text.size());
         s.anchor = std::min(s.anchor, s.text.size());
+        // Mouse: a press puts the cursor there, dragging selects, a double-click selects all.
+        const float textX0 = g.field.x + 6.0f;
+        if (m.leftPressed && at(g.field)) {
+            s.cursor = byteAtX(font, s.text, textX0, m.x);
+            if (m.leftDoubleClicked) te::selectAll(s.text, s.cursor, s.anchor);
+            else if (!extend) s.anchor = s.cursor;
+            s.dragging = !m.leftDoubleClicked;
+        } else if (s.dragging && m.leftDown) {
+            s.cursor = byteAtX(font, s.text, textX0, m.x);
+        }
+        if (!m.leftDown) s.dragging = false;
         if (m.selectAllPressed) te::selectAll(s.text, s.cursor, s.anchor);
         if (m.text[0] != '\0') te::insert(s.text, s.cursor, s.anchor, m.text, kMaxNameBytes);
         if (m.backspaceKey) te::backspace(s.text, s.cursor, s.anchor);
@@ -170,11 +197,17 @@ void ProjectDialog::update(ProjectDialogState& s, const MouseInputState& m, int 
         if (m.menuUp) s.selected = std::max(0, s.selected - 1);
         if (m.wheelY != 0.0f && at(g.box)) s.firstRow -= static_cast<int>(std::lround(m.wheelY * 3.0f));
         if (m.leftPressed && at(g.list)) {
-            const int row = s.firstRow + static_cast<int>((m.y - g.list.y) / kRowH);
+            const int row = s.firstRow + static_cast<int>(std::floor((m.y - g.list.y - kListBorder) / kRowH));
             if (row >= 0 && row < n) {
                 s.selected = row;
-                if (m.leftDoubleClicked) s.openReady = true;
+                // SDL counts two quick clicks as a double-click even on different rows: ask for the same row.
+                if (m.leftDoubleClicked && row == s.lastPressRow) s.openReady = true;
+                s.lastPressRow = row;
+            } else {
+                s.lastPressRow = -1;
             }
+        } else if (m.leftPressed) {
+            s.lastPressRow = -1;
         }
         // Keep the chosen row in view; keep the list inside its range.
         if (s.selected >= 0 && s.selected != selectedBefore) {   // not after a wheel scroll: it may leave the row off screen
@@ -239,7 +272,7 @@ void ProjectDialog::render(QuadBatch& batch, const ProjectDialogState& s, const 
         for (int i = 0; i < g.rows; ++i) {
             const int idx = s.firstRow + i;
             if (idx < 0 || idx >= n) break;
-            const RectPx row{g.list.x + 1.0f, g.list.y + static_cast<float>(i) * kRowH, g.list.w - 2.0f, kRowH};
+            const RectPx row{g.list.x + 1.0f, g.list.y + kListBorder + static_cast<float>(i) * kRowH, g.list.w - 2.0f, kRowH};
             if (idx == s.selected) paint.fill(row, g.list, theme::kGrid);
             const std::string label = fitEnd(font, s.items[static_cast<std::size_t>(idx)].label, row.w - 12.0f);
             words.text(label.c_str(), row.x + 6.0f, row.y + (row.h - lineH) * 0.5f, row, theme::kInk);
