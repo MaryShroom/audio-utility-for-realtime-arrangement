@@ -85,6 +85,35 @@ struct PanGains {
 } // namespace
 
 namespace {
+// Plugin delay compensation: the most a track, bus or the direct sum is held back, in seconds. A chain
+// that is later than this is not fully compensated.
+constexpr double kMaxCompensationSeconds = 0.75;
+
+// Runs `line` for `want` samples of delay on one block. 0 = pass through (the ring is not written, so it
+// is cleared when a delay starts). `hot` = the line holds sound.
+void runCompensation(SampleDelayLine& line, std::size_t want, bool& hot, std::span<float> left,
+                     std::span<float> right) noexcept {
+    want = std::min(want, line.maxDelaySamples());
+    if (want != line.delaySamples()) {
+        if (line.delaySamples() == 0) line.clear();
+        line.setDelaySamples(want);
+    }
+    if (want == 0) {
+        hot = false;
+        return;
+    }
+    line.process(left, right);
+    hot = true;
+}
+
+// A skipped track or bus (muted, silent, removed) does not feed its delay line: forget what it holds, so
+// the old sound is not played when it comes back.
+void settleCompensation(SampleDelayLine& line, bool& hot) noexcept {
+    if (!hot) return;
+    line.clear();
+    hot = false;
+}
+
 [[nodiscard]] std::uint32_t pluginLatency(const ClapPluginInstance* plugin) noexcept {
     return (plugin && plugin->isValid()) ? plugin->getReportedLatencySamples() : 0u;
 }
@@ -102,6 +131,39 @@ std::uint32_t Mixer::busLatencySamples(std::size_t index) const {
     return b.fx.latencySamples() + pluginLatency(b.getClapPlugin());
 }
 
+std::size_t Mixer::compensationCapacity() const noexcept {
+    return static_cast<std::size_t>(sampleRate_ * kMaxCompensationSeconds);
+}
+
+void Mixer::planCompensation(std::size_t trackCount, std::size_t busCount, CompensationPlan& plan) const noexcept {
+    plan = CompensationPlan{};
+    std::array<std::uint32_t, kMaxTracks> trackLatency{};
+    std::array<std::uint32_t, kMaxReturnBuses> busLatency{};
+    std::uint32_t slowestTrack = 0;
+    std::uint32_t slowestBus = 0;
+    for (std::size_t ti = 0; ti < trackCount && ti < kMaxTracks; ++ti) {
+        if (!tracks_[ti] || tracks_[ti]->isRemoved()) continue;
+        trackLatency[ti] = tracks_[ti]->fx.latencySamples();
+        slowestTrack = std::max(slowestTrack, trackLatency[ti]);
+    }
+    for (std::size_t bi = 0; bi < busCount && bi < kMaxReturnBuses; ++bi) {
+        busLatency[bi] = returnBuses_[bi].fx.latencySamples();
+        slowestBus = std::max(slowestBus, busLatency[bi]);
+    }
+    for (std::size_t ti = 0; ti < trackCount && ti < kMaxTracks; ++ti) plan.track[ti] = slowestTrack - trackLatency[ti];
+    for (std::size_t bi = 0; bi < busCount && bi < kMaxReturnBuses; ++bi) plan.bus[bi] = slowestBus - busLatency[bi];
+    plan.direct = slowestBus;
+    const std::uint64_t total = static_cast<std::uint64_t>(slowestTrack) + slowestBus;
+    plan.total = static_cast<std::uint32_t>(std::min<std::uint64_t>(total, 0xFFFFFFFFu));
+}
+
+std::uint32_t Mixer::totalLatencySamples() const noexcept {
+    const std::size_t busCount = std::min(returnBusesInUse_.load(std::memory_order_acquire), returnBuses_.size());
+    CompensationPlan plan;
+    planCompensation(trackCount_.load(std::memory_order_acquire), busCount, plan);
+    return plan.total;
+}
+
 void Mixer::prepare(std::size_t maxFrames, double sampleRate) {
     scratchLeft_.assign(maxFrames, 0.0f);
     scratchRight_.assign(maxFrames, 0.0f);
@@ -112,18 +174,26 @@ void Mixer::prepare(std::size_t maxFrames, double sampleRate) {
     }
     sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
     maxFrames_ = maxFrames;
+    directLeft_.assign(maxFrames, 0.0f);
+    directRight_.assign(maxFrames, 0.0f);
+    directDelay_.prepare(compensationCapacity());
+    directDelayHot_ = false;
 
     const std::size_t count = trackCount_.load(std::memory_order_relaxed);
     for (std::size_t i = 0; i < count; ++i) {
         if (!tracks_[i]) continue;
         if (tracks_[i]->isMidi()) tracks_[i]->midi->prepare(sampleRate_);
         tracks_[i]->fx.prepare(sampleRate_, maxFrames_);
+        tracks_[i]->compDelay.prepare(compensationCapacity());
+        tracks_[i]->compDelayHot = false;
     }
 
     for (auto& bus : returnBuses_) {
         bus.accumLeft.assign(maxFrames, 0.0f);
         bus.accumRight.assign(maxFrames, 0.0f);
         bus.fx.prepare(sampleRate_, maxFrames_);
+        bus.compDelay.prepare(compensationCapacity());
+        bus.compDelayHot = false;
     }
 }
 
@@ -152,6 +222,7 @@ MixerTrack& Mixer::addTrack(std::string name) {
 
     auto track = std::make_unique<MixerTrack>(std::move(name));
     track->fx.configure(sampleRate_, maxFrames_);
+    track->compDelay.prepare(compensationCapacity());
     tracks_[index] = std::move(track);                                        // build it completely first
     trackCount_.store(index + 1, std::memory_order_release);                  // then publish
     return *tracks_[index];
@@ -165,6 +236,7 @@ MixerTrack& Mixer::addMidiTrack(std::string name) {
     track->kind = TrackKind::Midi;
     track->midi = std::make_unique<MidiTrack>(sampleRate_);
     track->fx.configure(sampleRate_, maxFrames_);
+    track->compDelay.prepare(compensationCapacity());
     tracks_[index] = std::move(track);                                        // build it completely first
     trackCount_.store(index + 1, std::memory_order_release);                  // then publish
     return *tracks_[index];
@@ -192,6 +264,7 @@ MixerTrack& Mixer::duplicateTrack(std::size_t index, const std::string& nameSuff
     copy->setPan(src.getPan());
     copy->setMute(src.isMuted());
     copy->fx.configure(sampleRate_, maxFrames_);
+    copy->compDelay.prepare(compensationCapacity());
     copy->fx.copyFrom(src.fx);   // same effects, same settings (separate instances)
     copy->sendSlots = src.sendSlots;
     for (std::size_t i = 0; i < kMaxSendsPerTrack; ++i) {
@@ -219,6 +292,8 @@ MixerTrack& Mixer::attachTrack(std::unique_ptr<MixerTrack> track) {
     if (index >= kMaxTracks) throw std::length_error("Mixer: track limit reached");
     if (!track) throw std::invalid_argument("Mixer::attachTrack");
     track->meter.reset();                                                    // no stale level from before
+    if (track->compDelay.maxDelaySamples() == 0) track->compDelay.prepare(compensationCapacity());
+    track->compDelayHot = false;
     tracks_[index] = std::move(track);
     trackCount_.store(index + 1, std::memory_order_release);                  // then publish
     return *tracks_[index];
@@ -227,9 +302,15 @@ MixerTrack& Mixer::attachTrack(std::unique_ptr<MixerTrack> track) {
 void Mixer::resetEffects() noexcept {
     const std::size_t count = trackCount_.load(std::memory_order_acquire);
     for (std::size_t ti = 0; ti < count; ++ti) {
-        if (tracks_[ti]) tracks_[ti]->fx.reset();
+        if (!tracks_[ti]) continue;
+        tracks_[ti]->fx.reset();
+        settleCompensation(tracks_[ti]->compDelay, tracks_[ti]->compDelayHot);
     }
-    for (auto& bus : returnBuses_) bus.fx.reset();
+    for (auto& bus : returnBuses_) {
+        bus.fx.reset();
+        settleCompensation(bus.compDelay, bus.compDelayHot);
+    }
+    settleCompensation(directDelay_, directDelayHot_);
 }
 
 bool Mixer::hasEffects() const noexcept {
@@ -440,6 +521,20 @@ void Mixer::renderMaster(
     taps_.right.fill(nullptr);
     taps_.frames = framesToRender;
 
+    // Plugin delay compensation: how long each track, each bus and the direct sum is held back.
+    CompensationPlan plan;
+    planCompensation(activeTracks, busCount, plan);
+    // The tracks add into the master straight, or (when the direct sum has to wait for a slow bus) into
+    // their own buffers that go through a delay line first.
+    const bool directSeparate = (plan.direct > 0 || directDelayHot_) && directLeft_.size() >= framesToRender &&
+                                directRight_.size() >= framesToRender;
+    float* const sumL = directSeparate ? directLeft_.data() : masterLeft.data();
+    float* const sumR = directSeparate ? directRight_.data() : masterRight.data();
+    if (directSeparate) {
+        std::fill_n(directLeft_.begin(), framesToRender, 0.0f);
+        std::fill_n(directRight_.begin(), framesToRender, 0.0f);
+    }
+
     for (std::size_t orderIdx = 0; orderIdx < activeTracks; ++orderIdx) {
         const std::size_t ti = order[orderIdx];
         const auto& mTrack = tracks_[ti];
@@ -459,11 +554,17 @@ void Mixer::renderMaster(
                 std::span<float>(scratchMono_.data(), framesToRender));
         }
 
-        if (!audible) continue;
+        if (!audible) {
+            settleCompensation(mTrack->compDelay, mTrack->compDelayHot);
+            continue;
+        }
 
         ClapPluginInstance* trackPlugin = mTrack->getClapPlugin();
         const bool hasActivePlugin = !tailOnly && canRunClapPlugin(trackPlugin);
-        if (!mTrack->track && !hasActivePlugin) continue;
+        if (!mTrack->track && !hasActivePlugin) {
+            settleCompensation(mTrack->compDelay, mTrack->compDelayHot);
+            continue;
+        }
 
         const float gain = mTrack->getGain();
         bool hasActivePreFaderSend = false;
@@ -477,7 +578,10 @@ void Mixer::renderMaster(
                     break;
                 }
             }
-            if (!hasActivePreFaderSend) continue;
+            if (!hasActivePreFaderSend) {
+                settleCompensation(mTrack->compDelay, mTrack->compDelayHot);
+                continue;
+            }
         }
 
         std::fill_n(scratchLeft_.begin(), framesToRender, 0.0f);
@@ -509,6 +613,7 @@ void Mixer::renderMaster(
         }
 
         mTrack->fx.process(trackL, trackR, &taps_);
+        runCompensation(mTrack->compDelay, plan.track[ti], mTrack->compDelayHot, trackL, trackR);
 
         for (const auto& send : mTrack->sends) {
             if (!send.enabled.load(std::memory_order_acquire)) continue;
@@ -539,8 +644,8 @@ void Mixer::renderMaster(
             const float pannedR = scratchRight_[i] * rightScale;
             scratchLeft_[i] = pannedL;
             scratchRight_[i] = pannedR;
-            masterLeft[i] += pannedL;
-            masterRight[i] += pannedR;
+            sumL[i] += pannedL;
+            sumR[i] += pannedR;
         }
 
         for (const auto& send : mTrack->sends) {
@@ -576,6 +681,16 @@ void Mixer::renderMaster(
         }
     }
 
+    if (directSeparate) {   // the tracks wait for the slowest bus, then join the master
+        runCompensation(directDelay_, plan.direct, directDelayHot_,
+                        std::span<float>(directLeft_.data(), framesToRender),
+                        std::span<float>(directRight_.data(), framesToRender));
+        for (std::size_t i = 0; i < framesToRender; ++i) {
+            masterLeft[i] += directLeft_[i];
+            masterRight[i] += directRight_[i];
+        }
+    }
+
     for (std::size_t bi = 0; bi < busCount; ++bi) {
         auto& bus = returnBuses_[bi];
         const std::size_t busFrames = std::min({
@@ -586,6 +701,7 @@ void Mixer::renderMaster(
         if (busFrames == 0) continue;
 
         if (bus.isMuted()) {
+            settleCompensation(bus.compDelay, bus.compDelayHot);
             bus.meter.recordBlock(
                 std::span<const float>(bus.accumLeft.data(), 0),
                 std::span<const float>(bus.accumRight.data(), 0)
@@ -607,6 +723,9 @@ void Mixer::renderMaster(
 
         bus.fx.process(std::span<float>(bus.accumLeft.data(), busFrames),
                        std::span<float>(bus.accumRight.data(), busFrames), &taps_);
+        runCompensation(bus.compDelay, plan.bus[bi], bus.compDelayHot,
+                        std::span<float>(bus.accumLeft.data(), busFrames),
+                        std::span<float>(bus.accumRight.data(), busFrames));
 
         const float busGain = bus.getGain();
         if (busGain <= 0.0f) continue;

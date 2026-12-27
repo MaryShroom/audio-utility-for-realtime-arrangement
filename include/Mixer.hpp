@@ -6,6 +6,7 @@
 #include "MidiTrack.hpp"
 #include "ClapHost.hpp"
 #include "FxChain.hpp"
+#include "LatencyCompensator.hpp"
 #include "MidiInput.hpp"
 #include "Transport.hpp"
 
@@ -65,6 +66,9 @@ struct ReturnBus {
     std::atomic<bool> mute{false};
     std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
     FxChain fx;   // built-in effects, after the CLAP plugin and before the bus fader
+    // Plugin delay compensation: holds the bus back so it lines up with the slowest bus. Audio thread only.
+    SampleDelayLine compDelay;
+    bool compDelayHot{false};   // the delay line holds sound (to be cleared when the bus is skipped)
 
     std::vector<float> accumLeft;
     std::vector<float> accumRight;
@@ -131,6 +135,10 @@ struct MixerTrack {
     std::atomic<bool> removed{false};
     std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
     FxChain fx;   // built-in effects, after the CLAP plugin and before the sends and the fader
+    // Plugin delay compensation: holds the track back (after its effects, before its sends and fader) so it
+    // lines up with the slowest track. Audio thread only.
+    SampleDelayLine compDelay;
+    bool compDelayHot{false};   // the delay line holds sound (to be cleared when the track is skipped)
     std::uint8_t colour{0};   // palette index for the UI (0 = none). UI thread only.
     bool collapsed{false};    // timeline lane folded to a thin strip. UI thread only.
     float laneHeight{0.0f};   // timeline lane height in pixels, 0 = the default. UI thread only.
@@ -285,6 +293,12 @@ public:
     [[nodiscard]] std::uint32_t trackLatencySamples(std::size_t index) const;
     [[nodiscard]] std::uint32_t busLatencySamples(std::size_t index) const;
 
+    // Any thread. How late the whole mix comes out because of plugin delay compensation, in samples: every
+    // track is held back to the slowest track's chain, every bus to the slowest bus, and the tracks wait for
+    // the buses. It is the slowest track chain plus the slowest bus chain (effects only: a hosted plugin
+    // attached with setClapPlugin() is not part of it). 0 when no effect has latency.
+    [[nodiscard]] std::uint32_t totalLatencySamples() const noexcept;
+
     [[nodiscard]] ReturnBus& returnBusAt(std::size_t index) {
         return returnBuses_.at(index);
     }
@@ -341,6 +355,17 @@ public:
     void purgeRemovedTracks();
 
 private:
+    // The extra delay each part gets so everything reaches the master at the same time (see
+    // totalLatencySamples). Worked out from the chains' latencies, no locks, no allocation.
+    struct CompensationPlan {
+        std::array<std::uint32_t, kMaxTracks> track{};
+        std::array<std::uint32_t, kMaxReturnBuses> bus{};
+        std::uint32_t direct{0};   // the direct track sum waits for the slowest bus
+        std::uint32_t total{0};
+    };
+    [[nodiscard]] std::size_t compensationCapacity() const noexcept;   // frames, from the sample rate
+    void planCompensation(std::size_t trackCount, std::size_t busCount, CompensationPlan& plan) const noexcept;
+
     std::array<std::unique_ptr<MixerTrack>, kMaxTracks> tracks_{};
     std::atomic<std::size_t> trackCount_{0};
     std::vector<float> scratchLeft_;
@@ -350,6 +375,11 @@ private:
     std::array<std::vector<float>, kMaxTracks> sidechainL_{};
     std::array<std::vector<float>, kMaxTracks> sidechainR_{};
     SidechainTaps taps_{};
+    // Plugin delay compensation of the direct track sum (it waits for the slowest bus). Audio thread only.
+    SampleDelayLine directDelay_;
+    bool directDelayHot_{false};
+    std::vector<float> directLeft_;
+    std::vector<float> directRight_;
     double sampleRate_{48000.0};
     std::size_t maxFrames_{1024};
     MidiPatternStore* midiPatterns_{nullptr};
