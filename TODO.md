@@ -336,4 +336,5 @@
 - [x] **Piano roll follow-ups**
   - [x] Play the edited `MidiClip` live (needs a thread-safe note hand-off to the audio thread, then `MidiClipScheduler` -> `PolySynth`)
   - [x] Clip selection (the piano roll edits one demo clip made in `UiMain`), multi-select, note copy/paste
-  - [x] Notes drawn in the piano roll past the end of their clip are silent, and the roll gives no marker for the clip's end
+  - [x] Notes drawn in the piano roll past the end of their clip are silent
+  - [ ] Piano roll: draw a marker at the clip's end (and dim the notes past it) so silent notes are visible
