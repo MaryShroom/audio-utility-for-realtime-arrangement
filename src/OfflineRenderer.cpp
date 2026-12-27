@@ -156,6 +156,12 @@ bool OfflineRenderJob::start(
     transport_->play();
 
     mixer_->prepare(config.periodFrames, static_cast<double>(config.sampleRate));
+    skip_ = config.renderTracks ? static_cast<std::size_t>(mixer_->totalLatencySamples()) : 0;
+    heldBack_.prepare(skip_);
+    heldBackHot_ = false;
+    extraLeft_.assign(config.periodFrames, 0.0f);
+    extraRight_.assign(config.periodFrames, 0.0f);
+    total_ += skip_;
     if (synth_ != nullptr && config.renderSynth) synth_->prepare(static_cast<double>(config.sampleRate));
     if (metronome_ != nullptr && config.renderMetronome) metronome_->prepare(static_cast<double>(config.sampleRate));
 
@@ -210,13 +216,21 @@ bool OfflineRenderJob::step(double budgetSeconds) {
                                  std::span<float>(mixRight_).first(nFrames));
         }
 
-        for (std::size_t i = 0; i < nFrames; ++i) {
-            interleaved_[i * 2] = std::clamp(synthMono_[i] + clickMono_[i] + mixLeft_[i], -1.0f, 1.0f);
-            interleaved_[i * 2 + 1] = std::clamp(synthMono_[i] + clickMono_[i] + mixRight_[i], -1.0f, 1.0f);
+        for (std::size_t i = 0; i < nFrames; ++i) extraLeft_[i] = extraRight_[i] = synthMono_[i] + clickMono_[i];
+        if (skip_ > 0) {
+            heldBack_.processDelayed(skip_, heldBackHot_, std::span<float>(extraLeft_).first(nFrames),
+                                     std::span<float>(extraRight_).first(nFrames));
         }
-        const drwav_uint64 written = drwav_write_pcm_frames(&wav_->wav, static_cast<drwav_uint64>(nFrames), interleaved_.data());
-        if (written != static_cast<drwav_uint64>(nFrames)) {
-            rendered_ += static_cast<std::size_t>(written);
+        for (std::size_t i = 0; i < nFrames; ++i) {
+            interleaved_[i * 2] = std::clamp(extraLeft_[i] + mixLeft_[i], -1.0f, 1.0f);
+            interleaved_[i * 2 + 1] = std::clamp(extraRight_[i] + mixRight_[i], -1.0f, 1.0f);
+        }
+        // The first skip_ frames of the render are the mixer catching up (silence): not written.
+        const std::size_t drop = rendered_ < skip_ ? std::min(nFrames, skip_ - rendered_) : 0;
+        const std::size_t toWrite = nFrames - drop;
+        const drwav_uint64 written = toWrite == 0 ? 0 : drwav_write_pcm_frames(&wav_->wav, static_cast<drwav_uint64>(toWrite), interleaved_.data() + drop * 2);
+        if (written != static_cast<drwav_uint64>(toWrite)) {
+            rendered_ += drop + static_cast<std::size_t>(written);
             close();
             running_ = false;
             ok_ = false;

@@ -89,30 +89,13 @@ namespace {
 // that is later than this is not fully compensated.
 constexpr double kMaxCompensationSeconds = 0.75;
 
-// Runs `line` for `want` samples of delay on one block. 0 = pass through (the ring is not written, so it
-// is cleared when a delay starts). `hot` = the line holds sound.
 void runCompensation(SampleDelayLine& line, std::size_t want, bool& hot, std::span<float> left,
                      std::span<float> right) noexcept {
-    want = std::min(want, line.maxDelaySamples());
-    if (want != line.delaySamples()) {
-        if (line.delaySamples() == 0) line.clear();
-        line.setDelaySamples(want);
-    }
-    if (want == 0) {
-        hot = false;
-        return;
-    }
-    line.process(left, right);
-    hot = true;
+    line.processDelayed(want, hot, left, right);
 }
 
-// A skipped track or bus (muted, silent, removed) does not feed its delay line: forget what it holds, so
-// the old sound is not played when it comes back.
-void settleCompensation(SampleDelayLine& line, bool& hot) noexcept {
-    if (!hot) return;
-    line.clear();
-    hot = false;
-}
+// A skipped track or bus (muted, silent, removed) does not feed its delay line: forget what it holds.
+void settleCompensation(SampleDelayLine& line, bool& hot) noexcept { line.forget(hot); }
 
 [[nodiscard]] std::uint32_t pluginLatency(const ClapPluginInstance* plugin) noexcept {
     return (plugin && plugin->isValid()) ? plugin->getReportedLatencySamples() : 0u;
@@ -152,6 +135,7 @@ void Mixer::planCompensation(std::size_t trackCount, std::size_t busCount, Compe
     }
     for (std::size_t ti = 0; ti < trackCount && ti < kMaxTracks; ++ti) plan.track[ti] = slowestTrack - trackLatency[ti];
     for (std::size_t bi = 0; bi < busCount && bi < kMaxReturnBuses; ++bi) plan.bus[bi] = slowestBus - busLatency[bi];
+    plan.slowestTrack = slowestTrack;
     plan.direct = slowestBus;
     const std::uint64_t total = static_cast<std::uint64_t>(slowestTrack) + slowestBus;
     plan.total = static_cast<std::uint32_t>(std::min<std::uint64_t>(total, 0xFFFFFFFFu));
@@ -613,6 +597,24 @@ void Mixer::renderMaster(
         }
 
         mTrack->fx.process(trackL, trackR, &taps_);
+
+        const PanGains panGains = computeConstantPowerPan(mTrack->getPan());
+        const float leftScale = gain * panGains.left;
+        const float rightScale = gain * panGains.right;
+
+        // What the effects that listen to this track hear: its sound after the fader and pan, taken before the
+        // track is held back for delay compensation (so it is as late as the track's own effects, no more;
+        // the listening effect delays it to match, see FxChain::process).
+        if (needed[ti] && sidechainL_[ti].size() >= framesToRender && sidechainR_[ti].size() >= framesToRender) {
+            for (std::size_t i = 0; i < framesToRender; ++i) {
+                sidechainL_[ti][i] = trackL[i] * leftScale;
+                sidechainR_[ti][i] = trackR[i] * rightScale;
+            }
+            taps_.left[ti] = sidechainL_[ti].data();
+            taps_.right[ti] = sidechainR_[ti].data();
+            taps_.latency[ti] = mTrack->fx.latencySamples();
+        }
+
         runCompensation(mTrack->compDelay, plan.track[ti], mTrack->compDelayHot, trackL, trackR);
 
         for (const auto& send : mTrack->sends) {
@@ -634,10 +636,6 @@ void Mixer::renderMaster(
                 bus.accumRight[i] += scratchRight_[i] * sendLevel;
             }
         }
-
-        const PanGains panGains = computeConstantPowerPan(mTrack->getPan());
-        const float leftScale = gain * panGains.left;
-        const float rightScale = gain * panGains.right;
 
         for (std::size_t i = 0; i < framesToRender; ++i) {
             const float pannedL = scratchLeft_[i] * leftScale;
@@ -672,13 +670,6 @@ void Mixer::renderMaster(
             std::span<const float>(scratchLeft_.data(), framesToRender),
             std::span<const float>(scratchRight_.data(), framesToRender)
         );
-
-        if (needed[ti] && sidechainL_[ti].size() >= framesToRender && sidechainR_[ti].size() >= framesToRender) {
-            std::copy_n(scratchLeft_.data(), framesToRender, sidechainL_[ti].data());
-            std::copy_n(scratchRight_.data(), framesToRender, sidechainR_[ti].data());
-            taps_.left[ti] = sidechainL_[ti].data();
-            taps_.right[ti] = sidechainR_[ti].data();
-        }
     }
 
     if (directSeparate) {   // the tracks wait for the slowest bus, then join the master
@@ -722,7 +713,7 @@ void Mixer::renderMaster(
         }
 
         bus.fx.process(std::span<float>(bus.accumLeft.data(), busFrames),
-                       std::span<float>(bus.accumRight.data(), busFrames), &taps_);
+                       std::span<float>(bus.accumRight.data(), busFrames), &taps_, plan.slowestTrack);
         runCompensation(bus.compDelay, plan.bus[bi], bus.compDelayHot,
                         std::span<float>(bus.accumLeft.data(), busFrames),
                         std::span<float>(bus.accumRight.data(), busFrames));

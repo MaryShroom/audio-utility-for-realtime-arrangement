@@ -96,14 +96,25 @@ void formatEffectParam(const EffectParamInfo& info, float value, char* out, std:
 void FxChain::prepare(double sampleRate, std::size_t maxFrames) {
     configure(sampleRate, maxFrames);
     for (auto& s : slots_) {
-        if (s.owner) s.owner->prepare(sampleRate_, maxFrames_);
+        if (!s.owner) continue;
+        s.owner->prepare(sampleRate_, maxFrames_);
+        prepareSidechain(s);
     }
     updateLatency();   // a plugin knows its latency only once it is prepared
 }
 
+void FxChain::prepareSidechain(Slot& slot) const {
+    if (!slot.owner || !slot.owner->hasSidechainInput()) return;
+    slot.scLeft.assign(maxFrames_, 0.0f);
+    slot.scRight.assign(maxFrames_, 0.0f);
+    slot.scDelay.prepare(static_cast<std::size_t>(sampleRate_ * 0.75));   // as much as the mixer's compensation
+    slot.scHot = false;
+}
+
 void FxChain::updateLatency() noexcept {
     std::uint64_t sum = 0;
-    for (const auto& s : slots_) {
+    for (auto& s : slots_) {
+        s.latencyBefore.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(sum, 0xFFFFFFFFu)), std::memory_order_release);
         if (s.owner) sum += s.owner->latencySamples();
     }
     constexpr std::uint64_t kMax = 0xFFFFFFFFu;
@@ -128,6 +139,7 @@ bool FxChain::insert(std::size_t slot, std::unique_ptr<AudioEffect> effect) {
     effect->prepare(sampleRate_, maxFrames_);   // allocates: done before the audio thread can see it
     AudioEffect* raw = effect.get();
     slots_[slot].owner = std::move(effect);
+    prepareSidechain(slots_[slot]);
     slots_[slot].live.store(raw, std::memory_order_seq_cst);
     updateLatency();
     return true;
@@ -198,6 +210,7 @@ void FxChain::reset() noexcept {
     busy_.store(true, std::memory_order_seq_cst);   // same handshake as process(): remove() waits for us
     for (auto& s : slots_) {
         if (AudioEffect* e = s.live.load(std::memory_order_seq_cst)) e->reset();
+        s.scDelay.forget(s.scHot);
     }
     busy_.store(false, std::memory_order_seq_cst);
 }
@@ -206,7 +219,8 @@ void FxChain::process(std::span<float> left, std::span<float> right) noexcept {
     process(left, right, nullptr);
 }
 
-void FxChain::process(std::span<float> left, std::span<float> right, const SidechainTaps* taps) noexcept {
+void FxChain::process(std::span<float> left, std::span<float> right, const SidechainTaps* taps,
+                      std::uint32_t inputLatency) noexcept {
     busy_.store(true, std::memory_order_seq_cst);
     for (auto& s : slots_) {
         AudioEffect* e = s.live.load(std::memory_order_seq_cst);
@@ -214,14 +228,30 @@ void FxChain::process(std::span<float> left, std::span<float> right, const Sidec
         if (!e->hasSidechainInput()) { e->process(left, right); continue; }
         std::span<const float> scL, scR;
         const int src = e->sidechainSource();
+        bool tapped = false;
         if (taps != nullptr && src >= 0 && static_cast<std::size_t>(src) < kMaxSidechainTracks) {
             const auto i = static_cast<std::size_t>(src);
             const std::size_t n = std::min({taps->frames, left.size(), right.size()});
             if (taps->left[i] != nullptr && taps->right[i] != nullptr) {
-                scL = std::span<const float>(taps->left[i], n);
-                scR = std::span<const float>(taps->right[i], n);
+                tapped = true;
+                // The source is as late as its own effects; the sound this effect works on is as late as the
+                // chain before it. Hold the source back by the difference (it cannot be brought forward).
+                const std::uint64_t mine = static_cast<std::uint64_t>(inputLatency) + s.latencyBefore.load(std::memory_order_acquire);
+                const std::size_t want = mine > taps->latency[i] ? static_cast<std::size_t>(mine - taps->latency[i]) : 0u;
+                if ((want > 0 || s.scHot) && s.scLeft.size() >= n && s.scRight.size() >= n) {
+                    std::copy_n(taps->left[i], n, s.scLeft.data());
+                    std::copy_n(taps->right[i], n, s.scRight.data());
+                    s.scDelay.processDelayed(want, s.scHot, std::span<float>(s.scLeft.data(), n),
+                                             std::span<float>(s.scRight.data(), n));
+                    scL = std::span<const float>(s.scLeft.data(), n);
+                    scR = std::span<const float>(s.scRight.data(), n);
+                } else {
+                    scL = std::span<const float>(taps->left[i], n);
+                    scR = std::span<const float>(taps->right[i], n);
+                }
             }
         }
+        if (!tapped) s.scDelay.forget(s.scHot);
         e->processSidechain(left, right, scL, scR);
     }
     busy_.store(false, std::memory_order_seq_cst);

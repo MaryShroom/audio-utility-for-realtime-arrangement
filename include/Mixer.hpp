@@ -360,6 +360,7 @@ private:
     struct CompensationPlan {
         std::array<std::uint32_t, kMaxTracks> track{};
         std::array<std::uint32_t, kMaxReturnBuses> bus{};
+        std::uint32_t slowestTrack{0};   // how late every track is once it is held back (what a bus input gets)
         std::uint32_t direct{0};   // the direct track sum waits for the slowest bus
         std::uint32_t total{0};
     };

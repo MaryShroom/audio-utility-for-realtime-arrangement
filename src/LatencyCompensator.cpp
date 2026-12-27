@@ -52,6 +52,26 @@ void SampleDelayLine::process(std::span<float> left, std::span<float> right) noe
     }
 }
 
+void SampleDelayLine::processDelayed(std::size_t want, bool& hot, std::span<float> left, std::span<float> right) noexcept {
+    want = std::min(want, maxDelaySamples_);
+    if (want != delaySamples_) {
+        if (delaySamples_ == 0) clear();
+        delaySamples_ = want;
+    }
+    if (want == 0) {
+        hot = false;
+        return;
+    }
+    process(left, right);
+    hot = true;
+}
+
+void SampleDelayLine::forget(bool& hot) noexcept {
+    if (!hot) return;
+    clear();
+    hot = false;
+}
+
 LatencyCompensator::LatencyCompensator(std::size_t numChannels) {
     resize(numChannels);
 }

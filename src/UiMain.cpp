@@ -131,6 +131,11 @@ struct RtAudioContext {
     std::size_t tailLeft{0};
     bool needClean{false};       // stopped (not paused): the next play starts with empty effects
     std::uint32_t flushSeen{0};  // ClapPluginInstance::flushGeneration() at the last block
+    // The click is held back as much as the mixer holds the tracks back (plugin delay compensation), so it
+    // stays together with them.
+    float* clickScratch2{nullptr};   // the same size as clickScratch
+    SampleDelayLine clickDelay;
+    bool clickDelayHot{false};
 };
 
 static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept {
@@ -147,6 +152,7 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
             ctx->wasPlaying = false;
             ctx->tailLeft = ctx->mixer->hasEffects() ? ctx->tailFrames : 0;   // echoes and reverb ring out
         }
+        ctx->clickDelay.forget(ctx->clickDelayHot);
         if (ctx->transport->state() == TransportState::Stopped) ctx->needClean = true;
         // A plugin changed a setting in its window (or asked for a flush) while nothing plays: its effects
         // run one block on silence, and the next one for what they hand back, so the change reaches the
@@ -195,6 +201,11 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
         );
         ctx->metronome->renderBlock(std::span<float>(ctx->clickScratch + offset, len), *ctx->transport, segs[s].start, len);
         offset += len;
+    }
+    if (offset > 0 && ctx->clickScratch2 != nullptr) {
+        std::copy_n(ctx->clickScratch, offset, ctx->clickScratch2);
+        ctx->clickDelay.processDelayed(ctx->mixer->totalLatencySamples(), ctx->clickDelayHot,
+                                       std::span<float>(ctx->clickScratch, offset), std::span<float>(ctx->clickScratch2, offset));
     }
     // Pieces that did not fit (stopped meanwhile, or too many) stay silent.
     for (std::size_t i = 0; i < offset; ++i) {
@@ -276,6 +287,7 @@ int main(int argc, char** argv) {
 
     metronome.prepare(static_cast<double>(engine.sampleRate()));
     std::vector<float> clickScratch(kPeriodFrames, 0.0f);
+    std::vector<float> clickScratch2(kPeriodFrames, 0.0f);
 
     engine.setMasterGain(1.25f);
 
@@ -321,7 +333,11 @@ int main(int argc, char** argv) {
         .channels = channels,
         .wasPlaying = false,
         .tailFrames = static_cast<std::size_t>(engine.sampleRate()) * 5,   // 5 seconds
+        .clickScratch2 = clickScratch2.data(),
+        .clickDelay = {},
+        .clickDelayHot = false,
     };
+    rtAudioCtx.clickDelay.prepare(static_cast<std::size_t>(engine.sampleRate() * 0.75));   // = the mixer's most
     engine.setCallback(&rtAudioCallback, &rtAudioCtx);
 
     std::cout << "AURA (UI) v" << aura::versionString() << '\n';

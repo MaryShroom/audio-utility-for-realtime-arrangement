@@ -83,6 +83,13 @@ private:
     Metronome* metronome_{nullptr};
     std::unique_ptr<Wav> wav_;
     std::vector<float> synthMono_, clickMono_, mixLeft_, mixRight_, interleaved_;
+    // Plugin delay compensation: the mixer's output is late by this many frames. They are rendered and
+    // thrown away from the start of the file, and the synth and the click (which the mixer does not hold
+    // back) wait the same amount so everything stays together.
+    std::size_t skip_{0};
+    SampleDelayLine heldBack_;
+    bool heldBackHot_{false};
+    std::vector<float> extraLeft_, extraRight_;
     std::size_t rendered_{0};
     std::size_t total_{0};
     bool running_{false};

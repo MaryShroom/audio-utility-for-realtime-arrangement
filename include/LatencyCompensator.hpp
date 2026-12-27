@@ -20,6 +20,14 @@ public:
     // Zero-allocation audio-thread processing
     void process(std::span<float> left, std::span<float> right) noexcept;
 
+    // Audio thread. One block through the line with `want` samples of delay (at most maxDelaySamples()).
+    // 0 = pass through without touching the ring, which is cleared when a delay starts. `hot` says the
+    // line holds sound.
+    void processDelayed(std::size_t want, bool& hot, std::span<float> left, std::span<float> right) noexcept;
+    // Audio thread. The line was not fed (muted, silent, stopped): forget what it holds, so old sound
+    // is not played when it is used again.
+    void forget(bool& hot) noexcept;
+
 private:
     std::vector<float> leftBuf_;
     std::vector<float> rightBuf_;

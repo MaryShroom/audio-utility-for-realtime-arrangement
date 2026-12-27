@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LatencyCompensator.hpp"
 #include "effects/AudioEffect.hpp"
 
 #include <array>
@@ -9,6 +10,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 // The effect slots of one track or one return bus. Slots run in order; an empty slot is skipped.
 // The UI thread puts effects in and takes them out; the audio thread only runs them.
@@ -36,6 +38,9 @@ struct SidechainTaps {
     std::array<const float*, kMaxSidechainTracks> left{};
     std::array<const float*, kMaxSidechainTracks> right{};
     std::size_t frames{0};
+    // How late each tap is, in samples: the source track's own effects (its sound is taken before the track
+    // is held back for delay compensation). Only meaningful where the pointer is not null.
+    std::array<std::uint32_t, kMaxSidechainTracks> latency{};
 };
 
 class FxChain {
@@ -81,7 +86,10 @@ public:
     // Audio thread. No allocation, no lock.
     void process(std::span<float> left, std::span<float> right) noexcept;
     // Same, and the effects with a sidechain input get the sound of their source track from `taps` (may be null).
-    void process(std::span<float> left, std::span<float> right, const SidechainTaps* taps) noexcept;
+    // `inputLatency` = how late the sound entering this chain already is (0 for a track; the slowest track for
+    // a return bus). A sidechain effect gets its source delayed to line up with the sound it works on.
+    void process(std::span<float> left, std::span<float> right, const SidechainTaps* taps,
+                 std::uint32_t inputLatency = 0) noexcept;
     // Audio thread. Writes the sidechain source (a track index) of every effect that has a sidechain input
     // into `out` (at most kMaxFxSlots) and returns how many.
     std::size_t sidechainSources(int* out) const noexcept;
@@ -102,7 +110,14 @@ private:
     struct Slot {
         std::atomic<AudioEffect*> live{nullptr};   // what the audio thread runs
         std::unique_ptr<AudioEffect> owner;        // UI thread only
+        std::atomic<std::uint32_t> latencyBefore{0};   // the latency of the effects in the slots before this one
+        // For an effect with a sidechain input: its source, delayed. Sized when the effect is put in.
+        SampleDelayLine scDelay;
+        std::vector<float> scLeft;
+        std::vector<float> scRight;
+        bool scHot{false};   // audio thread only
     };
+    void prepareSidechain(Slot& slot) const;
     std::array<Slot, kMaxFxSlots> slots_{};
     std::atomic<std::uint32_t> latency_{0};
     mutable std::atomic<bool> busy_{false};   // the audio thread is inside process()
