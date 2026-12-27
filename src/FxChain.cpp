@@ -33,6 +33,7 @@ std::unique_ptr<AudioEffect> cloneEffect(const AudioEffect& source) {
         // A second instance of the same plugin, with the same settings.
         auto copy = std::make_unique<ClapEffect>(clap->pluginPath(), clap->pluginId(), clap->pluginName());
         copy->setBypassed(source.isBypassed());
+        copy->setSidechainSource(source.sidechainSource());
         copy->setState(clap->stateBlob());
         return copy;
     }
@@ -40,6 +41,7 @@ std::unique_ptr<AudioEffect> cloneEffect(const AudioEffect& source) {
     if (!copy) return nullptr;
     for (std::size_t i = 0; i < source.paramCount(); ++i) copy->setParam(i, source.param(i));
     copy->setBypassed(source.isBypassed());
+    copy->setSidechainSource(source.sidechainSource());
     return copy;
 }
 
@@ -186,9 +188,37 @@ void FxChain::reset() noexcept {
 }
 
 void FxChain::process(std::span<float> left, std::span<float> right) noexcept {
+    process(left, right, nullptr);
+}
+
+void FxChain::process(std::span<float> left, std::span<float> right, const SidechainTaps* taps) noexcept {
     busy_.store(true, std::memory_order_seq_cst);
     for (auto& s : slots_) {
-        if (AudioEffect* e = s.live.load(std::memory_order_seq_cst)) e->process(left, right);
+        AudioEffect* e = s.live.load(std::memory_order_seq_cst);
+        if (e == nullptr) continue;
+        if (!e->hasSidechainInput()) { e->process(left, right); continue; }
+        std::span<const float> scL, scR;
+        const int src = e->sidechainSource();
+        if (taps != nullptr && src >= 0 && static_cast<std::size_t>(src) < kMaxSidechainTracks) {
+            const auto i = static_cast<std::size_t>(src);
+            const std::size_t n = std::min({taps->frames, left.size(), right.size()});
+            if (taps->left[i] != nullptr && taps->right[i] != nullptr) {
+                scL = std::span<const float>(taps->left[i], n);
+                scR = std::span<const float>(taps->right[i], n);
+            }
+        }
+        e->processSidechain(left, right, scL, scR);
     }
     busy_.store(false, std::memory_order_seq_cst);
+}
+
+std::size_t FxChain::sidechainSources(int* out) const noexcept {
+    std::size_t n = 0;
+    busy_.store(true, std::memory_order_seq_cst);   // same handshake as process()
+    for (const auto& s : slots_) {
+        const AudioEffect* e = s.live.load(std::memory_order_seq_cst);
+        if (e != nullptr && e->hasSidechainInput()) out[n++] = e->sidechainSource();
+    }
+    busy_.store(false, std::memory_order_seq_cst);
+    return n;
 }

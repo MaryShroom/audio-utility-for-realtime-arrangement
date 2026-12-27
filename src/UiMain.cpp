@@ -1604,6 +1604,14 @@ int main(int argc, char** argv) {
                         fs.hasGui = ce->hasGui();
                         fs.guiOpen = ce->guiOpen();
                     }
+                    fs.hasSidechain = e->hasSidechainInput();
+                    if (fs.hasSidechain) {
+                        const int src = e->sidechainSource();
+                        const bool ok = src >= 0 && static_cast<std::size_t>(src) < mixer.trackCount() &&
+                                        !mixer.trackAt(static_cast<std::size_t>(src)).isRemoved();
+                        std::snprintf(fs.sidechainName, sizeof fs.sidechainName, "%s",
+                                      ok ? mixer.trackAt(static_cast<std::size_t>(src)).track->name().c_str() : "none");
+                    }
                     std::snprintf(fs.name, sizeof fs.name, "%s", e->typeName());
                     fs.paramCount = static_cast<int>(std::min<std::size_t>(e->paramCount(), fs.params.size()));
                     for (int p = 0; p < fs.paramCount; ++p) {
@@ -1678,6 +1686,26 @@ int main(int argc, char** argv) {
                     }
                     if (other != slot) undoStack.execute(std::make_unique<FxMoveCommand>(*chain, slot, other));
                 }
+                if (is.fxSidechainReady && e != nullptr && e->hasSidechainInput()) {
+                    // The next track in line (none, track 1, 2 ...), skipping removed tracks and the ones that would make a loop.
+                    const int dest = (is.fxTarget < 0 && iv.hasTrack) ? iv.track : -1;
+                    const int count = static_cast<int>(mixer.trackCount());
+                    const int cur = e->sidechainSource();
+                    int next = -1;
+                    for (int step = 1; step <= count + 1; ++step) {
+                        const int cand = ((cur + 1 + step) % (count + 1)) - 1;   // -1, 0 .. count-1, cyclic, after `cur`
+                        if (cand < 0) { next = -1; break; }
+                        const auto ci = static_cast<std::size_t>(cand);
+                        if (mixer.trackAt(ci).isRemoved()) continue;
+                        if (dest >= 0 && mixer.sidechainWouldLoop(static_cast<std::size_t>(dest), ci)) continue;
+                        next = cand;
+                        break;
+                    }
+                    if (next != cur) {
+                        undoStack.execute(std::make_unique<FxSettingCommand>(
+                            *chain, slot, FxSettingCommand::kSidechain, static_cast<float>(cur), static_cast<float>(next)));
+                    }
+                }
                 if (is.fxOpenReady) {   // a plugin's own window (not an undo step: it changes nothing in the project by itself)
                     if (auto* ce = dynamic_cast<ClapEffect*>(e)) {
                         std::string why;
@@ -1712,7 +1740,7 @@ int main(int argc, char** argv) {
                 }
             }
             is.fxParamReady = is.fxCommitReady = is.fxChoiceReady = is.fxResetReady = false;
-            is.fxBypassReady = is.fxRemoveReady = is.fxAddReady = is.fxPickReady = is.fxOpenReady = is.fxMoveReady = false;
+            is.fxBypassReady = is.fxRemoveReady = is.fxAddReady = is.fxPickReady = is.fxOpenReady = is.fxMoveReady = is.fxSidechainReady = false;
             if (iv.hasTrack) {
                 MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(iv.track));
                 if (is.gainReady) t.setGain(is.newGain);

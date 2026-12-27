@@ -35,6 +35,7 @@ public:
         RectPx message{};          // "No track selected." / "No effects."
         RectPx prev{}, next{}, name{}, on{};
         RectPx open{};             // plugins with a window of their own
+        RectPx sidechain{};        // plugins with a sidechain input: picks the track it listens to
         std::array<RectPx, 4> param{};
         int params{0};
     };

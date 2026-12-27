@@ -185,6 +185,7 @@ JsonValue serializeEffects(const std::vector<ProjectEffect>& fx) {
         obj.emplace("slot", JsonValue(static_cast<double>(e.slot)));
         obj.emplace("type", JsonValue(e.type));
         obj.emplace("bypass", JsonValue(e.bypass));
+        if (e.sidechain >= 0) obj.emplace("sidechain", JsonValue(static_cast<double>(e.sidechain)));   // optional
         JsonValue::Object params;
         for (const auto& [name, value] : e.params) params.emplace(name, JsonValue(static_cast<double>(value)));
         obj.emplace("params", JsonValue(std::move(params)));
@@ -212,6 +213,7 @@ std::vector<ProjectEffect> parseEffects(const JsonValue& owner) {
         if (e.type.empty()) continue;
         e.slot = std::min<std::size_t>(getSizeTField(eVal, "slot").value_or(0), 63);   // the loader checks the real limit
         e.bypass = getBoolField(eVal, "bypass").value_or(false);
+        e.sidechain = std::clamp(getIntField(eVal, "sidechain").value_or(-1), -1, 1023);
         if (const JsonValue* pv = getField(eVal, "params"); pv != nullptr && pv->isObject()) {
             for (const auto& [name, value] : *pv->asObject()) {
                 if (value.isNumber()) e.params.emplace_back(name, static_cast<float>(*value.asNumber()));

@@ -12,7 +12,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::vector<ProjectEffect> captureFx(const FxChain& chain) {
+// `fileIndex`: a track's place in the file by its mixer index (-1: removed, not saved); the sidechain sources are saved by it.
+std::vector<ProjectEffect> captureFx(const FxChain& chain, const std::vector<int>& fileIndex) {
     std::vector<ProjectEffect> out;
     for (std::size_t slot = 0; slot < kMaxFxSlots; ++slot) {
         const AudioEffect* e = chain.at(slot);
@@ -21,6 +22,10 @@ std::vector<ProjectEffect> captureFx(const FxChain& chain) {
         pe.slot = slot;
         pe.type = e->typeKey();
         pe.bypass = e->isBypassed();
+        {
+            const int s = e->sidechainSource();
+            pe.sidechain = s >= 0 && static_cast<std::size_t>(s) < fileIndex.size() ? fileIndex[static_cast<std::size_t>(s)] : -1;
+        }
         if (const auto* clap = dynamic_cast<const ClapEffect*>(e)) {
             pe.pluginPath = clap->pluginPath();
             pe.pluginId = clap->pluginId();
@@ -49,6 +54,7 @@ void applyFx(FxChain& chain, const std::vector<ProjectEffect>& fx) {
             }
         }
         e->setBypassed(pe.bypass);
+        e->setSidechainSource(pe.sidechain);
         (void)chain.insert(pe.slot, std::move(e));   // a second effect for the same slot is dropped
     }
 }
@@ -156,6 +162,14 @@ ProjectSession captureProject(const Mixer& mixer, const MidiPatternStore& patter
     std::unordered_map<const AudioClipData*, std::string> sourceIds;   // data -> "s0", "s1" ...
     std::unordered_map<std::uint32_t, std::size_t> patternIndex;       // live id -> index in out.patterns
 
+    std::vector<int> fileIndex(mixer.trackCount(), -1);
+    {
+        int next = 0;
+        for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
+            if (!mixer.trackAt(i).isRemoved()) fileIndex[i] = next++;
+        }
+    }
+
     for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
         const MixerTrack& mt = mixer.trackAt(i);
         if (mt.isRemoved()) continue;
@@ -207,13 +221,13 @@ ProjectSession captureProject(const Mixer& mixer, const MidiPatternStore& patter
                                                slot.enabled.load(std::memory_order_acquire),
                                                slot.preFader.load(std::memory_order_acquire)});
         }
-        pt.fx = captureFx(mt.fx);
+        pt.fx = captureFx(mt.fx, fileIndex);
         out.tracks.push_back(std::move(pt));
     }
 
     for (std::size_t b = 0; b < mixer.returnBusCount(); ++b) {
         const ReturnBus& bus = mixer.returnBusAt(b);
-        out.returnBuses.push_back(ProjectReturnBus{bus.getGain(), bus.getPan(), bus.isMuted(), mixer.busCustomName(b), captureFx(bus.fx)});
+        out.returnBuses.push_back(ProjectReturnBus{bus.getGain(), bus.getPan(), bus.isMuted(), mixer.busCustomName(b), captureFx(bus.fx, fileIndex)});
     }
 
     if (skipped != nullptr) *skipped = skippedCount;

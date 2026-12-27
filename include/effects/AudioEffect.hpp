@@ -36,6 +36,19 @@ public:
     [[nodiscard]] virtual float param(std::size_t /*index*/) const noexcept { return 0.0f; }
     virtual void setParam(std::size_t /*index*/, float /*value*/) noexcept {}
 
+    // Sidechain: an effect with a second audio input (a compressor that ducks from a kick) listens to the
+    // sound of another track, after that track's fader. The source is a track index (-1 = none: silence).
+    // Setting it is safe while audio runs. The mixer renders the source track first.
+    [[nodiscard]] virtual bool hasSidechainInput() const noexcept { return false; }
+    [[nodiscard]] int sidechainSource() const noexcept { return sidechain_.load(std::memory_order_acquire); }
+    void setSidechainSource(int track) noexcept { sidechain_.store(track < 0 ? -1 : track, std::memory_order_release); }
+    // Audio thread. Like process(), plus the sidechain sound (empty spans = silence). Only called for
+    // effects whose hasSidechainInput() is true.
+    virtual void processSidechain(std::span<float> left, std::span<float> right, std::span<const float> /*scLeft*/,
+                                  std::span<const float> /*scRight*/) noexcept {
+        process(left, right);
+    }
+
     // UI thread: the effect was taken out of its chain (a plugin closes its window here).
     virtual void leftChain() noexcept {}
 
@@ -64,4 +77,5 @@ protected:
 
 private:
     std::atomic<bool> bypassed_{false};
+    std::atomic<int> sidechain_{-1};
 };

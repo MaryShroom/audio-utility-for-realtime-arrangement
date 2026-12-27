@@ -26,6 +26,7 @@ struct ProjectEffect {
     std::size_t slot{0};
     std::string type;   // AudioEffect::typeKey(), e.g. "delay"
     bool bypass{false};
+    int sidechain{-1};   // the track (index in the file) an effect with a sidechain input listens to; -1 = none
     std::vector<std::pair<std::string, float>> params;
     // type "clap": which plugin (the file and the plugin's id inside it)
     std::string pluginPath;

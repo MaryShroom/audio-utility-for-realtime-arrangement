@@ -311,6 +311,7 @@ bool ClapPluginInstance::activate(
     }
     monoIn_.assign(safeMax, 0.0f);
     monoOut_.assign(safeMax, 0.0f);
+    scMono_.assign(safeMax, 0.0f);
     silence_.assign(safeMax, 0.0f);
     sink_.assign(safeMax, 0.0f);
     return true;
@@ -639,19 +640,28 @@ bool ClapPluginInstance::processStereo(
         }
         for (std::uint32_t p = 0; p < inPorts_; ++p) {
             const std::uint32_t ch = inPortCh_[p];
+            // Port 1 is the sidechain: the sound the host was given for it, else silence.
+            const bool haveSc = p == 1 && scLeft_.size() >= n && scRight_.size() >= n;
+            if (haveSc && ch == 1) {
+                for (std::size_t i = 0; i < n; ++i) scMono_[i] = 0.5f * (scLeft_[i] + scRight_[i]);
+            }
             for (std::uint32_t c = 0; c < kMaxChannels; ++c) {
                 float* ptr = silence_.data();
                 if (p == 0) {
                     if (in0 == 1) ptr = monoIn_.data();
                     else if (c == 0) ptr = const_cast<float*>(srcL);
                     else if (c == 1) ptr = const_cast<float*>(srcR);
+                } else if (haveSc) {
+                    if (ch == 1) ptr = c == 0 ? scMono_.data() : ptr;
+                    else if (c == 0) ptr = const_cast<float*>(scLeft_.data());
+                    else if (c == 1) ptr = const_cast<float*>(scRight_.data());
                 }
                 inPortPtrs_[p][c] = ptr;
             }
             inPortBufs_[p] = clap_audio_buffer_t{};
             inPortBufs_[p].data32 = inPortPtrs_[p].data();
             inPortBufs_[p].channel_count = ch;
-            inPortBufs_[p].constant_mask = p == 0 ? 0u : 0xFFFFFFFFu;
+            inPortBufs_[p].constant_mask = (p == 0 || haveSc) ? 0u : 0xFFFFFFFFu;
         }
     }
     for (std::uint32_t p = 0; p < outPorts_; ++p) {
@@ -682,6 +692,7 @@ bool ClapPluginInstance::processStereo(
     proc.out_events = &outEvents_;
 
     const clap_process_status status = plugin_->process(plugin_, &proc);
+    scLeft_ = scRight_ = {};   // (the sidechain sound is for one block)
     if (outPorts_ > 0 && outPortCh_[0] == 1) {   // a mono output goes to both sides
         std::copy_n(monoOut_.data(), n, left.data());
         std::copy_n(monoOut_.data(), n, right.data());

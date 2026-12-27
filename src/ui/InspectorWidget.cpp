@@ -60,6 +60,7 @@ InspectorWidget::Mode InspectorWidget::modeOf(const InspectorState& s) noexcept 
     for (std::size_t i = 0; i < InspectorView::kFxSlots; ++i) {
         m.fxParams[i] = !s.view.fx[i].used ? -1 : s.view.fxBottomShown ? 0 : std::clamp(s.view.fx[i].paramCount, 0, 4);
         m.fxGui[i] = s.view.fx[i].used && s.view.fx[i].hasGui;
+        m.fxSc[i] = s.view.fx[i].used && s.view.fx[i].hasSidechain;
         for (std::size_t j = 0; j < InspectorView::kFxSlots && s.view.fx[i].used; ++j) {
             if (j < i && s.view.fx[j].used) m.fxUp[i] = true;
             if (j > i && s.view.fx[j].used) m.fxDown[i] = true;
@@ -159,6 +160,10 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
                 y += kBtnH + 4.0f;
                 if (m.fxGui[i]) {
                     row.open = RectPx{x, y, w, kBtnH};
+                    y += kBtnH + 4.0f;
+                }
+                if (m.fxSc[i]) {
+                    row.sidechain = RectPx{x, y, w, kBtnH};
                     y += kBtnH + 4.0f;
                 }
                 for (int p = 0; p < m.fxParams[i]; ++p) {
@@ -519,6 +524,7 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             if (mode.fxUp[i] && at(g.fx[i].up)) { s.fxMoveReady = true; s.fxMoveDir = -1; s.fxSlot = static_cast<int>(i); return; }
             if (mode.fxDown[i] && at(g.fx[i].down)) { s.fxMoveReady = true; s.fxMoveDir = 1; s.fxSlot = static_cast<int>(i); return; }
             if (mode.fxGui[i] && at(g.fx[i].open)) { s.fxOpenReady = true; s.fxSlot = static_cast<int>(i); return; }
+            if (mode.fxSc[i] && at(g.fx[i].sidechain)) { s.fxSidechainReady = true; s.fxSlot = static_cast<int>(i); return; }
             if (at(g.fx[i].name)) { s.fxSel = static_cast<int>(i); s.fxSelectReady = true; return; }
         }
         for (int t = 0; t < 2; ++t) {
@@ -870,6 +876,11 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                         button(row.down, "v", false, mode.fxDown[i]);
                         button(row.remove, "x", false, true);
                         if (mode.fxGui[i]) button(row.open, fx.guiOpen ? "Close window" : "Open window", fx.guiOpen, true);
+                        if (mode.fxSc[i]) {
+                            char text[32];
+                            std::snprintf(text, sizeof text, "Sidechain: %s", fx.sidechainName);
+                            button(row.sidechain, text, false, true);
+                        }
                         for (int p = 0; p < mode.fxParams[i]; ++p) {
                             const RectPx r = row.param[static_cast<std::size_t>(p)];
                             const InspectorView::FxParam& fp = fx.params[static_cast<std::size_t>(p)];

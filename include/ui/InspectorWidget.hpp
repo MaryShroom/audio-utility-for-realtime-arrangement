@@ -65,6 +65,8 @@ struct InspectorView {
         bool bypassed{false};
         bool hasGui{false};    // a plugin with a window of its own: the row gets an Open button
         bool guiOpen{false};
+        bool hasSidechain{false};   // a second audio input: the row gets a button that picks the track it listens to
+        char sidechainName[20]{};   // that track's name, or "none"
         char name[16]{};
         int paramCount{0};
         std::array<FxParam, 4> params{};
@@ -148,6 +150,7 @@ struct InspectorState {
     bool fxRemoveReady{false};    // the x of slot `fxSlot`
     bool fxMoveReady{false};      // the up / down button of slot `fxSlot`: move it by `fxMoveDir` (-1 up, +1 down)
     int fxMoveDir{0};
+    bool fxSidechainReady{false}; // the sidechain button of slot `fxSlot`: the next source track
     bool fxOpenReady{false};      // the Open / Close window button of slot `fxSlot` (a plugin's own window)
     bool fxBypassReady{false};    // the On button of slot `fxSlot`
     bool fxChoiceReady{false};    // a choice button (slot `fxSlot`, setting `fxParam`) was pressed: step to the next one
@@ -217,6 +220,7 @@ public:
         std::array<int, InspectorView::kFxSlots> fxParams{};   // per slot: how many settings, -1 = empty slot
         std::array<bool, InspectorView::kFxSlots> fxUp{}, fxDown{};   // per slot: another effect before / after it
         std::array<bool, InspectorView::kFxSlots> fxGui{};     // per slot: a plugin window button under the name
+        std::array<bool, InspectorView::kFxSlots> fxSc{};      // per slot: a sidechain button
     };
     [[nodiscard]] static Mode modeOf(const InspectorState& s) noexcept;
 
@@ -229,7 +233,7 @@ public:
         std::array<RectPx, kMaxPick> pick{};
         std::array<RectPx, 2> fxAdd{};   // "+ Delay", "+ Filter"
         struct FxRow {
-            RectPx on{}, name{}, up{}, down{}, remove{}, open{};
+            RectPx on{}, name{}, up{}, down{}, remove{}, open{}, sidechain{};
             std::array<RectPx, 4> param{};
         };
         std::array<FxRow, InspectorView::kFxSlots> fx{};

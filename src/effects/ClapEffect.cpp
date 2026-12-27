@@ -73,11 +73,19 @@ void ClapEffect::reset() noexcept {
 }
 
 void ClapEffect::process(std::span<float> left, std::span<float> right) noexcept {
+    processSidechain(left, right, {}, {});
+}
+
+void ClapEffect::processSidechain(std::span<float> left, std::span<float> right, std::span<const float> scLeft,
+                                  std::span<const float> scRight) noexcept {
     if (instance_ == nullptr || isBypassed() || !instance_->isActive() || !instance_->isProcessing()) return;
     const std::size_t n = effectiveFrameCount(left, right);
+    const bool haveSc = scLeft.size() >= n && scRight.size() >= n;
     for (std::size_t done = 0; done < n;) {
         const std::size_t len = std::min(n - done, maxFrames_);
+        if (haveSc) instance_->setSidechain(scLeft.subspan(done, len), scRight.subspan(done, len));
         (void)instance_->processStereo(left.subspan(done, len), right.subspan(done, len), steadyTime_);
+        instance_->setSidechain({}, {});   // (never keep the pointers past the call)
         steadyTime_ += static_cast<std::int64_t>(len);
         done += len;
     }

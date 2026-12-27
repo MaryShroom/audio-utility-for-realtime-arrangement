@@ -328,6 +328,10 @@ public:
         bool tailOnly = false
     ) noexcept;
 
+    // UI thread. Would listening to track `source` in an effect of track `dest` make a loop (the source
+    // listens, through its own effects, to `dest` again)? A track listening to itself is a loop too.
+    [[nodiscard]] bool sidechainWouldLoop(std::size_t dest, std::size_t source) const noexcept;
+
     bool removeTrack(std::size_t index) noexcept;
     void purgeRemovedTracks();
 
@@ -337,6 +341,10 @@ private:
     std::vector<float> scratchLeft_;
     std::vector<float> scratchRight_;
     std::vector<float> scratchMono_;   // a MIDI track's synth output before it goes to the strip
+    // Each track's sound after its fader, kept for the effects that listen to it (sidechain).
+    std::array<std::vector<float>, kMaxTracks> sidechainL_{};
+    std::array<std::vector<float>, kMaxTracks> sidechainR_{};
+    SidechainTaps taps_{};
     double sampleRate_{48000.0};
     std::size_t maxFrames_{1024};
     MidiPatternStore* midiPatterns_{nullptr};

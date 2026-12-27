@@ -333,12 +333,15 @@ private:
 // One effect's bypass, or one of its settings (one finished drag or click).
 class FxSettingCommand final : public Command {
 public:
-    static constexpr std::size_t kBypass = static_cast<std::size_t>(-1);   // `param` for the bypass switch (0 / 1)
+    static constexpr std::size_t kBypass = static_cast<std::size_t>(-1);      // `param` for the bypass switch (0 / 1)
+    static constexpr std::size_t kSidechain = static_cast<std::size_t>(-2);   // `param` for the sidechain source (track index, -1 = none)
 
     FxSettingCommand(FxChain& chain, std::size_t slot, std::size_t param, float before, float after)
         : chain_(&chain), slot_(slot), param_(param), before_(before), after_(after) {}
 
-    [[nodiscard]] std::string label() const override { return param_ == kBypass ? "Bypass Effect" : "Effect Setting"; }
+    [[nodiscard]] std::string label() const override {
+        return param_ == kBypass ? "Bypass Effect" : param_ == kSidechain ? "Effect Sidechain" : "Effect Setting";
+    }
     void execute() override { apply(after_); }
     void undo() override { apply(before_); }
 
@@ -347,6 +350,7 @@ private:
         AudioEffect* e = chain_->at(slot_);
         if (e == nullptr) return;
         if (param_ == kBypass) e->setBypassed(v != 0.0f);
+        else if (param_ == kSidechain) e->setSidechainSource(static_cast<int>(v));
         else if (param_ < e->paramCount()) e->setParam(param_, v);
     }
 

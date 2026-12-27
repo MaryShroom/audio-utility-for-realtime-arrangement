@@ -88,6 +88,10 @@ void Mixer::prepare(std::size_t maxFrames, double sampleRate) {
     scratchLeft_.assign(maxFrames, 0.0f);
     scratchRight_.assign(maxFrames, 0.0f);
     scratchMono_.assign(maxFrames, 0.0f);
+    for (std::size_t i = 0; i < kMaxTracks; ++i) {
+        sidechainL_[i].assign(maxFrames, 0.0f);
+        sidechainR_[i].assign(maxFrames, 0.0f);
+    }
     sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
     maxFrames_ = maxFrames;
 
@@ -238,6 +242,31 @@ void Mixer::silenceMidiTracks() noexcept {
     }
 }
 
+bool Mixer::sidechainWouldLoop(std::size_t dest, std::size_t source) const noexcept {
+    const std::size_t count = trackCount_.load(std::memory_order_acquire);
+    if (dest >= count || source >= count) return false;
+    // Walk from the source through what its effects listen to; reaching `dest` closes a loop.
+    std::array<bool, kMaxTracks> seen{};
+    std::array<std::size_t, kMaxTracks> stack{};
+    std::size_t top = 0;
+    stack[top++] = source;
+    seen[source] = true;
+    while (top > 0) {
+        const std::size_t t = stack[--top];
+        if (t == dest) return true;
+        if (!tracks_[t]) continue;
+        for (std::size_t slot = 0; slot < kMaxFxSlots; ++slot) {
+            const AudioEffect* e = tracks_[t]->fx.at(slot);
+            if (e == nullptr || !e->hasSidechainInput()) continue;
+            const int s = e->sidechainSource();
+            if (s < 0 || static_cast<std::size_t>(s) >= count || seen[static_cast<std::size_t>(s)]) continue;
+            seen[static_cast<std::size_t>(s)] = true;
+            stack[top++] = static_cast<std::size_t>(s);
+        }
+    }
+    return false;
+}
+
 bool Mixer::removeTrack(std::size_t index) noexcept {
     const std::size_t count = trackCount_.load(std::memory_order_acquire);
     if (index >= count || !tracks_[index]) return false;
@@ -248,9 +277,11 @@ bool Mixer::removeTrack(std::size_t index) noexcept {
 void Mixer::purgeRemovedTracks() {
     const std::size_t count = trackCount_.load(std::memory_order_acquire);
     std::size_t writeIdx = 0;
+    std::array<bool, kMaxTracks> survivor{};
 
     for (std::size_t readIdx = 0; readIdx < count; ++readIdx) {
         auto& entry = tracks_[readIdx];
+        survivor[readIdx] = entry && !entry->isRemoved();
         if (!entry || entry->isRemoved()) {
             entry.reset(); // Frees AudioTrack & MixerTrack memory while stopped
             continue;
@@ -266,6 +297,28 @@ void Mixer::purgeRemovedTracks() {
     }
 
     trackCount_.store(writeIdx, std::memory_order_release);
+
+    // The tracks moved up: what the effects listen to (a track index) moves with them; a removed track is gone.
+    std::array<int, kMaxTracks> newIndex{};
+    newIndex.fill(-1);
+    {
+        std::size_t next = 0;
+        for (std::size_t readIdx = 0; readIdx < count; ++readIdx) {
+            if (survivor[readIdx]) newIndex[readIdx] = static_cast<int>(next++);
+        }
+    }
+    const auto remap = [&](FxChain& chain) {
+        for (std::size_t slot = 0; slot < kMaxFxSlots; ++slot) {
+            AudioEffect* e = chain.at(slot);
+            if (e == nullptr) continue;
+            const int s = e->sidechainSource();
+            if (s >= 0) e->setSidechainSource(static_cast<std::size_t>(s) < kMaxTracks ? newIndex[static_cast<std::size_t>(s)] : -1);
+        }
+    };
+    for (std::size_t i = 0; i < writeIdx; ++i) {
+        if (tracks_[i]) remap(tracks_[i]->fx);
+    }
+    for (auto& bus : returnBuses_) remap(bus.fx);
 }
 
 void Mixer::clearTracks() {
@@ -315,7 +368,62 @@ void Mixer::renderMaster(
         if (mTrack && mTrack->isSolo()) { anySolo = true; break; }
     }
 
+    // Sidechain: a track that an effect listens to is rendered before that effect's track, and its sound
+    // after the fader is kept (taps_). A loop cannot be rendered in any order: its tracks go in track order
+    // and what loops back is silence.
+    static_assert(kMaxSidechainTracks == kMaxTracks);
+    std::array<bool, kMaxTracks> needed{};   // somebody listens to this track
+    std::array<std::array<int, kMaxFxSlots>, kMaxTracks> sources{};
+    std::array<std::size_t, kMaxTracks> sourceCount{};
     for (std::size_t ti = 0; ti < activeTracks; ++ti) {
+        if (!tracks_[ti]) continue;
+        sourceCount[ti] = tracks_[ti]->fx.sidechainSources(sources[ti].data());
+        for (std::size_t k = 0; k < sourceCount[ti]; ++k) {
+            const int s = sources[ti][k];
+            if (s >= 0 && static_cast<std::size_t>(s) < activeTracks) needed[static_cast<std::size_t>(s)] = true;
+        }
+    }
+    for (std::size_t bi = 0; bi < busCount; ++bi) {   // the effects of return buses listen to tracks too
+        std::array<int, kMaxFxSlots> busSources{};
+        const std::size_t n = returnBuses_[bi].fx.sidechainSources(busSources.data());
+        for (std::size_t k = 0; k < n; ++k) {
+            const int s = busSources[k];
+            if (s >= 0 && static_cast<std::size_t>(s) < activeTracks) needed[static_cast<std::size_t>(s)] = true;
+        }
+    }
+    std::array<std::size_t, kMaxTracks> order{};
+    std::array<bool, kMaxTracks> placed{};
+    std::size_t orderCount = 0;
+    while (orderCount < activeTracks) {
+        bool progress = false;
+        for (std::size_t ti = 0; ti < activeTracks; ++ti) {
+            if (placed[ti]) continue;
+            bool ready = true;
+            for (std::size_t k = 0; k < sourceCount[ti]; ++k) {
+                const int s = sources[ti][k];
+                if (s >= 0 && static_cast<std::size_t>(s) < activeTracks && static_cast<std::size_t>(s) != ti &&
+                    !placed[static_cast<std::size_t>(s)]) {
+                    ready = false;
+                    break;
+                }
+            }
+            if (!ready) continue;
+            placed[ti] = true;
+            order[orderCount++] = ti;
+            progress = true;
+        }
+        if (!progress) {   // a loop: the rest in track order
+            for (std::size_t ti = 0; ti < activeTracks; ++ti) {
+                if (!placed[ti]) { placed[ti] = true; order[orderCount++] = ti; }
+            }
+        }
+    }
+    taps_.left.fill(nullptr);
+    taps_.right.fill(nullptr);
+    taps_.frames = framesToRender;
+
+    for (std::size_t orderIdx = 0; orderIdx < activeTracks; ++orderIdx) {
+        const std::size_t ti = order[orderIdx];
         const auto& mTrack = tracks_[ti];
         if (!mTrack) continue;
         if (mTrack->isRemoved()) continue;
@@ -382,7 +490,7 @@ void Mixer::renderMaster(
             );
         }
 
-        mTrack->fx.process(trackL, trackR);
+        mTrack->fx.process(trackL, trackR, &taps_);
 
         for (const auto& send : mTrack->sends) {
             if (!send.enabled.load(std::memory_order_acquire)) continue;
@@ -441,6 +549,13 @@ void Mixer::renderMaster(
             std::span<const float>(scratchLeft_.data(), framesToRender),
             std::span<const float>(scratchRight_.data(), framesToRender)
         );
+
+        if (needed[ti] && sidechainL_[ti].size() >= framesToRender && sidechainR_[ti].size() >= framesToRender) {
+            std::copy_n(scratchLeft_.data(), framesToRender, sidechainL_[ti].data());
+            std::copy_n(scratchRight_.data(), framesToRender, sidechainR_[ti].data());
+            taps_.left[ti] = sidechainL_[ti].data();
+            taps_.right[ti] = sidechainR_[ti].data();
+        }
     }
 
     for (std::size_t bi = 0; bi < busCount; ++bi) {
@@ -473,7 +588,7 @@ void Mixer::renderMaster(
         }
 
         bus.fx.process(std::span<float>(bus.accumLeft.data(), busFrames),
-                       std::span<float>(bus.accumRight.data(), busFrames));
+                       std::span<float>(bus.accumRight.data(), busFrames), &taps_);
 
         const float busGain = bus.getGain();
         if (busGain <= 0.0f) continue;

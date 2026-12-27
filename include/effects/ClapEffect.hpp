@@ -43,6 +43,9 @@ public:
     void prepare(double sampleRate, std::size_t maxBlockFrames) override;
     void reset() noexcept override;
     void process(std::span<float> left, std::span<float> right) noexcept override;
+    [[nodiscard]] bool hasSidechainInput() const noexcept override { return instance_ && instance_->hasSidechainInput(); }
+    void processSidechain(std::span<float> left, std::span<float> right, std::span<const float> scLeft,
+                          std::span<const float> scRight) noexcept override;
 
 private:
     std::string path_;

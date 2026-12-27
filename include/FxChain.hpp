@@ -29,6 +29,15 @@ inline constexpr std::size_t kFxTypeCount = 2;
 // "250 ms", "35%", "Low-pass", "1.2 kHz". Writes at most `size` bytes.
 void formatEffectParam(const EffectParamInfo& info, float value, char* out, std::size_t size) noexcept;
 
+// The sound of each track after its fader, for the effects that listen to another track (sidechain).
+// A null pointer = that track made no sound this block. Filled by the mixer, read by FxChain::process.
+inline constexpr std::size_t kMaxSidechainTracks = 32;   // = kMaxTracks (Mixer.hpp checks)
+struct SidechainTaps {
+    std::array<const float*, kMaxSidechainTracks> left{};
+    std::array<const float*, kMaxSidechainTracks> right{};
+    std::size_t frames{0};
+};
+
 class FxChain {
 public:
     FxChain() = default;
@@ -71,6 +80,11 @@ public:
 
     // Audio thread. No allocation, no lock.
     void process(std::span<float> left, std::span<float> right) noexcept;
+    // Same, and the effects with a sidechain input get the sound of their source track from `taps` (may be null).
+    void process(std::span<float> left, std::span<float> right, const SidechainTaps* taps) noexcept;
+    // Audio thread. Writes the sidechain source (a track index) of every effect that has a sidechain input
+    // into `out` (at most kMaxFxSlots) and returns how many.
+    std::size_t sidechainSources(int* out) const noexcept;
     // Audio thread (or with the audio stopped). Clears every effect's tail (delay lines, filter memory).
     void reset() noexcept;
     // Audio thread. True when at least one effect is in the chain.
@@ -82,7 +96,7 @@ private:
         std::unique_ptr<AudioEffect> owner;        // UI thread only
     };
     std::array<Slot, kMaxFxSlots> slots_{};
-    std::atomic<bool> busy_{false};   // the audio thread is inside process()
+    mutable std::atomic<bool> busy_{false};   // the audio thread is inside process()
     double sampleRate_{48000.0};
     std::size_t maxFrames_{1024};
 };

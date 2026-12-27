@@ -184,6 +184,14 @@ public:
         queuedParamCount_.store(0u, std::memory_order_release);
     }
 
+    // More than one audio input port: the second one is a sidechain.
+    [[nodiscard]] bool hasSidechainInput() const noexcept { return inPorts_ > 1; }
+    // Audio thread. The sidechain sound for the next processStereo() call only (empty = silence).
+    void setSidechain(std::span<const float> left, std::span<const float> right) noexcept {
+        scLeft_ = left;
+        scRight_ = right;
+    }
+
     // Zero-allocation audio-thread processing for stereo buffers with optional MIDI,
     // parameter events, and Transport.
     // Callers should ensure left.size() == right.size() <= maxFrames passed to activate().
@@ -267,7 +275,8 @@ private:
     static constexpr std::size_t kMaxChannels = 8;
     std::uint32_t inPorts_{1}, outPorts_{1};
     std::array<std::uint32_t, kMaxPorts> inPortCh_{{2, 0, 0, 0}}, outPortCh_{{2, 0, 0, 0}};
-    std::vector<float> monoIn_, monoOut_, silence_, sink_;
+    std::vector<float> monoIn_, monoOut_, silence_, sink_, scMono_;
+    std::span<const float> scLeft_, scRight_;   // the sidechain sound of this block (see setSidechain)
     std::array<std::array<float*, kMaxChannels>, kMaxPorts> inPortPtrs_{}, outPortPtrs_{};
     std::array<clap_audio_buffer_t, kMaxPorts> inPortBufs_{}, outPortBufs_{};
     void queryPorts() noexcept;

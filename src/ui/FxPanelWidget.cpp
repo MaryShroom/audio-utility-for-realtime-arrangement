@@ -41,6 +41,10 @@ FxPanelWidget::Geo FxPanelWidget::geo(RectPx c, const InspectorView& v, int sel)
         g.open = RectPx{x, y, std::min(kOpenW, w), kRowH};
         y += kRowPitch + 4.0f;
     }
+    if (fx.hasSidechain) {
+        g.sidechain = RectPx{x, y, std::min(2.0f * kOpenW, w), kRowH};
+        y += kRowPitch + 4.0f;
+    }
     g.params = std::clamp(fx.paramCount, 0, 4);
     if (g.params > 0) {
         const int cols = std::clamp(static_cast<int>((w + kColGap) / (kMinColW + kColGap)), 1, g.params);
@@ -113,6 +117,7 @@ void FxPanelWidget::update(InspectorState& s, const MouseInputState& mouse, Rect
 
     if (at(g.on)) { s.fxBypassReady = true; s.fxSlot = g.slot; return; }
     if (at(g.open)) { s.fxOpenReady = true; s.fxSlot = g.slot; return; }
+    if (at(g.sidechain)) { s.fxSidechainReady = true; s.fxSlot = g.slot; return; }
     if (at(g.prev) || at(g.next)) {   // the previous / next effect of the chain
         const int dir = at(g.next) ? 1 : -1;
         const int n = static_cast<int>(InspectorView::kFxSlots);
@@ -157,6 +162,11 @@ void FxPanelWidget::render(QuadBatch& batch, const InspectorState& s, const Font
             words.text(title, g.name.x, g.name.y + (g.name.h - lineH) * 0.5f, g.name, ink);
             button(g.on, "On", !fx.bypassed, true);
             if (fx.hasGui) button(g.open, fx.guiOpen ? "Close window" : "Open window", fx.guiOpen, true);
+            if (fx.hasSidechain) {
+                char text[64];
+                std::snprintf(text, sizeof text, "Sidechain: %s  (click for the next track)", fx.sidechainName);
+                button(g.sidechain, text, false, true);
+            }
             for (int p = 0; p < g.params; ++p) {
                 const RectPx r = g.param[static_cast<std::size_t>(p)];
                 const InspectorView::FxParam& fp = fx.params[static_cast<std::size_t>(p)];
