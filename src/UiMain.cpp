@@ -222,6 +222,7 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
 
 int main(int argc, char** argv) {
     ClapPluginInstance::setMainThread();   // plugin windows and timers belong to this thread
+    std::uint32_t latencySeen = ClapPluginInstance::latencyGeneration();   // see the pumpAll call in the frame loop
     ClapPluginInstance::setEmbedFactory(&aura::ui::PluginWindow::make);   // a window for plugins that have none of their own
     Metronome metronome;
     metronome.setEnabled(false);
@@ -758,6 +759,10 @@ int main(int argc, char** argv) {
         prevFrameMs = frameStartMs;
         const float dtSec = static_cast<float>(std::clamp(rawDtSec, 0.0, 0.1));
         ClapPluginInstance::pumpAll();   // plugin timers, callbacks and windows being closed
+        if (const std::uint32_t lg = ClapPluginInstance::latencyGeneration(); lg != latencySeen) {
+            latencySeen = lg;
+            mixer.updateAllLatencies();   // a plugin changed its latency: add the chains up again
+        }
 
         aura::ui::MouseInputState mouse = window.mouseState();
 
@@ -1605,6 +1610,8 @@ int main(int argc, char** argv) {
             if (const FxChain* chain = fxChainNow()) {
                 iv.fxAvailable = true;
                 iv.fxCount = static_cast<int>(chain->count());
+                iv.fxChainLatency = chain->latencySamples();
+                iv.fxSampleRate = static_cast<double>(engine.sampleRate());
                 if (iv.fxTarget >= 0) {
                     std::snprintf(iv.fxTargetName, sizeof iv.fxTargetName, "%s", mixer.busName(static_cast<std::size_t>(iv.fxTarget)).c_str());
                 } else {
@@ -1620,6 +1627,7 @@ int main(int argc, char** argv) {
                         fs.hasGui = ce->hasGui();
                         fs.guiOpen = ce->guiOpen();
                     }
+                    fs.latency = e->latencySamples();
                     fs.hasSidechain = e->hasSidechainInput();
                     if (fs.hasSidechain) {
                         const int src = e->sidechainSource();

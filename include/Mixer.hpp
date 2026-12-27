@@ -292,6 +292,9 @@ public:
     // effects (FxChain::latencySamples) plus its hosted plugin, if one is attached. 0 for a bad index.
     [[nodiscard]] std::uint32_t trackLatencySamples(std::size_t index) const;
     [[nodiscard]] std::uint32_t busLatencySamples(std::size_t index) const;
+    // UI / control thread. Asks every effect for its latency again and adds each chain up (a plugin said
+    // its latency changed). The audio thread picks the new numbers up on its next block.
+    void updateAllLatencies();
 
     // Any thread. How late the whole mix comes out because of plugin delay compensation, in samples: every
     // track is held back to the slowest track's chain, every bus to the slowest bus, and the tracks wait for

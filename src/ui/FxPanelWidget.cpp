@@ -159,7 +159,24 @@ void FxPanelWidget::render(QuadBatch& batch, const InspectorState& s, const Font
             button(g.next, ">", false, true);
             char title[64];
             std::snprintf(title, sizeof title, "%s  -  %s", fx.name, v.fxTargetName);
-            words.text(title, g.name.x, g.name.y + (g.name.h - lineH) * 0.5f, g.name, ink);
+            // Latency (only when there is some), right-aligned in the name box; the title gives way to it.
+            float titleW = g.name.w;
+            if (v.fxChainLatency > 0 || fx.latency > 0) {
+                const double ms = 1000.0 / std::max(1.0, v.fxSampleRate);
+                char lat[64];
+                if (v.fxChainLatency != fx.latency) {
+                    std::snprintf(lat, sizeof lat, "Latency %u smp (%.1f ms), chain %u", fx.latency,
+                                  static_cast<double>(fx.latency) * ms, v.fxChainLatency);
+                } else {
+                    std::snprintf(lat, sizeof lat, "Latency %u smp (%.1f ms)", fx.latency, static_cast<double>(fx.latency) * ms);
+                }
+                const float lw = font.measureTextWidth(lat);
+                if (lw < g.name.w * 0.6f) {
+                    words.text(lat, g.name.x + g.name.w - lw, g.name.y + (g.name.h - lineH) * 0.5f, g.name, theme::kSoft);
+                    titleW = g.name.w - lw - 8.0f;
+                }
+            }
+            words.text(fitTextEllipsis(font, title, titleW).c_str(), g.name.x, g.name.y + (g.name.h - lineH) * 0.5f, g.name, ink);
             button(g.on, "On", !fx.bypassed, true);
             if (fx.hasGui) button(g.open, fx.guiOpen ? "Close window" : "Open window", fx.guiOpen, true);
             if (fx.hasSidechain) {

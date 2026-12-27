@@ -121,7 +121,7 @@
     - [x] 2. The latency of each track and bus chain is added up (`FxChain::latencySamples()`, `Mixer::trackLatencySamples` / `busLatencySamples`) whenever the chain changes: add, remove, reorder, clear, copy, project open. A bypassed effect still counts, so toggling it does not shift the timing. Built, not yet tried with a plugin that reports latency; nothing uses the numbers yet
     - [x] 3. Mixer: every track is held back to the slowest track chain (after its effects, before sends and fader), every bus to the slowest bus chain, and the direct track sum waits for the slowest bus, so direct, send and bus paths land together (`Mixer::totalLatencySamples()` = slowest track + slowest bus). Delay lines are sized once (0.75 s at the sample rate, longer is clamped) and the amounts are worked out each block, so nothing is allocated on the audio thread. A muted or silent track forgets its delay line. Only effect chains count, not a hosted plugin attached with `setClapPlugin` (nothing attaches one yet). Built, not yet tried with a real plugin that reports latency; the whole mix now comes out that many samples late (the offline render is not trimmed yet, step 4)
     - [x] 4. A sidechain effect gets its source held back to line up with the sound it works on (the source is tapped after its fader and pan but before its delay compensation; the effect delays it by the latency of the chain before it, minus the source's own; a bus effect counts the slowest track as well). A source that is later than the effect's input cannot be brought forward, so it stays late by the difference. The offline render drops the first `totalLatencySamples()` frames and holds the synth and click back the same amount, so the file starts at song time 0 and keeps its length; the live click is held back too. Built, not yet tried with a real plugin that reports latency
-    - [ ] 5. Handle the plugin's `latency.changed` request (recompute); show the total latency of a chain in the FX tab
+    - [x] 5. The host now offers the CLAP latency extension: when a plugin says `latency.changed` (or asks for a restart), the UI loop re-reads every effect's latency and adds the chains up again (`Mixer::updateAllLatencies`), and the audio thread uses the new numbers from the next block. A plugin is not deactivated and reactivated on `request_restart`, so one that only changes its latency after a restart keeps the old value until the project is reopened. The bottom FX tab shows the picked effect's latency in samples and ms, and the whole chain's when it differs (nothing is shown at 0). Changing the latency while playing may click once (the delay lines restart). Built, not yet tried with a plugin that reports latency
 
 ---
 
@@ -312,7 +312,7 @@
 
 - [x] **Extended CLAP Hosting**
   - [x] Forward MIDI/note events (`clap_event_note`) and `Transport` state (`clap_event_transport`) to CLAP plugins per audio block
-  - [ ] Sync reported CLAP plugin latency with `LatencyCompensator` (`syncClapPluginLatency` exists; the mixer does not call it, see Plugin Delay Compensation above)
+  - [ ] Remove the unused `LatencyCompensator` class (`syncClapPluginLatency`): the mixer now uses `SampleDelayLine` and the chains' own latency, see Plugin Delay Compensation above
   - [x] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
   - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
 - [x] **UI Polish & Additional Widgets**

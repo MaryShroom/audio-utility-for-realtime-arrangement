@@ -114,6 +114,14 @@ std::uint32_t Mixer::busLatencySamples(std::size_t index) const {
     return b.fx.latencySamples() + pluginLatency(b.getClapPlugin());
 }
 
+void Mixer::updateAllLatencies() {
+    for (std::size_t i = 0; i < trackCount(); ++i) {
+        MixerTrack& t = trackAt(i);
+        if (!t.isRemoved()) t.fx.updateLatency();
+    }
+    for (std::size_t i = 0; i < kMaxReturnBuses; ++i) returnBusAt(i).fx.updateLatency();
+}
+
 std::size_t Mixer::compensationCapacity() const noexcept {
     return static_cast<std::size_t>(sampleRate_ * kMaxCompensationSeconds);
 }

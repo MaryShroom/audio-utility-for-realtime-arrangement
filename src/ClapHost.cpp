@@ -49,10 +49,14 @@ const clap_event_header_t* ClapPluginInstance::inEventsGet(
     return &self->blockParamEvents_[ref.index].header;
 }
 
-namespace { std::atomic<std::uint32_t> gFlushGen{0}; }
+namespace {
+std::atomic<std::uint32_t> gFlushGen{0};
+std::atomic<std::uint32_t> gLatencyGen{0};
+}
 
 std::uint32_t ClapPluginInstance::flushGeneration() noexcept { return gFlushGen.load(std::memory_order_relaxed); }
 void ClapPluginInstance::requestIdleFlush() noexcept { gFlushGen.fetch_add(1, std::memory_order_relaxed); }
+std::uint32_t ClapPluginInstance::latencyGeneration() noexcept { return gLatencyGen.load(std::memory_order_relaxed); }
 
 bool ClapPluginInstance::outEventsTryPush(
     const clap_output_events_t* list,
@@ -807,6 +811,8 @@ struct ClapHostBridge {
     static void paramsRescan(const clap_host_t*, clap_param_rescan_flags) noexcept {}
     static void paramsClear(const clap_host_t*, clap_id, clap_param_clear_flags) noexcept {}
     static void paramsRequestFlush(const clap_host_t*) noexcept { ClapPluginInstance::requestIdleFlush(); }
+    // latency: the plugin reports a new value; the UI loop reads it (latency.get) and the mixer re-aligns
+    static void latencyChanged(const clap_host_t*) noexcept { gLatencyGen.fetch_add(1, std::memory_order_relaxed); }
 };
 
 const void* ClapPluginInstance::hostGetExtension(const clap_host_t* /*host*/, const char* id) noexcept {
@@ -819,6 +825,8 @@ const void* ClapPluginInstance::hostGetExtension(const clap_host_t* /*host*/, co
     static const clap_host_log_t logger{ClapHostBridge::log};
     static const clap_host_state_t state{ClapHostBridge::stateMarkDirty};
     static const clap_host_params_t params{ClapHostBridge::paramsRescan, ClapHostBridge::paramsClear, ClapHostBridge::paramsRequestFlush};
+    static const clap_host_latency_t latency{ClapHostBridge::latencyChanged};
+    if (std::strcmp(id, CLAP_EXT_LATENCY) == 0) return &latency;
     if (std::strcmp(id, CLAP_EXT_GUI) == 0) return &gui;
     if (std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0) return &timer;
     if (std::strcmp(id, CLAP_EXT_POSIX_FD_SUPPORT) == 0) return &fd;
@@ -829,7 +837,11 @@ const void* ClapPluginInstance::hostGetExtension(const clap_host_t* /*host*/, co
     return nullptr;
 }
 
-void ClapPluginInstance::hostRequestRestart(const clap_host_t* /*host*/) noexcept {}
+// A plugin asking for a restart usually changed its latency or ports. AURA does not deactivate and
+// reactivate it; it only re-reads the latency (what the plugin reports now is used from the next block).
+void ClapPluginInstance::hostRequestRestart(const clap_host_t* /*host*/) noexcept {
+    gLatencyGen.fetch_add(1, std::memory_order_relaxed);
+}
 void ClapPluginInstance::hostRequestProcess(const clap_host_t* /*host*/) noexcept { requestIdleFlush(); }
 void ClapPluginInstance::hostRequestCallback(const clap_host_t* host) noexcept {
     if (ClapPluginInstance* p = ClapHostBridge::self(host)) p->callbackRequested_.store(true);

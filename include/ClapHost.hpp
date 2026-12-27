@@ -158,6 +158,9 @@ public:
     // block for it even when nothing plays. (Audio thread: compare with the last number seen.)
     [[nodiscard]] static std::uint32_t flushGeneration() noexcept;
     static void requestIdleFlush() noexcept;   // a plugin asked for a flush / for processing
+    // Goes up each time a plugin says its latency changed (latency.changed, or request_restart). The UI
+    // thread compares it with the last number seen and asks the mixer to add the latencies up again.
+    [[nodiscard]] static std::uint32_t latencyGeneration() noexcept;
     // True while some plugin has a window open or a timer running: the UI should wake up often.
     [[nodiscard]] static bool needsFastPump() noexcept;
     // The thread that calls pumpAll (for the plugin's thread check). Call once at start.

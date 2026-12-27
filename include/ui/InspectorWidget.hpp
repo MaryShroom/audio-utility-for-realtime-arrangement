@@ -68,6 +68,7 @@ struct InspectorView {
         bool hasSidechain{false};   // a second audio input: the row gets a button that picks the track it listens to
         char sidechainName[20]{};   // that track's name, or "none"
         char name[16]{};
+        std::uint32_t latency{0};   // samples this effect delays the sound by (a plugin's reported latency)
         int paramCount{0};
         std::array<FxParam, 4> params{};
     };
@@ -77,6 +78,8 @@ struct InspectorView {
     bool fxAvailable{false};   // there is a chain to show (a track is selected, or a bus is the target)
     std::array<FxSlot, kFxSlots> fx{};
     int fxCount{0};
+    std::uint32_t fxChainLatency{0};   // the whole chain's latency in samples (what the mixer compensates)
+    double fxSampleRate{48000.0};      // to show the latency in milliseconds
     // The CLAP effects found on this computer, as "Name  (vendor)" (null: none). Shown by "+ Plugin".
     const std::vector<std::string>* fxPlugins{nullptr};
     // The bottom panel's FX tab is on screen: it holds the sliders, so the FX list here is slim.
