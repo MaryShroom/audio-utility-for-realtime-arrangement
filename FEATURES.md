@@ -37,7 +37,7 @@ Timeline: waveforms, MIDI note previews, snap (off / bar / 1/4 / 1/8 / 1/16), zo
 
 Loop: drag a range, loop on or off, drag the edges. The loop is stored in the project. Loop edits are not undoable, and the wrap has no crossfade.
 
-Piano roll: draw, move, resize, delete, velocity lane, zoom, snap. It edits the pattern of the selected MIDI clip. Notes past the clip end are silent. The roll does not draw the clip end.
+Piano roll: draw, move, resize, delete, velocity lane, zoom, snap. It edits the pattern of the selected MIDI clip. Notes past the clip end are silent: the roll shades the part of the pattern outside the open clip and fades the notes wholly outside it.
 
 Mixer: faders, pan, M/S, master fader, names, meters. Strip fader, pan, and M/S edits undo, including header M/S. Return-bus strips (name, meter, fader, pan, mute) are in the code and not yet tried; their meters fall like the tracks'. The master fader does not undo. There are no send knobs on the strips.
 

@@ -337,5 +337,5 @@
   - [x] Play the edited `MidiClip` live (needs a thread-safe note hand-off to the audio thread, then `MidiClipScheduler` -> `PolySynth`)
   - [x] Clip selection (the piano roll edits one demo clip made in `UiMain`), multi-select, note copy/paste
   - [x] Notes drawn in the piano roll past the end of their clip are silent
-  - [ ] Piano roll: draw a marker at the clip's end (and dim the notes past it) so silent notes are visible
+  - [ ] Piano roll clip end: the roll already shades the part of the pattern outside the open clip and fades notes wholly outside it (the silent ones), since 4718ee1; not yet checked in the app. Maybe add: a solid line and a label at the clip's start / end, and fade a note that is only partly inside
   - [x] Roll edits undo per gesture; an empty roll shows a hint; duplicating a MIDI track copies its notes
