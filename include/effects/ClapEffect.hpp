@@ -24,8 +24,9 @@ public:
     [[nodiscard]] const std::string& pluginName() const noexcept { return name_; }
     [[nodiscard]] bool isMissing() const noexcept { return instance_ == nullptr || !instance_->isValid(); }
     [[nodiscard]] const std::string& loadError() const noexcept { return error_; }
-    [[nodiscard]] std::uint32_t latencySamples() const noexcept {
-        return instance_ ? instance_->getReportedLatencySamples() : 0u;
+    // What the plugin reports through CLAP's latency extension (0 for a missing plugin). Control thread.
+    [[nodiscard]] std::uint32_t latencySamples() const noexcept override {
+        return (instance_ && instance_->isValid()) ? instance_->getReportedLatencySamples() : 0u;
     }
 
     // ---- UI thread ----

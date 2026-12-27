@@ -49,6 +49,11 @@ public:
         process(left, right);
     }
 
+    // How many samples later this effect's output comes out than its input went in (a lookahead limiter, a
+    // linear-phase EQ). 0 for effects that answer at once, such as the built-in ones. Control / UI thread only
+    // (a CLAP plugin may only be asked from there), never the audio thread. Used by plugin delay compensation.
+    [[nodiscard]] virtual std::uint32_t latencySamples() const noexcept { return 0; }
+
     // UI thread: the effect was taken out of its chain (a plugin closes its window here).
     virtual void leftChain() noexcept {}
 

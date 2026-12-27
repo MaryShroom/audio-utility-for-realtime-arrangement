@@ -116,7 +116,12 @@
   - [x] Run the audio graph faster than real time (disconnected from ALSA hardware timing) to render mixes directly to WAV/FLAC
 - [x] **Undo / Redo & Latency Compensation**
   - [x] Implement Command pattern history stack for non-destructive edits
-  - [x] Measure plugin/effect processing latency and align tracks automatically (Plugin Delay Compensation)
+  - [ ] Measure plugin/effect processing latency and align tracks automatically (Plugin Delay Compensation). Only the pieces exist (`LatencyCompensator`, `SampleDelayLine`, the plugin's reported latency); nothing in the mixer uses them yet, so a track with a laggy plugin plays late. Steps below
+    - [x] 1. `AudioEffect::latencySamples()` (0 for the built-in effects, the reported value for a CLAP plugin). Built, not yet tried
+    - [ ] 2. Add up the latency of each track and bus chain (control thread) whenever the chain changes: add, remove, reorder, load, project open. Keep a bypassed plugin's latency, so toggling it does not shift the timing. Store it in an atomic
+    - [ ] 3. Mixer: a `SampleDelayLine` per track (and bus) set to the longest chain latency minus its own; a send adds to the bus path. Zero allocation on the audio thread; delay lines sized when the chain changes
+    - [ ] 4. Delay the sidechain source to line up with the track it ducks; the offline render uses the same delays
+    - [ ] 5. Handle the plugin's `latency.changed` request (recompute); show the total latency of a chain in the FX tab
 
 ---
 
@@ -307,7 +312,7 @@
 
 - [x] **Extended CLAP Hosting**
   - [x] Forward MIDI/note events (`clap_event_note`) and `Transport` state (`clap_event_transport`) to CLAP plugins per audio block
-  - [x] Sync reported CLAP plugin latency with `LatencyCompensator` (`syncClapPluginLatency`)
+  - [ ] Sync reported CLAP plugin latency with `LatencyCompensator` (`syncClapPluginLatency` exists; the mixer does not call it, see Plugin Delay Compensation above)
   - [x] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
   - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
 - [x] **UI Polish & Additional Widgets**
