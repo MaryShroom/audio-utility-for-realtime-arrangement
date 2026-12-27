@@ -32,6 +32,7 @@ public:
         RectPx themeLabel{};
         std::array<RectPx, 3> theme{};   // Paper / Dark / Blueprint
         RectPx menuButton{};   // "Menus: in window / own window"
+        RectPx clickButton{};  // "Click: follows sound / on playhead"
         RectPx note{};
     };
     [[nodiscard]] static Geometry computeGeometry(RectPx button, int viewportW) noexcept;

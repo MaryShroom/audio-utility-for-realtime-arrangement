@@ -312,7 +312,8 @@
 
 - [x] **Extended CLAP Hosting**
   - [x] Forward MIDI/note events (`clap_event_note`) and `Transport` state (`clap_event_transport`) to CLAP plugins per audio block
-  - [ ] Remove the unused `LatencyCompensator` class (`syncClapPluginLatency`): the mixer now uses `SampleDelayLine` and the chains' own latency, see Plugin Delay Compensation above
+  - [x] Removed the unused `LatencyCompensator` class (`syncClapPluginLatency`); `LatencyCompensator.hpp/.cpp` now only hold `SampleDelayLine`, which the mixer, the offline render and the click use. Built, no change in sound expected
+  - [ ] Settings dropdown: "Click: follows the sound / on the playhead" (saved as `click_follows_sound=`, default follows). Follows: the metronome is delayed by `totalLatencySamples()` so it stays with the mix you hear. On the playhead: no delay, the click is early by that much but matches the playhead and grid. Built, not yet tried
   - [x] Forward parameter changes / automation (`clap_event_param_value`) to CLAP plugins per block
   - [x] Wire `ClapPluginInstance` into `Mixer` tracks and return buses
 - [x] **UI Polish & Additional Widgets**

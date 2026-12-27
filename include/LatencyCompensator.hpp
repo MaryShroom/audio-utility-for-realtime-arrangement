@@ -1,12 +1,8 @@
 #pragma once
 
-#include "ClapHost.hpp"
-
-#include <atomic>
 #include <cstddef>
 #include <span>
 #include <vector>
-#include <memory>
 
 class SampleDelayLine {
 public:
@@ -34,52 +30,4 @@ private:
     std::size_t maxDelaySamples_{0};
     std::size_t delaySamples_{0};
     std::size_t writePos_{0};
-};
-
-class LatencyCompensator {
-public:
-    explicit LatencyCompensator(std::size_t numChannels = 0);
-
-    void resize(std::size_t numChannels);
-    void prepareDelayLines(std::size_t maxDelaySamples);
-
-    void setReportedLatency(std::size_t channelIndex, std::size_t latencySamples) noexcept;
-    [[nodiscard]] std::size_t reportedLatency(std::size_t channelIndex) const noexcept;
-
-    void setChannelEnabled(std::size_t channelIndex, bool enabled) noexcept;
-    [[nodiscard]] bool isChannelEnabled(std::size_t channelIndex) const noexcept;
-
-    // Call on control/setup thread when latencies or active channels change
-    void recalculateCompensation() noexcept;
-
-    // Queries plugin.getReportedLatencySamples(), updates channel latency, recalculates
-    // alignment delays, and optionally expands delay lines if needed (control thread).
-    std::size_t syncClapPluginLatency(
-        std::size_t channelIndex,
-        const ClapPluginInstance& plugin,
-        bool autoPrepareDelayLines = true
-    );
-
-    [[nodiscard]] std::size_t maxLatencySamples() const noexcept {
-        return maxLatencySamples_.load(std::memory_order_acquire);
-    }
-    [[nodiscard]] std::size_t compensationDelay(std::size_t channelIndex) const noexcept;
-
-    // Zero-allocation audio-thread alignment for a channel's stereo buffer
-    void compensateChannel(
-        std::size_t channelIndex,
-        std::span<float> left,
-        std::span<float> right
-    ) noexcept;
-
-private:
-    struct ChannelSlot {
-        std::atomic<std::size_t> reportedLatency{0};
-        std::atomic<std::size_t> compensationDelay{0};
-        std::atomic<bool> enabled{true};
-        SampleDelayLine delayLine;
-    };
-
-    std::vector<std::unique_ptr<ChannelSlot>> channels_;
-    std::atomic<std::size_t> maxLatencySamples_{0};
 };

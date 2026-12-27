@@ -136,6 +136,8 @@ struct RtAudioContext {
     float* clickScratch2{nullptr};   // the same size as clickScratch
     SampleDelayLine clickDelay;
     bool clickDelayHot{false};
+    // Setting "Click: follows the sound": the click is delayed like the mix. Off: it plays at song time.
+    std::atomic<bool> clickFollowsSound{true};
 };
 
 static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept {
@@ -204,7 +206,9 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
     }
     if (offset > 0 && ctx->clickScratch2 != nullptr) {
         std::copy_n(ctx->clickScratch, offset, ctx->clickScratch2);
-        ctx->clickDelay.processDelayed(ctx->mixer->totalLatencySamples(), ctx->clickDelayHot,
+        const std::size_t clickWant = ctx->clickFollowsSound.load(std::memory_order_relaxed)
+                                          ? ctx->mixer->totalLatencySamples() : 0;   // 0: straight through
+        ctx->clickDelay.processDelayed(clickWant, ctx->clickDelayHot,
                                        std::span<float>(ctx->clickScratch, offset), std::span<float>(ctx->clickScratch2, offset));
     }
     // Pieces that did not fit (stopped meanwhile, or too many) stay silent.
@@ -337,6 +341,7 @@ int main(int argc, char** argv) {
         .clickScratch2 = clickScratch2.data(),
         .clickDelay = {},
         .clickDelayHot = false,
+        .clickFollowsSound = true,   // set from the settings each frame
     };
     rtAudioCtx.clickDelay.prepare(static_cast<std::size_t>(engine.sampleRate() * 0.75));   // = the mixer's most
     engine.setCallback(&rtAudioCallback, &rtAudioCtx);
@@ -813,6 +818,7 @@ int main(int argc, char** argv) {
                                           std::max(1, window.drawableHeight()), renderer.font())) {
             mouse.leftPressed = mouse.leftDown = mouse.leftDoubleClicked = false;
         }
+        rtAudioCtx.clickFollowsSound.store(settings.clickFollowsSound, std::memory_order_relaxed);
         const aura::ui::MouseInputState rawMouse = mouse;
         const bool settingsWasOpen = settingsState.open;
         if (aura::ui::SettingsDropdown::update(settingsState, rawMouse, transportButtons.settings,

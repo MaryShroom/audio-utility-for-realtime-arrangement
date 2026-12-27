@@ -23,6 +23,7 @@ struct AppSettings {
     int timelineZoom{20}; // timeline zoom, in pixels per beat
     int timelineSnap{4};  // timeline snap: 0 = off, 1 = bar, 2 = 1/4, 3 = 1/8, 4 = 1/16
     bool timelineFollow{false};   // scroll along with the playhead
+    bool clickFollowsSound{true}; // metronome delayed like the mix (plugin delay compensation); off: click on the playhead
     bool menusOwnWindow{false};   // right-click menus open as their own borderless window
     int theme{0};                 // 0 = Paper, 1 = Dark, 2 = Blueprint
     std::vector<std::string> clapFolders;   // extra folders to look for .clap plugins in (clap_path= lines)

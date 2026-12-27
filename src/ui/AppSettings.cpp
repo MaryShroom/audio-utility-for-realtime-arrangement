@@ -66,6 +66,7 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         takeFlag("bottom_collapsed", out.bottomCollapsed);
         takeFlag("timeline_follow", out.timelineFollow);
         takeFlag("menus_own_window", out.menusOwnWindow);
+        takeFlag("click_follows_sound", out.clickFollowsSound);
         for (int i = 0; i < kFloatSlots; ++i) {
             const std::string base = std::string("float_") + kFloatNames[i];
             const std::string k(key);
@@ -102,6 +103,7 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "timeline_snap=" << timelineSnap << '\n'
         << "timeline_follow=" << (timelineFollow ? 1 : 0) << '\n'
         << "menus_own_window=" << (menusOwnWindow ? 1 : 0) << '\n'
+        << "click_follows_sound=" << (clickFollowsSound ? 1 : 0) << '\n'
         << "theme=" << theme << '\n';
     for (const std::string& folder : clapFolders) out << "clap_path=" << folder << '\n';
     for (int i = 0; i < kFloatSlots; ++i) {

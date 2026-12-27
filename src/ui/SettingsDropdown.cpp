@@ -45,6 +45,8 @@ SettingsDropdown::Geometry SettingsDropdown::computeGeometry(RectPx button, int 
     }
     y += kBtnH + 8.0f;
     g.menuButton = RectPx{innerX, y, innerW, kBtnH};
+    y += kBtnH + kBtnGap;
+    g.clickButton = RectPx{innerX, y, innerW, kBtnH};
     y += kBtnH + 6.0f;
     g.note = RectPx{innerX, y, innerW, 14.0f};
     y += 14.0f + 6.0f;
@@ -100,6 +102,10 @@ bool SettingsDropdown::update(SettingsDropdownState& state, const MouseInputStat
     }
     if (pointInRect(g.menuButton, mouse.x, mouse.y)) {
         settings.menusOwnWindow = !settings.menusOwnWindow;
+        changed = true;
+    }
+    if (pointInRect(g.clickButton, mouse.x, mouse.y)) {
+        settings.clickFollowsSound = !settings.clickFollowsSound;
         changed = true;
     }
     return changed;
@@ -160,6 +166,14 @@ void SettingsDropdown::render(QuadBatch& batch, const AppSettings& settings, con
         paint.fill(g.menuButton, screen, hot ? theme::kGrid : theme::kPaper);
         paint.outline(g.menuButton, screen, theme::kInk);
         text.centred(own ? "Menus: own window" : "Menus: in window", g.menuButton, screen, theme::kInk);
+    }
+
+    {
+        const bool hot = pointInRect(g.clickButton, mouse.x, mouse.y);
+        paint.fill(g.clickButton, screen, hot ? theme::kGrid : theme::kPaper);
+        paint.outline(g.clickButton, screen, theme::kInk);
+        text.centred(settings.clickFollowsSound ? "Click: follows the sound" : "Click: on the playhead",
+                     g.clickButton, screen, theme::kInk);
     }
 
     small.text("VSync caps FPS at the screen refresh rate.", g.note.x, g.note.y, screen, theme::kShade);

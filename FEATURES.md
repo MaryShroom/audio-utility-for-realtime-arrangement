@@ -51,7 +51,7 @@ The inspector is four tabs: TRACK, SENDS, CLIP, FX. TRACK: name, colour, volume,
 
 Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), and Open (`Ctrl+O`) are implemented. The title shows `*` when dirty, and the first close only warns. Not built: recent files, reopen last project, skip a missing WAV instead of refusing the file.
 
-Toasts report save, open, drop, and errors. Themes are Paper, Dark, and Blueprint, saved in `settings.conf`.
+Toasts report save, open, drop, and errors. Themes are Paper, Dark, and Blueprint, saved in `settings.conf`. The settings box also picks whether the metronome click follows the sound (delayed with the mix for plugin latency, default) or plays at song time on the playhead.
 
 ## Extra windows
 
