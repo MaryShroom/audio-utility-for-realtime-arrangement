@@ -839,7 +839,10 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                         words.centred(txt, row.level, body, sd.enabled ? theme::kInk : theme::kSoft);
                     }
                     button(g.addSend, "+ Send", false, mode.addSendOk);
-                    button(g.addBus, "+ Bus", false, mode.addBusOk);
+                    char busBtn[32];   // "+ Bus 5/16": how many buses there are, and the most there can be
+                    std::snprintf(busBtn, sizeof busBtn, "+ Bus %d/%d", v.buses, kBuses);
+                    if (font.measureTextWidth(busBtn) > g.addBus.w - 8.0f) std::snprintf(busBtn, sizeof busBtn, "+ Bus %d", v.buses);   // narrow panel: just the count
+                    button(g.addBus, fitTextEllipsis(font, busBtn, g.addBus.w - 8.0f).c_str(), false, mode.addBusOk);
                 }
             }
 

@@ -722,6 +722,14 @@ void BrowserWidget::render(QuadBatch& batch, const BrowserState& s, const FontAt
                     words.text(fitTextEllipsis(font, pr.name.c_str(), rows.w - 12.0f - vw).c_str(), rows.x + 6.0f, ty, rows, theme::kInk);
                     if (vw > 0.0f) words.text(pr.vendor.c_str(), rows.x + rows.w - vw, ty, rows, theme::kSoft);
                 }
+                // Scroll bar (wheel only), under the Rescan row like the rows themselves
+                const float maxS = maxScroll(s, body);
+                if (maxS > 0.0f && rows.h > 0.0f) {
+                    const float total = static_cast<float>(s.plugins.size()) * kRowH;
+                    const float len = std::max(14.0f, rows.h * rows.h / total);
+                    const float top = rows.y + (rows.h - len) * (s.scrollY / maxS);
+                    paint.fill(RectPx{rows.x + rows.w - kScrollbarW, top, kScrollbarW - 1.0f, len}, rows, theme::kSoft);
+                }
                 return;
             }
             if (s.tab != BrowserState::Tab::Files) return;
