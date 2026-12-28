@@ -1,0 +1,175 @@
+#include "AutomationTarget.hpp"
+
+#include "AudioClip.hpp"
+#include "Mixer.hpp"
+#include "effects/AudioEffect.hpp"
+
+#include <charconv>
+#include <cstring>
+
+namespace {
+
+// The track fader goes up to +12 dB, like a clip's gain.
+constexpr float kGainMax = AudioClip::kMaxGain;
+
+// Reads a whole non-negative number; false when there is anything else in the text.
+bool parseUnsigned(std::string_view s, unsigned long long& out) {
+    if (s.empty() || s.size() > 10) return false;
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+    return ec == std::errc{} && ptr == s.data() + s.size();
+}
+
+AutomationTarget unknown(std::string_view text) {
+    AutomationTarget t;
+    t.kind = AutomationTarget::Kind::Unknown;
+    t.raw = std::string(text);
+    return t;
+}
+
+}  // namespace
+
+AutomationTarget AutomationTarget::simple(Kind kind) {
+    AutomationTarget t;
+    t.kind = kind;
+    return t;
+}
+
+AutomationTarget AutomationTarget::sendLevel(int slot) {
+    AutomationTarget t;
+    t.kind = Kind::SendLevel;
+    t.index = slot;
+    return t;
+}
+
+AutomationTarget AutomationTarget::fxParam(int slot, std::string type, std::string name) {
+    AutomationTarget t;
+    t.kind = Kind::EffectParam;
+    t.index = slot;
+    t.effectType = std::move(type);
+    t.paramName = std::move(name);
+    return t;
+}
+
+AutomationTarget AutomationTarget::withFxSlot(int slot) const {
+    AutomationTarget t = *this;
+    if (kind == Kind::EffectParam || kind == Kind::ClapParam) t.index = slot;
+    return t;
+}
+
+AutomationTarget AutomationTarget::parse(std::string_view text) {
+    // "track.gain" / "bus.gain": the same three knobs on either owner.
+    for (const std::string_view owner : {std::string_view("track."), std::string_view("bus.")}) {
+        if (text.substr(0, owner.size()) == owner) {
+            const std::string_view rest = text.substr(owner.size());
+            if (rest == "gain") return simple(Kind::Gain);
+            if (rest == "pan") return simple(Kind::Pan);
+            if (rest == "mute") return simple(Kind::Mute);
+            return unknown(text);
+        }
+    }
+
+    if (text.substr(0, 5) == "send.") {   // send.<n>.level
+        const std::string_view rest = text.substr(5);
+        const std::size_t dot = rest.find('.');
+        unsigned long long n = 0;
+        if (dot == std::string_view::npos || rest.substr(dot) != ".level" || !parseUnsigned(rest.substr(0, dot), n) || n > 1000) {
+            return unknown(text);
+        }
+        return sendLevel(static_cast<int>(n));
+    }
+
+    if (text.substr(0, 3) == "fx.") {   // fx.<slot>.<type>.<name>
+        const std::string_view rest = text.substr(3);
+        const std::size_t d1 = rest.find('.');
+        if (d1 == std::string_view::npos) return unknown(text);
+        const std::size_t d2 = rest.find('.', d1 + 1);
+        if (d2 == std::string_view::npos) return unknown(text);
+        unsigned long long slot = 0;
+        if (!parseUnsigned(rest.substr(0, d1), slot) || slot > 1000) return unknown(text);
+        const std::string_view type = rest.substr(d1 + 1, d2 - d1 - 1);
+        const std::string_view name = rest.substr(d2 + 1);   // may contain dots or spaces
+        if (type.empty() || name.empty()) return unknown(text);
+
+        if (type == "clap") {   // fx.<slot>.clap.#<param id>
+            unsigned long long id = 0;
+            if (name.front() != '#' || !parseUnsigned(name.substr(1), id) || id > 0xFFFFFFFFull) return unknown(text);
+            AutomationTarget t;
+            t.kind = Kind::ClapParam;
+            t.index = static_cast<int>(slot);
+            t.effectType = "clap";
+            t.clapParamId = static_cast<std::uint32_t>(id);
+            return t;
+        }
+        return fxParam(static_cast<int>(slot), std::string(type), std::string(name));
+    }
+    return unknown(text);
+}
+
+std::string AutomationTarget::toString() const {
+    switch (kind) {
+        case Kind::Gain: return "track.gain";
+        case Kind::Pan: return "track.pan";
+        case Kind::Mute: return "track.mute";
+        case Kind::SendLevel: return "send." + std::to_string(index) + ".level";
+        case Kind::EffectParam: return "fx." + std::to_string(index) + "." + effectType + "." + paramName;
+        case Kind::ClapParam: return "fx." + std::to_string(index) + ".clap.#" + std::to_string(clapParamId);
+        case Kind::Unknown: break;
+    }
+    return raw;
+}
+
+namespace {
+
+AutomationTargetInfo describeCommon(const AutomationTarget& t, const FxChain& fx, bool isBus,
+                                    const SendSlot* sends, std::size_t sendCount) {
+    using Kind = AutomationTarget::Kind;
+    AutomationTargetInfo info;
+    switch (t.kind) {
+        case Kind::Gain:
+            info = {true, false, 0.0f, kGainMax, 1.0f, "Gain"};
+            return info;
+        case Kind::Pan:
+            info = {true, false, -1.0f, 1.0f, 0.0f, "Pan"};
+            return info;
+        case Kind::Mute:
+            info = {true, true, 0.0f, 1.0f, 0.0f, "Mute"};
+            return info;
+        case Kind::SendLevel:
+            (void)sends;
+            if (isBus || t.index < 0 || static_cast<std::size_t>(t.index) >= sendCount) return info;
+            info = {true, false, 0.0f, 1.0f, 0.0f, "Send " + std::to_string(t.index + 1) + " level"};
+            return info;
+        case Kind::EffectParam: {
+            if (t.index < 0 || static_cast<std::size_t>(t.index) >= kMaxFxSlots) return info;
+            const AudioEffect* e = fx.at(static_cast<std::size_t>(t.index));
+            if (e == nullptr || t.effectType != e->typeKey()) return info;   // another effect sits there now
+            for (std::size_t i = 0; i < e->paramCount(); ++i) {
+                const EffectParamInfo p = e->paramInfo(i);
+                if (t.paramName == p.name) {
+                    info.valid = true;
+                    info.toggle = p.kind == EffectParamInfo::Kind::Choice;
+                    info.minValue = p.minValue;
+                    info.maxValue = p.maxValue;
+                    info.defaultValue = p.defaultValue;
+                    info.label = std::string(e->typeName()) + ": " + p.name;
+                    return info;
+                }
+            }
+            return info;
+        }
+        case Kind::ClapParam:    // AURA does not list a plugin's parameters yet: kept, does nothing
+        case Kind::Unknown:
+            return info;
+    }
+    return info;
+}
+
+}  // namespace
+
+AutomationTargetInfo describeTarget(const AutomationTarget& target, const MixerTrack& track) {
+    return describeCommon(target, track.fx, false, track.sends.data(), track.sends.size());
+}
+
+AutomationTargetInfo describeTarget(const AutomationTarget& target, const ReturnBus& bus) {
+    return describeCommon(target, bus.fx, true, nullptr, 0);
+}

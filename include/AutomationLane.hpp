@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AutomationTarget.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cmath>
@@ -23,6 +25,9 @@ public:
 
     void setTargetParam(std::string param) { targetParam_ = std::move(param); }
     [[nodiscard]] const std::string& targetParam() const noexcept { return targetParam_; }
+    // The same text as a parsed id (see AutomationTarget). Not for the audio thread: it builds strings.
+    void setTarget(const AutomationTarget& target) { targetParam_ = target.toString(); }
+    [[nodiscard]] AutomationTarget target() const { return AutomationTarget::parse(targetParam_); }
 
     void setDefaultValue(float value) noexcept { defaultValue_ = value; }
     [[nodiscard]] float defaultValue() const noexcept { return defaultValue_; }
