@@ -13,6 +13,13 @@
 #include <utility>
 #include <vector>
 
+// How an armed lane records the hand moves of its knob while playing (not saved).
+enum class AutomationRecordMode : std::uint8_t {
+    Off,
+    Latch,   // from the first move until playback stops
+    Touch    // only while the mouse button is held; on release the lane takes the knob back
+};
+
 // A breakpoint. `beat` is the position in quarter-note beats from the song start (not frames), so a
 // tempo change or another sample rate keeps the curve with the music.
 // How the value moves from a point to the next one (the shape belongs to the point it starts at; the last
@@ -56,8 +63,9 @@ public:
     // recorder uses it to find the lane again after the lanes were published anew.
     [[nodiscard]] std::uint32_t id() const noexcept { return id_; }
     // Record-armed: while playing, a hand move of this lane's knob is recorded into the lane. Not saved.
-    void setArmed(bool armed) noexcept { armed_ = armed; }
-    [[nodiscard]] bool armed() const noexcept { return armed_; }
+    void setRecordMode(AutomationRecordMode mode) noexcept { mode_ = mode; }
+    [[nodiscard]] AutomationRecordMode recordMode() const noexcept { return mode_; }
+    [[nodiscard]] bool armed() const noexcept { return mode_ != AutomationRecordMode::Off; }
 
     void setTargetParam(std::string param) { targetParam_ = std::move(param); }
     [[nodiscard]] const std::string& targetParam() const noexcept { return targetParam_; }
@@ -196,7 +204,7 @@ private:
     }
 
     std::uint32_t id_{0};
-    bool armed_{false};
+    AutomationRecordMode mode_{AutomationRecordMode::Off};
     std::string targetParam_;
     float defaultValue_{1.0f};
     std::vector<AutomationPoint> points_;

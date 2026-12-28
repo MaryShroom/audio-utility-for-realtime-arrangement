@@ -11,7 +11,7 @@
 struct AutomationTakeSample {
     std::uint32_t laneId{0};    // AutomationLane::id()
     std::uint16_t owner{0};     // a track's index, or kBusFlag | a return bus's index
-    float value{0.0f};
+    float value{0.0f};          // NaN = the take of this lane ends here (touch mode: the hand let go)
     double beat{0.0};
 
     static constexpr std::uint16_t kBusFlag = 0x8000;

@@ -517,7 +517,8 @@ RectPx autoPickPanel(const TimelineState& s, RectPx bounds, int visible) noexcep
 // One lane: guide lines at 0 / 25 / 50 / 75 / 100 %, the curve with a soft fill under it, a square on every
 // point. `view` is the part of the screen the lanes may draw in; `originX` is where beat 0 is.
 void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const AutomationTargetInfo& info,
-                        RectPx row, const RectPx& view, float originX, float beatPx, ColorRgb tint, int hotPoint) noexcept {
+                        RectPx row, const RectPx& view, float originX, float beatPx, ColorRgb tint, int hotPoint,
+                        const std::vector<std::vector<AutomationRecorder::Sample>>* takes) noexcept {
     paint.fill(row, view, theme::kPaper);
     const RectPx plot = autoPlot(row);
     for (int k = 0; k <= 4; ++k) {   // 100, 75, 50, 25, 0 %
@@ -541,6 +542,31 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
             const float top = std::min(y, prevY);
             paint.fill(RectPx{px, top, 1.0f, std::fabs(y - prevY) + 2.0f}, view, theme::kInk);   // the line, 2 px thick
             prevY = y;
+        }
+        // What is being recorded right now (not in the lane yet): one 2 px line per take, in the "loud" colour.
+        // Several reports in one pixel column become one vertical bar from the lowest to the highest.
+        if (takes != nullptr) {
+            for (const auto& take : *takes) {
+                bool open = false;
+                float col = 0.0f, lo = 0.0f, hi = 0.0f, lastY = 0.0f;
+                const auto flush = [&] { paint.fill(RectPx{col, lo, 1.0f, hi - lo + 2.0f}, view, theme::kLoud); };
+                for (const auto& [beat, value] : take) {
+                    const float px = std::floor(originX + static_cast<float>(beat) * beatPx);
+                    const float y = yOf(value);
+                    if (open && px == col) {
+                        lo = std::min(lo, y);
+                        hi = std::max(hi, y);
+                    } else {
+                        if (open) flush();
+                        col = px;
+                        lo = std::min(y, open ? lastY : y);   // joined to the column before it
+                        hi = std::max(y, open ? lastY : y);
+                        open = true;
+                    }
+                    lastY = y;
+                }
+                if (open) flush();
+            }
         }
         int pointNo = -1;
         for (const AutomationPoint& pt : lane.points()) {
@@ -1068,9 +1094,12 @@ void TimelineWidget::update(
                     bool hit = false;
                     for (std::size_t j = 0; j < nl && !hit; ++j) {
                         if (pointInRect(autoArmRect(g.heads.x, aTop + static_cast<float>(j) * kAutoRowH), m.x, m.y)) {
-                            // Arm / disarm for recording. A view-like switch (not saved, no undo step).
+                            // Off -> R (latch) -> T (touch) -> off. A view-like switch (not saved, no undo step).
                             std::vector<AutomationLane> lanes = tr.automation.lanesCopy();
-                            lanes[j].setArmed(!lanes[j].armed());
+                            const AutomationRecordMode mode = lanes[j].recordMode();
+                            lanes[j].setRecordMode(mode == AutomationRecordMode::Off ? AutomationRecordMode::Latch
+                                                   : mode == AutomationRecordMode::Latch ? AutomationRecordMode::Touch
+                                                                                         : AutomationRecordMode::Off);
                             tr.automation.publish(std::move(lanes));
                             hit = true;
                             break;
@@ -2145,7 +2174,9 @@ void TimelineWidget::render(
                         } else if (state.autoHoverTrack == ti && state.autoHoverLane == tj) {
                             hot = state.autoHoverPoint;
                         }
-                        drawAutomationLane(paint, lanes[j].lane, describeTarget(lanes[j].target, tr), row, view, originX, beatPx, tint, hot);
+                        const auto* takes = state.recorder != nullptr
+                            ? state.recorder->takesFor(static_cast<std::uint16_t>(ti), lanes[j].lane.id()) : nullptr;
+                        drawAutomationLane(paint, lanes[j].lane, describeTarget(lanes[j].target, tr), row, view, originX, beatPx, tint, hot, takes);
                     }
                 }
 
@@ -2365,12 +2396,13 @@ void TimelineWidget::render(
                         smallWords.text(lo, textX, rowTop + kAutoRowH - 18.0f, g.heads, theme::kSoft);
                     }
                     drawHeaderButton(paint, smallWords, autoRemoveRect(g.heads.x, rowTop), g.heads, "x", false);
-                    {   // "R": armed lanes record the knob's moves while playing
+                    {   // "R" / "T": armed lanes record the knob's moves while playing
                         const RectPx ar = autoArmRect(g.heads.x, rowTop);
                         const bool armed = lanes[j].lane.armed();
                         paint.fill(ar, g.heads, armed ? theme::kLoud : theme::kPaper);
                         paint.outline(ar, g.heads, theme::kInk);
-                        smallWords.centred("R", ar, g.heads, armed ? theme::kPaper : theme::kInk);
+                        smallWords.centred(lanes[j].lane.recordMode() == AutomationRecordMode::Touch ? "T" : "R", ar, g.heads,
+                                           armed ? theme::kPaper : theme::kInk);
                     }
                     fillHairlineH(paint, g.heads.x, rowTop + kAutoRowH - 1.0f, kHeadW, g.heads, theme::kSoft);
                 }

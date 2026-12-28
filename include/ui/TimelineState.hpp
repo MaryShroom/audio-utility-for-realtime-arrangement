@@ -2,6 +2,7 @@
 
 #include "AudioClip.hpp"
 #include "AutomationLane.hpp"
+#include "AutomationRecorder.hpp"
 #include "MidiClip.hpp"
 
 #include <cstddef>
@@ -41,6 +42,9 @@ namespace aura::ui {
         float autoPressY{0.0f};
         std::vector<AutomationLane> autoBefore;
         std::vector<AutomationLane> autoWork;
+        // What is being recorded into armed lanes right now (drawn on the lanes); null = nothing. Set once by UiMain.
+        const AutomationRecorder* recorder{nullptr};
+
         // The "+ lane" list: which track it adds a lane to (-1 = closed), where it hangs from, the first row showing
         // and the row under the mouse.
         int autoPickTrack{-1};

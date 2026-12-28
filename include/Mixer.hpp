@@ -244,6 +244,8 @@ public:
     void restartAutomation() noexcept;
     // UI thread. What the audio thread recorded from armed lanes' knobs (see AutomationRecorder).
     [[nodiscard]] AutomationTakeRing& automationTakes() noexcept { return takeRing_; }
+    // UI thread, every frame: is the mouse button held? A lane in Touch mode records only while it is.
+    void setHandDown(bool down) noexcept { handDown_.store(down, std::memory_order_relaxed); }
     // Audio thread. True when any track or return bus has an effect (so a tail may be ringing).
     [[nodiscard]] bool hasEffects() const noexcept;
     // UI thread, once a frame. Lets the level bars of the tracks and the return buses fall.
@@ -385,6 +387,7 @@ private:
                          const CompensationPlan& plan) noexcept;
 
     AutomationTakeRing takeRing_;
+    std::atomic<bool> handDown_{false};
     std::array<std::unique_ptr<MixerTrack>, kMaxTracks> tracks_{};
     std::atomic<std::size_t> trackCount_{0};
     std::vector<float> scratchLeft_;

@@ -189,8 +189,16 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
     };
     // A knob of an armed lane that the hand has: hands its value to the UI thread, at the song position the lane
     // would have been read at (the same shift as `valueAt`).
-    const auto record = [&](std::uint16_t owner, const AutomationRig::Entry& e, float value, std::uint32_t delay) noexcept {
+    // In Touch mode, once the mouse button is up the lane takes the knob back (and nothing more is recorded).
+    const bool hand = handDown_.load(std::memory_order_relaxed);
+    const auto record = [&](std::uint16_t owner, const AutomationRig::Entry& e, State& st, float value, std::uint32_t delay) noexcept {
         if (!e.lane.armed() || !std::isfinite(value)) return;
+        if (e.lane.recordMode() == AutomationRecordMode::Touch && !hand) {
+            st = State{};
+            // Tells the recorder the take is over (a NaN value), so a later touch does not join onto it.
+            takeRing_.push(AutomationTakeSample{e.lane.id(), owner, std::nanf(""), 0.0});
+            return;
+        }
         const std::size_t frame = startFrame > delay ? startFrame - delay : 0;
         takeRing_.push(AutomationTakeSample{e.lane.id(), owner, value, static_cast<double>(frame) / framesPerBeat});
     };
@@ -205,15 +213,15 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
             switch (e.target.kind) {
                 case Kind::Gain:
                     if (drive(st, t->getGain(), [&] { t->setGain(std::clamp(valueAt(e.lane, plan.slowestTrack), 0.0f, gainMax)); return t->getGain(); }))
-                        record(owner, e, t->getGain(), plan.slowestTrack);
+                        record(owner, e, st, t->getGain(), plan.slowestTrack);
                     break;
                 case Kind::Pan:
                     if (drive(st, t->getPan(), [&] { t->setPan(valueAt(e.lane, plan.slowestTrack)); return t->getPan(); }))
-                        record(owner, e, t->getPan(), plan.slowestTrack);
+                        record(owner, e, st, t->getPan(), plan.slowestTrack);
                     break;
                 case Kind::Mute:
                     if (drive(st, t->isMuted() ? 1.0f : 0.0f, [&] { t->setMute(valueAt(e.lane, 0) >= 0.5f); return t->isMuted() ? 1.0f : 0.0f; }))
-                        record(owner, e, t->isMuted() ? 1.0f : 0.0f, 0);
+                        record(owner, e, st, t->isMuted() ? 1.0f : 0.0f, 0);
                     break;
                 case Kind::SendLevel:
                     if (e.target.index >= 0 && static_cast<std::size_t>(e.target.index) < kMaxSendsPerTrack) {
@@ -222,7 +230,7 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
                                 level.store(std::clamp(valueAt(e.lane, plan.slowestTrack), 0.0f, 1.0f), std::memory_order_release);
                                 return level.load(std::memory_order_acquire);
                             }))
-                            record(owner, e, level.load(std::memory_order_acquire), plan.slowestTrack);
+                            record(owner, e, st, level.load(std::memory_order_acquire), plan.slowestTrack);
                     }
                     break;
                 case Kind::EffectParam:
@@ -236,7 +244,7 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
                                                     valueAt(e.lane, t->fx.latencyBeforeSlot(slot)), &applied);
                                 return applied;
                             }))
-                            record(owner, e, now, t->fx.latencyBeforeSlot(slot));
+                            record(owner, e, st, now, t->fx.latencyBeforeSlot(slot));
                     }
                     break;
                 case Kind::ClapParam:   // AURA does not list a plugin's parameters yet
@@ -253,15 +261,15 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
             switch (e.target.kind) {
                 case Kind::Gain:
                     if (drive(st, bus.getGain(), [&] { bus.setGain(std::clamp(valueAt(e.lane, plan.total), 0.0f, gainMax)); return bus.getGain(); }))
-                        record(owner, e, bus.getGain(), plan.total);
+                        record(owner, e, st, bus.getGain(), plan.total);
                     break;
                 case Kind::Pan:
                     if (drive(st, bus.getPan(), [&] { bus.setPan(valueAt(e.lane, plan.total)); return bus.getPan(); }))
-                        record(owner, e, bus.getPan(), plan.total);
+                        record(owner, e, st, bus.getPan(), plan.total);
                     break;
                 case Kind::Mute:
                     if (drive(st, bus.isMuted() ? 1.0f : 0.0f, [&] { bus.setMute(valueAt(e.lane, plan.slowestTrack) >= 0.5f); return bus.isMuted() ? 1.0f : 0.0f; }))
-                        record(owner, e, bus.isMuted() ? 1.0f : 0.0f, plan.slowestTrack);
+                        record(owner, e, st, bus.isMuted() ? 1.0f : 0.0f, plan.slowestTrack);
                     break;
                 case Kind::EffectParam:
                     if (e.target.index >= 0) {
@@ -274,7 +282,7 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
                                                      valueAt(e.lane, plan.slowestTrack + bus.fx.latencyBeforeSlot(slot)), &applied);
                                 return applied;
                             }))
-                            record(owner, e, now, plan.slowestTrack + bus.fx.latencyBeforeSlot(slot));
+                            record(owner, e, st, now, plan.slowestTrack + bus.fx.latencyBeforeSlot(slot));
                     }
                     break;
                 case Kind::SendLevel:   // buses have no sends

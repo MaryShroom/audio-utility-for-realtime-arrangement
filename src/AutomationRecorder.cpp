@@ -18,16 +18,22 @@ void AutomationRecorder::drain(Mixer& mixer) {
     AutomationTakeRing& ring = mixer.automationTakes();
     AutomationTakeSample s;
     while (ring.pop(s)) {
-        if (!std::isfinite(s.beat) || !std::isfinite(s.value)) continue;
+        if (!std::isfinite(s.beat)) continue;
         LaneTakes* lt = nullptr;
         for (LaneTakes& l : lanes_) {
             if (l.laneId == s.laneId && l.owner == s.owner) { lt = &l; break; }
         }
+        if (std::isnan(s.value)) {   // the take ends
+            if (lt != nullptr) lt->open = false;
+            continue;
+        }
+        if (!std::isfinite(s.value)) continue;
         if (lt == nullptr) {
-            lanes_.push_back(LaneTakes{s.owner, s.laneId, {}});
+            lanes_.push_back(LaneTakes{s.owner, s.laneId, false, {}});
             lt = &lanes_.back();
         }
-        bool startNew = lt->takes.empty();
+        bool startNew = lt->takes.empty() || !lt->open;
+        lt->open = true;
         if (!startNew && !lt->takes.back().empty()) {
             const double last = lt->takes.back().back().first;
             startNew = s.beat < last - kBackBeats || s.beat > last + kSeekBeats;

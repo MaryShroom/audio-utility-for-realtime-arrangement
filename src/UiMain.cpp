@@ -445,6 +445,7 @@ int main(int argc, char** argv) {
     UndoStack undoStack;
     AutomationRecorder autoRecorder;   // knob moves recorded into armed automation lanes while playing
     bool recWasPlaying = false;
+    timelineState.recorder = &autoRecorder;
 
     // Piano roll undo: the notes as of the last finished edit (selection flags stripped).
     const auto notesWithoutSelection = [](const std::vector<MidiNote>& src) {
@@ -781,6 +782,7 @@ int main(int argc, char** argv) {
         }
 
         aura::ui::MouseInputState mouse = window.mouseState();
+        mixer.setHandDown(mouse.leftDown);   // (for automation lanes recording in Touch mode)
 
         // Detect any fresh mouse motion, click/release, or wheel input
         const bool hadMouseDelta =
