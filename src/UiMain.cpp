@@ -8,6 +8,7 @@
 #include "MidiTrack.hpp"
 #include "Metronome.hpp"
 #include "UndoStack.hpp"
+#include "AutomationRecorder.hpp"
 #include "ClipCommands.hpp"
 #include "ClapScanner.hpp"
 #include "effects/ClapEffect.hpp"
@@ -442,6 +443,8 @@ int main(int argc, char** argv) {
         &extraWindows);
     aura::ui::TimelineState timelineState;
     UndoStack undoStack;
+    AutomationRecorder autoRecorder;   // knob moves recorded into armed automation lanes while playing
+    bool recWasPlaying = false;
 
     // Piano roll undo: the notes as of the last finished edit (selection flags stripped).
     const auto notesWithoutSelection = [](const std::vector<MidiNote>& src) {
@@ -768,6 +771,13 @@ int main(int argc, char** argv) {
         if (const std::uint32_t lg = ClapPluginInstance::latencyGeneration(); lg != latencySeen) {
             latencySeen = lg;
             mixer.updateAllLatencies();   // a plugin changed its latency: add the chains up again
+        }
+        // Knob moves recorded into armed lanes: collect them while playing, put them into the lanes when playback stops.
+        autoRecorder.drain(mixer);
+        {
+            const bool playingNow = transport.isPlaying();
+            if (recWasPlaying && !playingNow && autoRecorder.hasTakes()) (void)autoRecorder.finish(mixer, undoStack);
+            recWasPlaying = playingNow;
         }
 
         aura::ui::MouseInputState mouse = window.mouseState();

@@ -179,36 +179,50 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
     // Moves one knob. `current` is the knob's value now; `write` sets the new value and returns what the knob
     // has afterwards (it may clamp). Touch detection: if the knob is not what the lane wrote last time,
     // somebody moved it by hand, and the lane leaves it alone until playback starts again.
+    // True when the knob is in the hand's care (this block or earlier): then `current` is what the hand set.
     const auto drive = [](State& st, float current, auto&& write) noexcept {
-        if (st.overridden) return;
-        if (st.written && current != st.last) { st.overridden = true; return; }
+        if (st.overridden) return true;
+        if (st.written && current != st.last) { st.overridden = true; return true; }
         st.last = write();
         st.written = true;
+        return false;
+    };
+    // A knob of an armed lane that the hand has: hands its value to the UI thread, at the song position the lane
+    // would have been read at (the same shift as `valueAt`).
+    const auto record = [&](std::uint16_t owner, const AutomationRig::Entry& e, float value, std::uint32_t delay) noexcept {
+        if (!e.lane.armed() || !std::isfinite(value)) return;
+        const std::size_t frame = startFrame > delay ? startFrame - delay : 0;
+        takeRing_.push(AutomationTakeSample{e.lane.id(), owner, value, static_cast<double>(frame) / framesPerBeat});
     };
 
     for (std::size_t ti = 0; ti < trackCount && ti < kMaxTracks; ++ti) {
         MixerTrack* t = tracks_[ti].get();
         if (t == nullptr || t->isRemoved()) continue;
+        const auto owner = static_cast<std::uint16_t>(ti);
         // The fader, the pan and the sends come after the track's effects and its hold-back: the sound is
         // plan.slowestTrack late there. Mute works on the track's input.
         t->automation.forEach([&](const AutomationRig::Entry& e, State& st) noexcept {
             switch (e.target.kind) {
                 case Kind::Gain:
-                    drive(st, t->getGain(), [&] { t->setGain(std::clamp(valueAt(e.lane, plan.slowestTrack), 0.0f, gainMax)); return t->getGain(); });
+                    if (drive(st, t->getGain(), [&] { t->setGain(std::clamp(valueAt(e.lane, plan.slowestTrack), 0.0f, gainMax)); return t->getGain(); }))
+                        record(owner, e, t->getGain(), plan.slowestTrack);
                     break;
                 case Kind::Pan:
-                    drive(st, t->getPan(), [&] { t->setPan(valueAt(e.lane, plan.slowestTrack)); return t->getPan(); });
+                    if (drive(st, t->getPan(), [&] { t->setPan(valueAt(e.lane, plan.slowestTrack)); return t->getPan(); }))
+                        record(owner, e, t->getPan(), plan.slowestTrack);
                     break;
                 case Kind::Mute:
-                    drive(st, t->isMuted() ? 1.0f : 0.0f, [&] { t->setMute(valueAt(e.lane, 0) >= 0.5f); return t->isMuted() ? 1.0f : 0.0f; });
+                    if (drive(st, t->isMuted() ? 1.0f : 0.0f, [&] { t->setMute(valueAt(e.lane, 0) >= 0.5f); return t->isMuted() ? 1.0f : 0.0f; }))
+                        record(owner, e, t->isMuted() ? 1.0f : 0.0f, 0);
                     break;
                 case Kind::SendLevel:
                     if (e.target.index >= 0 && static_cast<std::size_t>(e.target.index) < kMaxSendsPerTrack) {
                         auto& level = t->sends[static_cast<std::size_t>(e.target.index)].level;
-                        drive(st, level.load(std::memory_order_acquire), [&] {
-                            level.store(std::clamp(valueAt(e.lane, plan.slowestTrack), 0.0f, 1.0f), std::memory_order_release);
-                            return level.load(std::memory_order_acquire);
-                        });
+                        if (drive(st, level.load(std::memory_order_acquire), [&] {
+                                level.store(std::clamp(valueAt(e.lane, plan.slowestTrack), 0.0f, 1.0f), std::memory_order_release);
+                                return level.load(std::memory_order_acquire);
+                            }))
+                            record(owner, e, level.load(std::memory_order_acquire), plan.slowestTrack);
                     }
                     break;
                 case Kind::EffectParam:
@@ -216,12 +230,13 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
                         const auto slot = static_cast<std::size_t>(e.target.index);
                         float now = 0.0f;
                         if (!t->fx.readParam(slot, e.target.effectType.c_str(), e.target.paramName.c_str(), now)) break;
-                        drive(st, now, [&] {
-                            float applied = now;
-                            t->fx.automateParam(slot, e.target.effectType.c_str(), e.target.paramName.c_str(),
-                                                valueAt(e.lane, t->fx.latencyBeforeSlot(slot)), &applied);
-                            return applied;
-                        });
+                        if (drive(st, now, [&] {
+                                float applied = now;
+                                t->fx.automateParam(slot, e.target.effectType.c_str(), e.target.paramName.c_str(),
+                                                    valueAt(e.lane, t->fx.latencyBeforeSlot(slot)), &applied);
+                                return applied;
+                            }))
+                            record(owner, e, now, t->fx.latencyBeforeSlot(slot));
                     }
                     break;
                 case Kind::ClapParam:   // AURA does not list a plugin's parameters yet
@@ -232,29 +247,34 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
 
     for (std::size_t bi = 0; bi < busCount && bi < kMaxReturnBuses; ++bi) {
         ReturnBus& bus = returnBuses_[bi];
+        const auto owner = static_cast<std::uint16_t>(AutomationTakeSample::kBusFlag | bi);
         // A bus gets its sound after the tracks' hold-back; its fader and pan come after its own effects.
         bus.automation.forEach([&](const AutomationRig::Entry& e, State& st) noexcept {
             switch (e.target.kind) {
                 case Kind::Gain:
-                    drive(st, bus.getGain(), [&] { bus.setGain(std::clamp(valueAt(e.lane, plan.total), 0.0f, gainMax)); return bus.getGain(); });
+                    if (drive(st, bus.getGain(), [&] { bus.setGain(std::clamp(valueAt(e.lane, plan.total), 0.0f, gainMax)); return bus.getGain(); }))
+                        record(owner, e, bus.getGain(), plan.total);
                     break;
                 case Kind::Pan:
-                    drive(st, bus.getPan(), [&] { bus.setPan(valueAt(e.lane, plan.total)); return bus.getPan(); });
+                    if (drive(st, bus.getPan(), [&] { bus.setPan(valueAt(e.lane, plan.total)); return bus.getPan(); }))
+                        record(owner, e, bus.getPan(), plan.total);
                     break;
                 case Kind::Mute:
-                    drive(st, bus.isMuted() ? 1.0f : 0.0f, [&] { bus.setMute(valueAt(e.lane, plan.slowestTrack) >= 0.5f); return bus.isMuted() ? 1.0f : 0.0f; });
+                    if (drive(st, bus.isMuted() ? 1.0f : 0.0f, [&] { bus.setMute(valueAt(e.lane, plan.slowestTrack) >= 0.5f); return bus.isMuted() ? 1.0f : 0.0f; }))
+                        record(owner, e, bus.isMuted() ? 1.0f : 0.0f, plan.slowestTrack);
                     break;
                 case Kind::EffectParam:
                     if (e.target.index >= 0) {
                         const auto slot = static_cast<std::size_t>(e.target.index);
                         float now = 0.0f;
                         if (!bus.fx.readParam(slot, e.target.effectType.c_str(), e.target.paramName.c_str(), now)) break;
-                        drive(st, now, [&] {
-                            float applied = now;
-                            bus.fx.automateParam(slot, e.target.effectType.c_str(), e.target.paramName.c_str(),
-                                                 valueAt(e.lane, plan.slowestTrack + bus.fx.latencyBeforeSlot(slot)), &applied);
-                            return applied;
-                        });
+                        if (drive(st, now, [&] {
+                                float applied = now;
+                                bus.fx.automateParam(slot, e.target.effectType.c_str(), e.target.paramName.c_str(),
+                                                     valueAt(e.lane, plan.slowestTrack + bus.fx.latencyBeforeSlot(slot)), &applied);
+                                return applied;
+                            }))
+                            record(owner, e, now, plan.slowestTrack + bus.fx.latencyBeforeSlot(slot));
                     }
                     break;
                 case Kind::SendLevel:   // buses have no sends

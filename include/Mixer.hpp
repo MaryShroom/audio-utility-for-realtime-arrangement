@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "AudioTrack.hpp"
+#include "AutomationRecording.hpp"
 #include "AutomationRig.hpp"
 #include "MidiTrack.hpp"
 #include "ClapHost.hpp"
@@ -241,6 +242,8 @@ public:
     // Audio thread (or while the engine is stopped), when playback starts: every automation lane takes its knob
     // over again, also one that was moved by hand during the last play (see applyAutomation).
     void restartAutomation() noexcept;
+    // UI thread. What the audio thread recorded from armed lanes' knobs (see AutomationRecorder).
+    [[nodiscard]] AutomationTakeRing& automationTakes() noexcept { return takeRing_; }
     // Audio thread. True when any track or return bus has an effect (so a tail may be ringing).
     [[nodiscard]] bool hasEffects() const noexcept;
     // UI thread, once a frame. Lets the level bars of the tracks and the return buses fall.
@@ -381,6 +384,7 @@ private:
     void applyAutomation(std::size_t startFrame, std::size_t trackCount, std::size_t busCount,
                          const CompensationPlan& plan) noexcept;
 
+    AutomationTakeRing takeRing_;
     std::array<std::unique_ptr<MixerTrack>, kMaxTracks> tracks_{};
     std::atomic<std::size_t> trackCount_{0};
     std::vector<float> scratchLeft_;

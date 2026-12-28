@@ -77,6 +77,7 @@ set(AURA_ENGINE_SOURCES
     src/AudioTrack.cpp
     src/Mixer.cpp
     src/AutomationTarget.cpp
+    src/AutomationRecorder.cpp
     src/MidiTrack.cpp
     src/MidiInput.cpp
     src/AudioCapture.cpp

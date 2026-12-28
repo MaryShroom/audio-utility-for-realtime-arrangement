@@ -465,6 +465,10 @@ int autoPointAt(const AutomationLane& lane, const AutomationTargetInfo& info, Re
 RectPx autoRemoveRect(float headsX, float rowTop) noexcept {
     return RectPx{headsX + TimelineWidget::kHeadW - 8.0f - 14.0f, rowTop + 4.0f, 14.0f, 14.0f};
 }
+RectPx autoArmRect(float headsX, float rowTop) noexcept {   // "R": record-arm, left of the "x"
+    const RectPx x = autoRemoveRect(headsX, rowTop);
+    return RectPx{x.x - x.w - 4.0f, x.y, x.w, x.h};
+}
 RectPx autoAddRect(float headsX, float rowTop) noexcept { return RectPx{headsX + 10.0f, rowTop + 2.0f, 62.0f, 18.0f}; }
 
 // The knobs a track could still get a lane for: the fader, pan, mute, the sends and every knob of its effects,
@@ -1063,6 +1067,14 @@ void TimelineWidget::update(
                     const std::size_t nl = tr.automation.entries().size();
                     bool hit = false;
                     for (std::size_t j = 0; j < nl && !hit; ++j) {
+                        if (pointInRect(autoArmRect(g.heads.x, aTop + static_cast<float>(j) * kAutoRowH), m.x, m.y)) {
+                            // Arm / disarm for recording. A view-like switch (not saved, no undo step).
+                            std::vector<AutomationLane> lanes = tr.automation.lanesCopy();
+                            lanes[j].setArmed(!lanes[j].armed());
+                            tr.automation.publish(std::move(lanes));
+                            hit = true;
+                            break;
+                        }
                         if (!pointInRect(autoRemoveRect(g.heads.x, aTop + static_cast<float>(j) * kAutoRowH), m.x, m.y)) continue;
                         const std::vector<AutomationLane> before = tr.automation.lanesCopy();
                         std::vector<AutomationLane> after = before;
@@ -2334,7 +2346,7 @@ void TimelineWidget::render(
                 const auto& lanes = tr.automation.entries();
                 paint.fill(RectPx{g.heads.x + 1.0f, aTop, kHeadW - 1.0f, ah}, g.heads, theme::kPaper);
                 const float textX = g.heads.x + kHeadPadLeftC;
-                const float textW = kHeadW - kHeadPadLeftC - 8.0f - 18.0f;   // (room for the "x")
+                const float textW = kHeadW - kHeadPadLeftC - 8.0f - 36.0f;   // (room for the "R" and the "x")
                 drawHeaderButton(paint, smallWords, autoAddRect(g.heads.x, aTop + static_cast<float>(lanes.size()) * kAutoRowH), g.heads, "+ lane", false);
                 fillHairlineH(paint, g.heads.x, aTop + ah - 1.0f, kHeadW, g.heads, theme::kSoft);
                 for (std::size_t j = 0; j < lanes.size(); ++j) {
@@ -2353,6 +2365,13 @@ void TimelineWidget::render(
                         smallWords.text(lo, textX, rowTop + kAutoRowH - 18.0f, g.heads, theme::kSoft);
                     }
                     drawHeaderButton(paint, smallWords, autoRemoveRect(g.heads.x, rowTop), g.heads, "x", false);
+                    {   // "R": armed lanes record the knob's moves while playing
+                        const RectPx ar = autoArmRect(g.heads.x, rowTop);
+                        const bool armed = lanes[j].lane.armed();
+                        paint.fill(ar, g.heads, armed ? theme::kLoud : theme::kPaper);
+                        paint.outline(ar, g.heads, theme::kInk);
+                        smallWords.centred("R", ar, g.heads, armed ? theme::kPaper : theme::kInk);
+                    }
                     fillHairlineH(paint, g.heads.x, rowTop + kAutoRowH - 1.0f, kHeadW, g.heads, theme::kSoft);
                 }
             }

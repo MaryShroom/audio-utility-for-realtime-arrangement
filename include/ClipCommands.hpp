@@ -206,6 +206,25 @@ private:
     std::string label_;
 };
 
+// What a recording of knob moves changed: the lanes of several tracks / buses, one undo step. The rigs (their
+// tracks or buses) must outlive the command, like for SetAutomationCommand.
+class RecordAutomationCommand final : public Command {
+public:
+    struct Change {
+        AutomationRig* rig{nullptr};
+        std::vector<AutomationLane> before;
+        std::vector<AutomationLane> after;
+    };
+    explicit RecordAutomationCommand(std::vector<Change> changes) : changes_(std::move(changes)) {}
+
+    [[nodiscard]] std::string label() const override { return "Record Automation"; }
+    void execute() override { for (Change& c : changes_) c.rig->publish(c.after); }
+    void undo() override { for (Change& c : changes_) c.rig->publish(c.before); }
+
+private:
+    std::vector<Change> changes_;
+};
+
 // Everything one send slot holds.
 struct SendSettings {
     std::size_t bus{0};

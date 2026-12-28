@@ -3,6 +3,7 @@
 #include "AutomationTarget.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <string_view>
 #include <cstddef>
@@ -47,8 +48,16 @@ struct AutomationPoint {
 class AutomationLane {
 public:
     explicit AutomationLane(std::string targetParam = {}, float defaultValue = 1.0f)
-        : targetParam_(std::move(targetParam)),
+        : id_(nextId()),
+          targetParam_(std::move(targetParam)),
           defaultValue_(defaultValue) {}
+
+    // A number that tells this lane from every other lane made in this run (copies keep it). Not saved. The
+    // recorder uses it to find the lane again after the lanes were published anew.
+    [[nodiscard]] std::uint32_t id() const noexcept { return id_; }
+    // Record-armed: while playing, a hand move of this lane's knob is recorded into the lane. Not saved.
+    void setArmed(bool armed) noexcept { armed_ = armed; }
+    [[nodiscard]] bool armed() const noexcept { return armed_; }
 
     void setTargetParam(std::string param) { targetParam_ = std::move(param); }
     [[nodiscard]] const std::string& targetParam() const noexcept { return targetParam_; }
@@ -181,6 +190,13 @@ private:
         return static_cast<float>(static_cast<double>(p0.value) + alpha * static_cast<double>(p1.value - p0.value));
     }
 
+    [[nodiscard]] static std::uint32_t nextId() noexcept {
+        static std::atomic<std::uint32_t> counter{1};
+        return counter.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    std::uint32_t id_{0};
+    bool armed_{false};
     std::string targetParam_;
     float defaultValue_{1.0f};
     std::vector<AutomationPoint> points_;
