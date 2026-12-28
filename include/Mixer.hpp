@@ -237,6 +237,9 @@ public:
     // Audio thread. Clears the tails of all effects (a delay's echoes): call it when playback stops, so
     // the next play does not start with the old echoes.
     void resetEffects() noexcept;
+    // Audio thread (or while the engine is stopped), when playback starts: every automation lane takes its knob
+    // over again, also one that was moved by hand during the last play (see applyAutomation).
+    void restartAutomation() noexcept;
     // Audio thread. True when any track or return bus has an effect (so a tail may be ringing).
     [[nodiscard]] bool hasEffects() const noexcept;
     // UI thread, once a frame. Lets the level bars of the tracks and the return buses fall.

@@ -5,6 +5,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <memory>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -20,6 +22,14 @@ public:
         AutomationTarget target;   // lane.target(), parsed once here so the audio thread does not parse
     };
 
+    // What the audio thread remembers about one lane while the song plays (touch detection, see
+    // Mixer::applyAutomation). Audio thread only.
+    struct State {
+        float last{0.0f};          // the value the knob had right after the lane wrote it
+        bool written{false};       // the lane has written the knob since playback started
+        bool overridden{false};    // somebody else moved the knob: the lane leaves it alone until the next play
+    };
+
     AutomationRig() = default;
     AutomationRig(const AutomationRig&) = delete;
     AutomationRig& operator=(const AutomationRig&) = delete;
@@ -30,6 +40,7 @@ public:
     void publish(std::vector<AutomationLane> lanes) {
         auto next = std::make_unique<Bank>();
         next->entries.reserve(lanes.size());
+        next->states = std::make_unique<State[]>(lanes.size());
         for (AutomationLane& lane : lanes) {
             AutomationTarget target = lane.target();
             next->entries.push_back(Entry{std::move(lane), std::move(target)});
@@ -60,12 +71,21 @@ public:
     }
     [[nodiscard]] bool empty() const noexcept { return !owner_ || owner_->entries.empty(); }
 
-    // Audio thread. Calls fn(const Entry&) for every lane. No allocation, no lock.
+    // Audio thread. Calls fn(const Entry&, State&) for every lane. No allocation, no lock.
     template <class Fn>
     void forEach(Fn&& fn) const noexcept {
         busy_.store(true, std::memory_order_seq_cst);
         if (const Bank* bank = live_.load(std::memory_order_seq_cst)) {
-            for (const Entry& e : bank->entries) fn(e);
+            for (std::size_t i = 0; i < bank->entries.size(); ++i) fn(bank->entries[i], bank->states[i]);
+        }
+        busy_.store(false, std::memory_order_seq_cst);
+    }
+
+    // Audio thread, when playback starts: every lane takes the knob over again, also one that was moved by hand.
+    void restart() const noexcept {
+        busy_.store(true, std::memory_order_seq_cst);
+        if (const Bank* bank = live_.load(std::memory_order_seq_cst)) {
+            for (std::size_t i = 0; i < bank->entries.size(); ++i) bank->states[i] = State{};
         }
         busy_.store(false, std::memory_order_seq_cst);
     }
@@ -73,6 +93,7 @@ public:
 private:
     struct Bank {
         std::vector<Entry> entries;
+        std::unique_ptr<State[]> states;   // one per entry
     };
     std::atomic<const Bank*> live_{nullptr};   // what the audio thread reads (null = no lanes)
     std::unique_ptr<Bank> owner_;              // UI thread only

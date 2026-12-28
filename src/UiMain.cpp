@@ -179,6 +179,7 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
         return;
     }
     if (!ctx->wasPlaying) {   // play was just pressed
+        ctx->mixer->restartAutomation();   // the lanes take their knobs back, also the ones moved by hand
         if (ctx->needClean) ctx->mixer->resetEffects();   // after a stop the song starts clean; after a pause it goes on
         ctx->needClean = false;
         ctx->tailLeft = 0;

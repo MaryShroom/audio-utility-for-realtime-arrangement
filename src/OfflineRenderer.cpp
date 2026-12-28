@@ -150,6 +150,7 @@ bool OfflineRenderJob::start(
     transport_->play();
 
     mixer_->prepare(config.periodFrames, static_cast<double>(config.sampleRate));
+    mixer_->restartAutomation();   // the lanes start from their first value
     skip_ = config.renderTracks ? static_cast<std::size_t>(mixer_->totalLatencySamples()) : 0;
     heldBack_.prepare(skip_);
     heldBackHot_ = false;

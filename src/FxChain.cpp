@@ -199,21 +199,42 @@ void FxChain::copyFrom(const FxChain& other) {
     }
 }
 
-bool FxChain::automateParam(std::size_t slot, const char* typeKey, const char* paramName, float value) noexcept {
+namespace {
+// The index of the knob called `name` in `e` (when `e` is of type `typeKey`), else paramCount().
+std::size_t findParam(const AudioEffect* e, const char* typeKey, const char* name) noexcept {
+    if (e == nullptr || std::strcmp(e->typeKey(), typeKey) != 0) return static_cast<std::size_t>(-1);
+    for (std::size_t i = 0; i < e->paramCount(); ++i) {
+        if (std::strcmp(e->paramInfo(i).name, name) == 0) return i;
+    }
+    return static_cast<std::size_t>(-1);
+}
+}  // namespace
+
+bool FxChain::automateParam(std::size_t slot, const char* typeKey, const char* paramName, float value, float* applied) noexcept {
     if (slot >= kMaxFxSlots || typeKey == nullptr || paramName == nullptr || !std::isfinite(value)) return false;
     busy_.store(true, std::memory_order_seq_cst);   // same handshake as process(): remove() waits for us
     bool done = false;
-    if (AudioEffect* e = slots_[slot].live.load(std::memory_order_seq_cst);
-        e != nullptr && std::strcmp(e->typeKey(), typeKey) == 0) {
-        for (std::size_t i = 0; i < e->paramCount(); ++i) {
-            const EffectParamInfo info = e->paramInfo(i);
-            if (std::strcmp(info.name, paramName) != 0) continue;
-            float v = std::clamp(value, info.minValue, info.maxValue);
-            if (info.kind == EffectParamInfo::Kind::Choice) v = std::round(v);
-            e->setParam(i, v);
-            done = true;
-            break;
-        }
+    AudioEffect* e = slots_[slot].live.load(std::memory_order_seq_cst);
+    if (const std::size_t i = findParam(e, typeKey, paramName); i != static_cast<std::size_t>(-1)) {
+        const EffectParamInfo info = e->paramInfo(i);
+        float v = std::clamp(value, info.minValue, info.maxValue);
+        if (info.kind == EffectParamInfo::Kind::Choice) v = std::round(v);
+        e->setParam(i, v);
+        if (applied != nullptr) *applied = e->param(i);
+        done = true;
+    }
+    busy_.store(false, std::memory_order_seq_cst);
+    return done;
+}
+
+bool FxChain::readParam(std::size_t slot, const char* typeKey, const char* paramName, float& value) const noexcept {
+    if (slot >= kMaxFxSlots || typeKey == nullptr || paramName == nullptr) return false;
+    busy_.store(true, std::memory_order_seq_cst);
+    bool done = false;
+    const AudioEffect* e = slots_[slot].live.load(std::memory_order_seq_cst);
+    if (const std::size_t i = findParam(e, typeKey, paramName); i != static_cast<std::size_t>(-1)) {
+        value = e->param(i);
+        done = true;
     }
     busy_.store(false, std::memory_order_seq_cst);
     return done;
