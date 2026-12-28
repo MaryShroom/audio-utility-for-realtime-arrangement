@@ -3,6 +3,8 @@
 #include "AutomationTarget.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <string_view>
 #include <cstddef>
 #include <cmath>
 #include <span>
@@ -12,9 +14,34 @@
 
 // A breakpoint. `beat` is the position in quarter-note beats from the song start (not frames), so a
 // tempo change or another sample rate keeps the curve with the music.
+// How the value moves from a point to the next one (the shape belongs to the point it starts at; the last
+// point's shape is not used).
+enum class AutomationShape : std::uint8_t {
+    Linear,   // a straight line
+    Hold,     // stays at this point's value, then jumps at the next point (a staircase)
+    Smooth    // a cosine S-curve: eases out of this point and into the next
+};
+
+[[nodiscard]] inline const char* automationShapeName(AutomationShape s) noexcept {
+    switch (s) {
+        case AutomationShape::Hold: return "hold";
+        case AutomationShape::Smooth: return "smooth";
+        case AutomationShape::Linear: break;
+    }
+    return "linear";
+}
+
+// An unknown name is Linear.
+[[nodiscard]] inline AutomationShape automationShapeFromName(std::string_view name) noexcept {
+    if (name == "hold") return AutomationShape::Hold;
+    if (name == "smooth") return AutomationShape::Smooth;
+    return AutomationShape::Linear;
+}
+
 struct AutomationPoint {
     double beat{0.0};
     float value{0.0f};
+    AutomationShape shape{AutomationShape::Linear};
 };
 
 class AutomationLane {
@@ -39,7 +66,8 @@ public:
 
     // Inserts or replaces a point at `beat` while keeping points sorted by beat. A beat that is not a
     // finite number, or is below 0, is ignored / clamped to 0.
-    void addOrSetPoint(double beat, float value) {
+    // A new point gets `shape`; a point that is replaced keeps its own shape.
+    void addOrSetPoint(double beat, float value, AutomationShape shape = AutomationShape::Linear) {
         if (!std::isfinite(beat)) return;
         beat = std::max(0.0, beat);
         auto it = std::lower_bound(
@@ -50,8 +78,15 @@ public:
         if (it != points_.end() && it->beat == beat) {
             it->value = value;
         } else {
-            points_.insert(it, AutomationPoint{.beat = beat, .value = value});
+            points_.insert(it, AutomationPoint{.beat = beat, .value = value, .shape = shape});
         }
+    }
+
+    // The segment that starts at point `index`. False when there is no such point.
+    bool setShape(std::size_t index, AutomationShape shape) noexcept {
+        if (index >= points_.size()) return false;
+        points_[index].shape = shape;
+        return true;
     }
 
     bool removePointAt(double beat) {
@@ -66,8 +101,8 @@ public:
         return false;
     }
 
-    // Real-time safe read: no allocations or locks. Linear between points, flat before the first and
-    // after the last; the default value when there are no points.
+    // Real-time safe read: no allocations or locks. Between two points the first point's shape decides;
+    // flat before the first and after the last; the default value when there are no points.
     [[nodiscard]] float valueAtBeat(double beat) const noexcept {
         if (points_.empty()) return defaultValue_;
         if (!(beat > points_.front().beat)) return points_.front().value;   // (also a NaN)
@@ -122,7 +157,9 @@ private:
     [[nodiscard]] static float interpolate(const AutomationPoint& p0, const AutomationPoint& p1, double beat) noexcept {
         const double span = p1.beat - p0.beat;
         if (!(span > 0.0)) return p1.value;
-        const double alpha = (beat - p0.beat) / span;
+        if (p0.shape == AutomationShape::Hold) return p0.value;   // jumps to p1 when its beat is reached
+        double alpha = (beat - p0.beat) / span;
+        if (p0.shape == AutomationShape::Smooth) alpha = 0.5 - 0.5 * std::cos(alpha * 3.14159265358979323846);
         return static_cast<float>(static_cast<double>(p0.value) + alpha * static_cast<double>(p1.value - p0.value));
     }
 

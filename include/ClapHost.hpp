@@ -60,6 +60,8 @@ struct ClapParamEvent {
     }
 
     const std::size_t endFrame = startFrame + numFrames;
+    // One event at the block start and one at each point inside it. A plugin parameter moves in steps, so a
+    // Linear or Smooth segment is a staircase of the point values (right for Hold); a finer ramp is later.
     for (const AutomationPoint& pt : lane.points()) {
         if (written >= maxCount) break;
         const double ptFrameD = pt.beat * framesPerBeat;

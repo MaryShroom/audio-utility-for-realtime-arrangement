@@ -300,6 +300,7 @@ JsonValue serializeAutomationLanes(const std::vector<AutomationLane>& lanes) {
             JsonValue::Object ptObj;
             ptObj.emplace("beat", JsonValue(pt.beat));
             ptObj.emplace("value", JsonValue(static_cast<double>(pt.value)));
+            if (pt.shape != AutomationShape::Linear) ptObj.emplace("shape", JsonValue(std::string(automationShapeName(pt.shape))));
             pts.emplace_back(std::move(ptObj));
         }
         obj.emplace("points", JsonValue(std::move(pts)));
@@ -622,7 +623,9 @@ ProjectLoadResult loadProjectFromFile(
                             // Format 3 stores "beat". Older files stored "frame" at the file's sample rate
                             // and tempo: convert it (the tempo is read before the tracks).
                             if (const auto beat = getNumberField(pVal, "beat")) {
-                                lane.addOrSetPoint(*beat, static_cast<float>(*val));
+                                // "shape" is missing in older files and when it is Linear
+                                const AutomationShape shape = automationShapeFromName(getStringField(pVal, "shape").value_or(""));
+                                lane.addOrSetPoint(*beat, static_cast<float>(*val), shape);
                             } else if (const auto frame = getSizeTField(pVal, "frame")) {
                                 const double framesPerBeat = static_cast<double>(savedSampleRate) * 60.0 / out.transport.bpm;
                                 lane.addOrSetPoint(static_cast<double>(*frame) / framesPerBeat, static_cast<float>(*val));
