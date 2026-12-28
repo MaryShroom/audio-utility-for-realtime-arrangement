@@ -31,6 +31,8 @@ public:
     static constexpr float kLanesTop = kTitleH + kMarkerH + kRulerH + kLoopH;   // where the lanes start
     static constexpr float kLaneH = 54.0f;       // height of one track
     static constexpr float kCollapsedH = 26.0f;  // height of a collapsed track: name and fold arrow only
+    static constexpr float kAutoRowH = 64.0f;    // height of one automation lane under a track
+    static constexpr float kAutoEmptyH = 22.0f;  // the line shown under an open track that has no lanes
     static constexpr float kMinLaneH = 50.0f;    // a lane dragged smaller than this stops (the header's buttons need the room)
     static constexpr float kMaxLaneH = 300.0f;
     static constexpr float kLaneGrabPx = 3.0f;   // grab zone each side of a lane's bottom edge, in the names column

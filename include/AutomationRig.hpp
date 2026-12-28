@@ -70,6 +70,11 @@ public:
         return out;
     }
     [[nodiscard]] bool empty() const noexcept { return !owner_ || owner_->entries.empty(); }
+    // UI thread. The lanes without copying them (for drawing every frame). Valid until the next publish.
+    [[nodiscard]] const std::vector<Entry>& entries() const noexcept {
+        static const std::vector<Entry> none;
+        return owner_ ? owner_->entries : none;
+    }
 
     // Audio thread. Calls fn(const Entry&, State&) for every lane. No allocation, no lock.
     template <class Fn>

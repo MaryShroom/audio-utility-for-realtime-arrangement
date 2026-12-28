@@ -19,6 +19,7 @@
 #include "AudioClip.hpp"
 #include "ClipCommands.hpp"
 #include "UndoStack.hpp"
+#include "AutomationTarget.hpp"
 #include "Mixer.hpp"
 #include "MidiTrack.hpp"
 #include "Transport.hpp"
@@ -104,10 +105,21 @@ float laneHeight(const Mixer* mixer, std::size_t i) noexcept {
     if (!(t.laneHeight > 0.0f)) return TimelineWidget::kLaneH;   // 0 = default (also catches NaN)
     return std::clamp(t.laneHeight, TimelineWidget::kMinLaneH, TimelineWidget::kMaxLaneH);
 }
+// The automation lanes under track i (when it is open and not folded): one row per lane, or a thin
+// line saying there are none.
+float autoHeight(const Mixer* mixer, std::size_t i) noexcept {
+    if (mixer == nullptr || i >= mixer->trackCount()) return 0.0f;
+    const MixerTrack& t = mixer->trackAt(i);
+    if (t.collapsed || t.isRemoved() || !t.automationOpen) return 0.0f;
+    const std::size_t n = t.automation.entries().size();
+    return n == 0 ? TimelineWidget::kAutoEmptyH : static_cast<float>(n) * TimelineWidget::kAutoRowH;
+}
+// The track and its automation lanes: the space it takes from the lane column.
+float stackHeight(const Mixer* mixer, std::size_t i) noexcept { return laneHeight(mixer, i) + autoHeight(mixer, i); }
 // Top of lane i, from the top of the first lane.
 float laneOffset(const Mixer* mixer, std::size_t i) noexcept {
     float y = 0.0f;
-    for (std::size_t k = 0; k < i; ++k) y += laneHeight(mixer, k);
+    for (std::size_t k = 0; k < i; ++k) y += stackHeight(mixer, k);
     return y;
 }
 float lanesTotal(const Mixer* mixer, std::size_t n) noexcept { return laneOffset(mixer, n); }
@@ -116,7 +128,7 @@ int laneAt(const Mixer* mixer, std::size_t n, float y) noexcept {
     if (y < 0.0f) return -1;
     float top = 0.0f;
     for (std::size_t k = 0; k < n; ++k) {
-        top += laneHeight(mixer, k);
+        top += stackHeight(mixer, k);
         if (y < top) return static_cast<int>(k);
     }
     return -1;
@@ -406,6 +418,56 @@ void drawFades(
     }
 }
 
+// ---- Automation lanes under a track ----
+constexpr float kAutoPadY = 9.0f;     // room above 100 % and below 0 % in a lane row
+constexpr float kAutoPointS = 7.0f;   // the square on a point
+
+ColorRgb mixColour(ColorRgb a, ColorRgb b, float t) noexcept {
+    return ColorRgb{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+
+// The plot of a lane inside its row: where 100 % and 0 % are.
+RectPx autoPlot(RectPx row) noexcept { return RectPx{row.x, row.y + kAutoPadY, row.w, row.h - 2.0f * kAutoPadY}; }
+
+// One lane: guide lines at 0 / 25 / 50 / 75 / 100 %, the curve with a soft fill under it, a square on every
+// point. `view` is the part of the screen the lanes may draw in; `originX` is where beat 0 is.
+void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const AutomationTargetInfo& info,
+                        RectPx row, const RectPx& view, float originX, float beatPx, ColorRgb tint) noexcept {
+    paint.fill(row, view, theme::kPaper);
+    const RectPx plot = autoPlot(row);
+    for (int k = 0; k <= 4; ++k) {   // 100, 75, 50, 25, 0 %
+        const float y = std::floor(plot.y + plot.h * static_cast<float>(k) / 4.0f);
+        fillHairlineH(paint, row.x, y, row.w, view, k == 4 || k == 0 ? theme::kSoft : theme::kGrid);
+    }
+    if (info.valid && info.maxValue > info.minValue && plot.h > 4.0f) {
+        const float range = info.maxValue - info.minValue;
+        const auto yOf = [&](float v) {
+            const float f = std::clamp((v - info.minValue) / range, 0.0f, 1.0f);
+            return std::floor(plot.y + plot.h * (1.0f - f));
+        };
+        const ColorRgb fillCol = mixColour(theme::kPaper, tint, 0.45f);
+        const float x0 = std::max(view.x, row.x);
+        const float x1 = std::min(view.x + view.w, row.x + row.w);
+        float prevY = yOf(lane.valueAtBeat(static_cast<double>((std::floor(x0) - originX) / beatPx)));
+        for (float px = std::floor(x0); px < x1; px += 1.0f) {
+            const double beat = static_cast<double>((px - originX) / beatPx);
+            const float y = yOf(lane.valueAtBeat(beat));
+            paint.fill(RectPx{px, y, 1.0f, plot.y + plot.h - y}, view, fillCol);                 // under the curve
+            const float top = std::min(y, prevY);
+            paint.fill(RectPx{px, top, 1.0f, std::fabs(y - prevY) + 2.0f}, view, theme::kInk);   // the line, 2 px thick
+            prevY = y;
+        }
+        for (const AutomationPoint& pt : lane.points()) {
+            const float x = std::floor(originX + static_cast<float>(pt.beat) * beatPx);
+            if (x < view.x - kAutoPointS || x > view.x + view.w + kAutoPointS) continue;
+            const RectPx sq{x - std::floor(kAutoPointS * 0.5f), yOf(pt.value) - std::floor(kAutoPointS * 0.5f) + 1.0f, kAutoPointS, kAutoPointS};
+            paint.fill(sq, view, theme::kPaper);
+            paint.outline(sq, view, theme::kInk);
+        }
+    }
+    fillHairlineH(paint, row.x, row.y + row.h - 1.0f, row.w, view, theme::kSoft);
+}
+
 // ---- Track header controls (record-arm, mute, solo are visual only for now) ----
 constexpr float kBtnS = 18.0f;      // square button size
 constexpr float kBtnGap = 4.0f;
@@ -427,7 +489,7 @@ void drawRecordDot(const Painter& paint, const IconAtlas& icons, RectPx r, const
 }
 
 // Track header button geometry, shared by render() and update() so clicks match the drawing.
-// which: 0 = record-arm, 1 = mute, 2 = solo
+// which: 0 = record-arm, 1 = mute, 2 = solo, 3 = automation lanes
 constexpr float kHeadPadLeftC = 10.0f;
 
 // Fill for a clip's title bar: the track's colour, or grey for a track without one.
@@ -766,7 +828,7 @@ void TimelineWidget::update(
             for (std::size_t i = 0; i < n; ++i) {
                 const float top = g.heads.y + laneOffset(mixer, i)
                 - std::clamp(s.scrollY, 0.0f, g.maxScrollY);
-                if (top + laneHeight(mixer, i) < g.heads.y || top > g.heads.y + g.heads.h) continue;
+                if (top + stackHeight(mixer, i) < g.heads.y || top > g.heads.y + g.heads.h) continue;
                 auto& tr = mixer->trackAt(i);
                 if (tr.isRemoved()) continue;
 
@@ -799,6 +861,11 @@ void TimelineWidget::update(
                 }
                 if (pointInRect(headButtonRect(g.heads.x, top, laneHeight(mixer, i), 2), m.x, m.y)) {
                     toggleMix(tr, SetTrackMixCommand::Kind::Solo);
+                    onButton = true;
+                    break;
+                }
+                if (pointInRect(headButtonRect(g.heads.x, top, laneHeight(mixer, i), 3), m.x, m.y)) {
+                    tr.automationOpen = !tr.automationOpen;   // show / hide the automation lanes
                     onButton = true;
                     break;
                 }
@@ -1638,7 +1705,7 @@ void TimelineWidget::render(
                 for (std::size_t i = 0; i < tracks; ++i) {
                     const float laneH = laneHeight(mixer, i);
                     const float top = originY + laneOffset(mixer, i);
-                    if (top + laneH < view.y || top > view.y + view.h) continue;   // off screen
+                    if (top + stackHeight(mixer, i) < view.y || top > view.y + view.h) continue;   // off screen
                     // In a folded lane a clip is one plain bar with its name: no waveform, notes or fades.
                     const bool folded = mixer->trackAt(i).collapsed;
                     const float clipHeaderH = folded ? laneH - 2.0f * kClipInsetY : kClipHeaderH;
@@ -1759,6 +1826,28 @@ void TimelineWidget::render(
                     }
                 }
 
+                // Automation lanes under the open tracks.
+                for (std::size_t i = 0; i < tracks; ++i) {
+                    const float ah = autoHeight(mixer, i);
+                    if (ah <= 0.0f) continue;
+                    const float aTop = originY + laneOffset(mixer, i) + laneHeight(mixer, i);
+                    if (aTop + ah < view.y || aTop > view.y + view.h) continue;   // off screen
+                    const MixerTrack& tr = mixer->trackAt(i);
+                    const auto& lanes = tr.automation.entries();
+                    paint.fill(RectPx{originX, aTop, g.totalW, ah}, view, theme::kPaper);
+                    if (lanes.empty()) {
+                        fillHairlineH(paint, originX, aTop + ah - 1.0f, g.totalW, view, theme::kSoft);
+                        continue;
+                    }
+                    const std::uint8_t col = tr.colour;
+                    const ColorRgb tint = (col > 0 && col < kTrackColourCount) ? kTrackColours[col] : theme::kShade;
+                    for (std::size_t j = 0; j < lanes.size(); ++j) {
+                        const RectPx row{originX, aTop + static_cast<float>(j) * kAutoRowH, g.totalW, kAutoRowH};
+                        if (row.y + row.h < view.y || row.y > view.y + view.h) continue;
+                        drawAutomationLane(paint, lanes[j].lane, describeTarget(lanes[j].target, tr), row, view, originX, beatPx, tint);
+                    }
+                }
+
                 // A file being dragged in from the browser: a bar where it would start, on its lane.
                 if (state.dropTrack >= 0 && static_cast<std::size_t>(state.dropTrack) < tracks) {
                     const float ly = originY + laneOffset(mixer, static_cast<std::size_t>(state.dropTrack));
@@ -1843,7 +1932,7 @@ void TimelineWidget::render(
             for (std::size_t i = 0; i < tracks; ++i) {
                 const float laneH = laneHeight(mixer, i);
                 const float top = g.heads.y + laneOffset(mixer, i) - scrollY;
-                if (top + laneH < g.heads.y || top > g.heads.y + g.heads.h) continue;
+                if (top + stackHeight(mixer, i) < g.heads.y || top > g.heads.y + g.heads.h) continue;
 
                 fillHairlineH(paint, g.heads.x, top + laneH, kHeadW, g.heads, theme::kSoft);
                 if (isTrackRemoved(mixer, i)) continue;
@@ -1932,6 +2021,8 @@ void TimelineWidget::render(
                 drawHeaderButton(paint, words, muteRect, g.heads, "M", muted);
                 bx += kBtnS + kBtnGap;
                 drawHeaderButton(paint, words, soloRect, g.heads, "S", solo);
+                bx += kBtnS + kBtnGap;
+                drawHeaderButton(paint, words, headButtonRect(g.heads.x, top, laneH, 3), g.heads, "A", mixer->trackAt(i).automationOpen);
                 bx += kBtnS + 8.0f;
 
                 const float meterW = g.heads.x + kHeadW - kHeadPadRight - bx;
@@ -1941,6 +2032,41 @@ void TimelineWidget::render(
                     const float pr = (i < snapshot.tracks.size()) ? snapshot.tracks[i].peakRight : 0.0f;
                     drawHeaderBar(paint, RectPx{bx, my, meterW, kMeterBarH}, pl, g.heads);
                     drawHeaderBar(paint, RectPx{bx, my + kMeterBarH + kMeterGap, meterW, kMeterBarH}, pr, g.heads);
+                }
+            }
+
+            // 5b. Automation lanes: a name for each row, under the track's header
+            for (std::size_t i = 0; i < tracks; ++i) {
+                const float ah = autoHeight(mixer, i);
+                if (ah <= 0.0f) continue;
+                const float aTop = g.heads.y + laneOffset(mixer, i) + laneHeight(mixer, i) - scrollY;
+                if (aTop + ah < g.heads.y || aTop > g.heads.y + g.heads.h) continue;
+                const MixerTrack& tr = mixer->trackAt(i);
+                const auto& lanes = tr.automation.entries();
+                paint.fill(RectPx{g.heads.x + 1.0f, aTop, kHeadW - 1.0f, ah}, g.heads, theme::kPaper);
+                const float textX = g.heads.x + kHeadPadLeftC;
+                const float textW = kHeadW - kHeadPadLeftC - 8.0f;
+                if (lanes.empty()) {
+                    smallWords.text("No automation lanes", textX, aTop + 5.0f, g.heads, theme::kSoft);
+                    fillHairlineH(paint, g.heads.x, aTop + ah - 1.0f, kHeadW, g.heads, theme::kSoft);
+                    continue;
+                }
+                for (std::size_t j = 0; j < lanes.size(); ++j) {
+                    const float rowTop = aTop + static_cast<float>(j) * kAutoRowH;
+                    if (rowTop + kAutoRowH < g.heads.y || rowTop > g.heads.y + g.heads.h) continue;
+                    const AutomationTargetInfo info = describeTarget(lanes[j].target, tr);
+                    const std::string raw = lanes[j].lane.targetParam();
+                    const std::string label = info.valid ? info.label : raw + " (unavailable)";
+                    const std::string fitted = fitTextCached(smallFont, label, textW, EllipsisMode::End);
+                    smallWords.text(fitted.c_str(), textX, rowTop + 5.0f, g.heads, info.valid ? theme::kInk : theme::kSoft);
+                    if (info.valid) {   // the range, so the curve can be read
+                        char hi[24], lo[24];
+                        std::snprintf(hi, sizeof hi, "%g", static_cast<double>(info.maxValue));
+                        std::snprintf(lo, sizeof lo, "%g", static_cast<double>(info.minValue));
+                        smallWords.text(hi, textX, rowTop + 19.0f, g.heads, theme::kSoft);
+                        smallWords.text(lo, textX, rowTop + kAutoRowH - 18.0f, g.heads, theme::kSoft);
+                    }
+                    fillHairlineH(paint, g.heads.x, rowTop + kAutoRowH - 1.0f, kHeadW, g.heads, theme::kSoft);
                 }
             }
 
