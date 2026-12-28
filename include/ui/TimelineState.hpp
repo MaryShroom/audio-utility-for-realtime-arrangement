@@ -41,6 +41,13 @@ namespace aura::ui {
         float autoPressY{0.0f};
         std::vector<AutomationLane> autoBefore;
         std::vector<AutomationLane> autoWork;
+        // The "+ lane" list: which track it adds a lane to (-1 = closed), where it hangs from, the first row showing
+        // and the row under the mouse.
+        int autoPickTrack{-1};
+        float autoPickX{0.0f};
+        float autoPickY{0.0f};
+        int autoPickScroll{0};
+        int autoPickHot{-1};
         // The point under the mouse (for the highlight); -1 = none.
         int autoHoverTrack{-1};
         int autoHoverLane{-1};

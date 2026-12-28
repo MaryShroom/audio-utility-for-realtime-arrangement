@@ -338,15 +338,32 @@ private:
 // An effect moved to another place in the chain (the two slots swap).
 class FxMoveCommand final : public Command {
 public:
-    FxMoveCommand(FxChain& chain, std::size_t a, std::size_t b) : chain_(&chain), a_(a), b_(b) {}
+    // `rig`: the automation lanes of the track or bus the chain belongs to (may be null). The lanes of the two
+    // effects follow them to their new slots, so a moved effect keeps its curves.
+    FxMoveCommand(FxChain& chain, std::size_t a, std::size_t b, AutomationRig* rig = nullptr)
+        : chain_(&chain), a_(a), b_(b), rig_(rig) {}
 
     [[nodiscard]] std::string label() const override { return "Move Effect"; }
-    void execute() override { done_ = chain_->swapSlots(a_, b_); }
-    void undo() override { if (done_) chain_->swapSlots(a_, b_); }
+    void execute() override { done_ = chain_->swapSlots(a_, b_); if (done_) swapLanes(); }
+    void undo() override { if (done_) { chain_->swapSlots(a_, b_); swapLanes(); } }
 
 private:
+    // Lanes aimed at slot a now aim at slot b and the other way round (doing it twice puts them back).
+    void swapLanes() {
+        if (rig_ == nullptr || rig_->empty()) return;
+        std::vector<AutomationLane> lanes = rig_->lanesCopy();
+        for (AutomationLane& lane : lanes) {
+            AutomationTarget t = lane.target();
+            if (t.kind != AutomationTarget::Kind::EffectParam && t.kind != AutomationTarget::Kind::ClapParam) continue;
+            if (t.index == static_cast<int>(a_)) lane.setTarget(t.withFxSlot(static_cast<int>(b_)));
+            else if (t.index == static_cast<int>(b_)) lane.setTarget(t.withFxSlot(static_cast<int>(a_)));
+        }
+        rig_->publish(std::move(lanes));
+    }
+
     FxChain* chain_;
     std::size_t a_, b_;
+    AutomationRig* rig_;
     bool done_{false};   // false when the audio thread did not let go (nothing moved, nothing to undo)
 };
 

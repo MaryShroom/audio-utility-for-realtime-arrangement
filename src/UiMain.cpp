@@ -1612,6 +1612,12 @@ int main(int argc, char** argv) {
                 if (iv.hasTrack) return &mixer.trackAt(static_cast<std::size_t>(iv.track)).fx;
                 return nullptr;
             };
+            const auto fxRigNow = [&]() -> AutomationRig* {   // the lanes of the same track or bus
+                const int tgt = inspectorState.fxTarget;
+                if (tgt >= 0) return &mixer.returnBusAt(static_cast<std::size_t>(tgt)).automation;
+                if (iv.hasTrack) return &mixer.trackAt(static_cast<std::size_t>(iv.track)).automation;
+                return nullptr;
+            };
             static_assert(ui::InspectorView::kFxSlots == kMaxFxSlots);
             iv.fxTarget = inspectorState.fxTarget;
             if (const FxChain* chain = fxChainNow()) {
@@ -1715,7 +1721,7 @@ int main(int argc, char** argv) {
                     } else {
                         for (std::size_t j = slot + 1; j < kMaxFxSlots; ++j) if (chain->at(j) != nullptr) { other = j; break; }
                     }
-                    if (other != slot) undoStack.execute(std::make_unique<FxMoveCommand>(*chain, slot, other));
+                    if (other != slot) undoStack.execute(std::make_unique<FxMoveCommand>(*chain, slot, other, fxRigNow()));
                 }
                 if (is.fxSidechainReady && e != nullptr && e->hasSidechainInput()) {
                     // The next track in line (none, track 1, 2 ...), skipping removed tracks and the ones that would make a loop.

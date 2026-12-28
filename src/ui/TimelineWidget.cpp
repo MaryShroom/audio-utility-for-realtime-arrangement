@@ -105,14 +105,13 @@ float laneHeight(const Mixer* mixer, std::size_t i) noexcept {
     if (!(t.laneHeight > 0.0f)) return TimelineWidget::kLaneH;   // 0 = default (also catches NaN)
     return std::clamp(t.laneHeight, TimelineWidget::kMinLaneH, TimelineWidget::kMaxLaneH);
 }
-// The automation lanes under track i (when it is open and not folded): one row per lane, or a thin
-// line saying there are none.
+// The automation lanes under track i (when it is open and not folded): one row per lane, then the "+ lane" row.
 float autoHeight(const Mixer* mixer, std::size_t i) noexcept {
     if (mixer == nullptr || i >= mixer->trackCount()) return 0.0f;
     const MixerTrack& t = mixer->trackAt(i);
     if (t.collapsed || t.isRemoved() || !t.automationOpen) return 0.0f;
     const std::size_t n = t.automation.entries().size();
-    return n == 0 ? TimelineWidget::kAutoEmptyH : static_cast<float>(n) * TimelineWidget::kAutoRowH;
+    return static_cast<float>(n) * TimelineWidget::kAutoRowH + TimelineWidget::kAutoAddH;
 }
 // The track and its automation lanes: the space it takes from the lane column.
 float stackHeight(const Mixer* mixer, std::size_t i) noexcept { return laneHeight(mixer, i) + autoHeight(mixer, i); }
@@ -462,6 +461,55 @@ int autoPointAt(const AutomationLane& lane, const AutomationTargetInfo& info, Re
     return best;
 }
 
+// The "x" at the right of a lane's name, and the "+ lane" button on the row under the lanes.
+RectPx autoRemoveRect(float headsX, float rowTop) noexcept {
+    return RectPx{headsX + TimelineWidget::kHeadW - 8.0f - 14.0f, rowTop + 4.0f, 14.0f, 14.0f};
+}
+RectPx autoAddRect(float headsX, float rowTop) noexcept { return RectPx{headsX + 10.0f, rowTop + 2.0f, 62.0f, 18.0f}; }
+
+// The knobs a track could still get a lane for: the fader, pan, mute, the sends and every knob of its effects,
+// minus the ones that already have a lane.
+struct AutoCandidate {
+    AutomationTarget target;
+    std::string label;
+    float defaultValue{0.0f};
+};
+std::vector<AutoCandidate> autoCandidates(const MixerTrack& t) {
+    std::vector<AutoCandidate> out;
+    std::vector<std::string> taken;
+    for (const auto& e : t.automation.entries()) taken.push_back(e.lane.targetParam());
+    const auto add = [&](const AutomationTarget& target, const std::string& prefix) {
+        const std::string id = target.toString();
+        for (const std::string& s : taken) if (s == id) return;
+        const AutomationTargetInfo info = describeTarget(target, t);
+        if (info.valid) out.push_back(AutoCandidate{target, prefix + info.label, info.defaultValue});
+    };
+    add(AutomationTarget::simple(AutomationTarget::Kind::Gain), "");
+    add(AutomationTarget::simple(AutomationTarget::Kind::Pan), "");
+    add(AutomationTarget::simple(AutomationTarget::Kind::Mute), "");
+    for (std::size_t i = 0; i < std::min(t.sendSlots, kMaxSendsPerTrack); ++i) add(AutomationTarget::sendLevel(static_cast<int>(i)), "");
+    for (std::size_t slot = 0; slot < kMaxFxSlots; ++slot) {
+        const AudioEffect* e = t.fx.at(slot);
+        if (e == nullptr) continue;
+        for (std::size_t p = 0; p < e->paramCount(); ++p) {
+            add(AutomationTarget::fxParam(static_cast<int>(slot), e->typeKey(), e->paramInfo(p).name), "FX " + std::to_string(slot + 1) + " ");
+        }
+    }
+    return out;
+}
+
+// The "+ lane" list: where it is, for update() and render().
+constexpr int kAutoPickRows = 12;
+constexpr float kAutoPickRowH = 20.0f;
+constexpr float kAutoPickW = 230.0f;
+int autoPickVisible(std::size_t candidates) noexcept { return static_cast<int>(std::min<std::size_t>(candidates, kAutoPickRows)); }
+RectPx autoPickPanel(const TimelineState& s, RectPx bounds, int visible) noexcept {
+    const float h = static_cast<float>(visible) * kAutoPickRowH;
+    const float x = std::clamp(s.autoPickX, bounds.x, std::max(bounds.x, bounds.x + bounds.w - kAutoPickW));
+    const float y = std::clamp(s.autoPickY, bounds.y, std::max(bounds.y, bounds.y + bounds.h - h));
+    return RectPx{x, y, kAutoPickW, h};
+}
+
 // One lane: guide lines at 0 / 25 / 50 / 75 / 100 %, the curve with a soft fill under it, a square on every
 // point. `view` is the part of the screen the lanes may draw in; `originX` is where beat 0 is.
 void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const AutomationTargetInfo& info,
@@ -776,6 +824,40 @@ void TimelineWidget::update(
         else tr.automation.publish(std::move(after));
     };
 
+    // The "+ lane" list, while it is open, gets the mouse first: a click adds the lane under it, or closes the list.
+    s.autoPickHot = -1;
+    if (s.autoPickTrack >= 0) {
+        const std::size_t pt = static_cast<std::size_t>(s.autoPickTrack);
+        if (mixer == nullptr || pt >= mixer->trackCount() || mixer->trackAt(pt).isRemoved() ||
+            !mixer->trackAt(pt).automationOpen || m.deselectPressed) {
+            s.autoPickTrack = -1;
+        } else {
+            MixerTrack& tr = mixer->trackAt(pt);
+            const std::vector<AutoCandidate> cands = autoCandidates(tr);
+            const int visible = autoPickVisible(cands.size());
+            const int maxScroll = static_cast<int>(cands.size()) - visible;
+            if (m.wheelY != 0.0f) s.autoPickScroll += m.wheelY > 0.0f ? -1 : 1;
+            s.autoPickScroll = std::clamp(s.autoPickScroll, 0, std::max(0, maxScroll));
+            const RectPx panel = autoPickPanel(s, bounds, visible);
+            if (pointInRect(panel, m.x, m.y)) {
+                const int row = static_cast<int>((m.y - panel.y) / kAutoPickRowH) + s.autoPickScroll;
+                if (row >= 0 && static_cast<std::size_t>(row) < cands.size()) s.autoPickHot = row;
+            }
+            if (cands.empty() || m.leftPressed || m.rightPressed) {
+                if (m.leftPressed && s.autoPickHot >= 0) {
+                    const AutoCandidate& c = cands[static_cast<std::size_t>(s.autoPickHot)];
+                    const std::vector<AutomationLane> before = tr.automation.lanesCopy();
+                    std::vector<AutomationLane> after = before;
+                    after.emplace_back(c.target.toString(), c.defaultValue);
+                    commitAuto(tr, before, std::move(after), "Add Automation Lane");
+                }
+                s.autoPickTrack = -1;
+                s.autoPickHot = -1;
+                return;
+            }
+        }
+    }
+
     // Which point is the mouse over (for the highlight)?
     s.autoHoverTrack = s.autoHoverLane = s.autoHoverPoint = -1;
     if (autoEditable && s.drag == Drag::None) {
@@ -841,7 +923,7 @@ void TimelineWidget::update(
     s.targetScrollY = std::clamp(s.targetScrollY, 0.0f, g.maxScrollY);
 
     // Mouse wheel over the lanes: wheel scrolls up/down, shift + wheel scrolls left/right
-    if (!m.ctrlHeld && pointInRect(g.outer, m.x, m.y)) {
+    if (!m.ctrlHeld && s.autoPickTrack < 0 && pointInRect(g.outer, m.x, m.y)) {
         // A notch moves at most a quarter of what is visible, so small windows don't jump.
         const float stepX = scrollStep(kWheelStepX, g.lanes.w);
         const float stepY = scrollStep(kWheelStepY, g.lanes.h);
@@ -974,6 +1056,32 @@ void TimelineWidget::update(
                     tr.automationOpen = !tr.automationOpen;   // show / hide the automation lanes
                     onButton = true;
                     break;
+                }
+                if (tr.automationOpen) {
+                    // The "x" on a lane removes it; "+ lane" opens the list of knobs.
+                    const float aTop = top + laneHeight(mixer, i);
+                    const std::size_t nl = tr.automation.entries().size();
+                    bool hit = false;
+                    for (std::size_t j = 0; j < nl && !hit; ++j) {
+                        if (!pointInRect(autoRemoveRect(g.heads.x, aTop + static_cast<float>(j) * kAutoRowH), m.x, m.y)) continue;
+                        const std::vector<AutomationLane> before = tr.automation.lanesCopy();
+                        std::vector<AutomationLane> after = before;
+                        after.erase(after.begin() + static_cast<std::ptrdiff_t>(j));
+                        commitAuto(tr, before, std::move(after), "Remove Automation Lane");
+                        hit = true;
+                    }
+                    const RectPx add = autoAddRect(g.heads.x, aTop + static_cast<float>(nl) * kAutoRowH);
+                    if (!hit && pointInRect(add, m.x, m.y)) {
+                        s.autoPickTrack = static_cast<int>(i);
+                        s.autoPickX = add.x;
+                        s.autoPickY = add.y + add.h;
+                        s.autoPickScroll = 0;
+                        hit = true;
+                    }
+                    if (hit) {
+                        onButton = true;
+                        break;
+                    }
                 }
             }
             const int ti = onButton ? -1 : headRowAt();
@@ -2011,10 +2119,7 @@ void TimelineWidget::render(
                     const MixerTrack& tr = mixer->trackAt(i);
                     const auto& lanes = tr.automation.entries();
                     paint.fill(RectPx{originX, aTop, g.totalW, ah}, view, theme::kPaper);
-                    if (lanes.empty()) {
-                        fillHairlineH(paint, originX, aTop + ah - 1.0f, g.totalW, view, theme::kSoft);
-                        continue;
-                    }
+                    fillHairlineH(paint, originX, aTop + ah - 1.0f, g.totalW, view, theme::kSoft);   // under the "+ lane" row
                     const std::uint8_t col = tr.colour;
                     const ColorRgb tint = (col > 0 && col < kTrackColourCount) ? kTrackColours[col] : theme::kShade;
                     for (std::size_t j = 0; j < lanes.size(); ++j) {
@@ -2229,12 +2334,9 @@ void TimelineWidget::render(
                 const auto& lanes = tr.automation.entries();
                 paint.fill(RectPx{g.heads.x + 1.0f, aTop, kHeadW - 1.0f, ah}, g.heads, theme::kPaper);
                 const float textX = g.heads.x + kHeadPadLeftC;
-                const float textW = kHeadW - kHeadPadLeftC - 8.0f;
-                if (lanes.empty()) {
-                    smallWords.text("No automation lanes", textX, aTop + 5.0f, g.heads, theme::kSoft);
-                    fillHairlineH(paint, g.heads.x, aTop + ah - 1.0f, kHeadW, g.heads, theme::kSoft);
-                    continue;
-                }
+                const float textW = kHeadW - kHeadPadLeftC - 8.0f - 18.0f;   // (room for the "x")
+                drawHeaderButton(paint, smallWords, autoAddRect(g.heads.x, aTop + static_cast<float>(lanes.size()) * kAutoRowH), g.heads, "+ lane", false);
+                fillHairlineH(paint, g.heads.x, aTop + ah - 1.0f, kHeadW, g.heads, theme::kSoft);
                 for (std::size_t j = 0; j < lanes.size(); ++j) {
                     const float rowTop = aTop + static_cast<float>(j) * kAutoRowH;
                     if (rowTop + kAutoRowH < g.heads.y || rowTop > g.heads.y + g.heads.h) continue;
@@ -2250,12 +2352,38 @@ void TimelineWidget::render(
                         smallWords.text(hi, textX, rowTop + 19.0f, g.heads, theme::kSoft);
                         smallWords.text(lo, textX, rowTop + kAutoRowH - 18.0f, g.heads, theme::kSoft);
                     }
+                    drawHeaderButton(paint, smallWords, autoRemoveRect(g.heads.x, rowTop), g.heads, "x", false);
                     fillHairlineH(paint, g.heads.x, rowTop + kAutoRowH - 1.0f, kHeadW, g.heads, theme::kSoft);
                 }
             }
 
             // 6. Line between the names and the lanes
             fillHairlineV(paint, bounds.x + kHeadW, bounds.y + kTitleH, bounds.h - kTitleH, bounds, theme::kInk);   // (not through the title row)
+
+            // 6b. The "+ lane" list
+            if (state.autoPickTrack >= 0 && mixer != nullptr && static_cast<std::size_t>(state.autoPickTrack) < mixer->trackCount()) {
+                const std::vector<AutoCandidate> cands = autoCandidates(mixer->trackAt(static_cast<std::size_t>(state.autoPickTrack)));
+                const int visible = autoPickVisible(cands.size());
+                const RectPx panel = autoPickPanel(state, bounds, visible);
+                if (visible > 0) {
+                    paint.fill(RectPx{panel.x + 3.0f, panel.y + 3.0f, panel.w, panel.h}, bounds, theme::kSoft);   // offset shadow
+                    paint.fill(panel, bounds, theme::kPaper);
+                    for (int r = 0; r < visible; ++r) {
+                        const int ci = r + state.autoPickScroll;
+                        if (ci < 0 || static_cast<std::size_t>(ci) >= cands.size()) break;
+                        const RectPx rr{panel.x, panel.y + static_cast<float>(r) * kAutoPickRowH, panel.w, kAutoPickRowH};
+                        if (ci == state.autoPickHot) paint.fill(rr, bounds, theme::kGrid);
+                        const std::string fitted = fitTextCached(smallFont, cands[static_cast<std::size_t>(ci)].label, panel.w - 20.0f, EllipsisMode::End);
+                        smallWords.text(fitted.c_str(), rr.x + 8.0f, rr.y + 4.0f, bounds, theme::kInk);
+                    }
+                    if (static_cast<int>(cands.size()) > visible) {   // a thin bar: there is more, use the wheel
+                        const float frac = static_cast<float>(visible) / static_cast<float>(cands.size());
+                        const float start = static_cast<float>(state.autoPickScroll) / static_cast<float>(cands.size());
+                        paint.fill(RectPx{panel.x + panel.w - 4.0f, panel.y + panel.h * start, 3.0f, panel.h * frac}, bounds, theme::kSoft);
+                    }
+                    paint.outline(panel, bounds, theme::kInk);
+                }
+            }
 
             // 7. The snap list, on top of everything
             if (state.snapOpen) {
