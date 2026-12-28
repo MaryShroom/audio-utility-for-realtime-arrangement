@@ -231,6 +231,29 @@ std::vector<ProjectEffect> parseEffects(const JsonValue& owner) {
     return out;
 }
 
+JsonValue serializeAutomationLanes(const std::vector<AutomationLane>& lanes) {
+    JsonValue::Array arr;
+    arr.reserve(lanes.size());
+    for (const auto& lane : lanes) {
+        JsonValue::Object obj;
+        obj.emplace("targetParam", JsonValue(lane.targetParam()));
+        obj.emplace("defaultValue", JsonValue(static_cast<double>(lane.defaultValue())));
+
+        JsonValue::Array pts;
+        pts.reserve(lane.size());
+        for (const auto& pt : lane.points()) {
+            JsonValue::Object ptObj;
+            ptObj.emplace("beat", JsonValue(pt.beat));
+            ptObj.emplace("value", JsonValue(static_cast<double>(pt.value)));
+            if (pt.shape != AutomationShape::Linear) ptObj.emplace("shape", JsonValue(std::string(automationShapeName(pt.shape))));
+            pts.emplace_back(std::move(ptObj));
+        }
+        obj.emplace("points", JsonValue(std::move(pts)));
+        arr.emplace_back(std::move(obj));
+    }
+    return JsonValue(std::move(arr));
+}
+
 JsonValue serializeReturnBuses(const std::vector<ProjectReturnBus>& buses) {
     JsonValue::Array arr;
     arr.reserve(buses.size());
@@ -241,6 +264,7 @@ JsonValue serializeReturnBuses(const std::vector<ProjectReturnBus>& buses) {
         obj.emplace("mute", JsonValue(bus.mute));
         if (!bus.name.empty()) obj.emplace("name", JsonValue(bus.name));   // old files have none
         if (!bus.fx.empty()) obj.emplace("fx", serializeEffects(bus.fx));
+        if (!bus.automationLanes.empty()) obj.emplace("automationLanes", serializeAutomationLanes(bus.automationLanes));
         arr.emplace_back(std::move(obj));
     }
     return JsonValue(std::move(arr));
@@ -281,29 +305,6 @@ JsonValue serializeClips(const std::vector<ProjectAudioClip>& clips) {
         obj.emplace("fadeOutFrames", JsonValue(c.fadeOutFrames));
         obj.emplace("fadeCurve", JsonValue(fadeCurveToString(c.fadeCurve)));
         if (c.gain != 1.0f) obj.emplace("gain", JsonValue(static_cast<double>(c.gain)));   // only when it is not the default
-        arr.emplace_back(std::move(obj));
-    }
-    return JsonValue(std::move(arr));
-}
-
-JsonValue serializeAutomationLanes(const std::vector<AutomationLane>& lanes) {
-    JsonValue::Array arr;
-    arr.reserve(lanes.size());
-    for (const auto& lane : lanes) {
-        JsonValue::Object obj;
-        obj.emplace("targetParam", JsonValue(lane.targetParam()));
-        obj.emplace("defaultValue", JsonValue(static_cast<double>(lane.defaultValue())));
-
-        JsonValue::Array pts;
-        pts.reserve(lane.size());
-        for (const auto& pt : lane.points()) {
-            JsonValue::Object ptObj;
-            ptObj.emplace("beat", JsonValue(pt.beat));
-            ptObj.emplace("value", JsonValue(static_cast<double>(pt.value)));
-            if (pt.shape != AutomationShape::Linear) ptObj.emplace("shape", JsonValue(std::string(automationShapeName(pt.shape))));
-            pts.emplace_back(std::move(ptObj));
-        }
-        obj.emplace("points", JsonValue(std::move(pts)));
         arr.emplace_back(std::move(obj));
     }
     return JsonValue(std::move(arr));
@@ -488,6 +489,40 @@ ProjectLoadResult loadProjectFromFile(
     }
 
     const unsigned int savedSampleRate = out.transport.sampleRate;   // the rate the file's frame numbers are in
+    // The "automationLanes" of a track or a return bus. Format 3 stores "beat"; older files stored "frame" at
+    // the file's sample rate and tempo: converted here (the tempo is read before the tracks).
+    const auto parseLanes = [&](const JsonValue& owner) {
+        std::vector<AutomationLane> lanes;
+        const JsonValue* lanesArr = getField(owner, "automationLanes");
+        if (lanesArr == nullptr || !lanesArr->isArray()) return lanes;
+        for (const JsonValue& lVal : *lanesArr->asArray()) {
+            if (!lVal.isObject()) continue;
+
+            const std::string param = getStringField(lVal, "targetParam").value_or("");
+            const float defVal = static_cast<float>(getNumberField(lVal, "defaultValue").value_or(1.0));
+            AutomationLane lane(param, defVal);
+
+            if (const JsonValue* ptsArr = getField(lVal, "points"); ptsArr && ptsArr->isArray()) {
+                for (const JsonValue& pVal : *ptsArr->asArray()) {
+                    if (!pVal.isObject()) continue;
+
+                    const auto val = getNumberField(pVal, "value");
+                    if (!val) continue;
+                    if (const auto beat = getNumberField(pVal, "beat")) {
+                        // "shape" is missing in older files and when it is Linear
+                        const AutomationShape shape = automationShapeFromName(getStringField(pVal, "shape").value_or(""));
+                        lane.addOrSetPoint(*beat, static_cast<float>(*val), shape);
+                    } else if (const auto frame = getSizeTField(pVal, "frame")) {
+                        const double framesPerBeat = static_cast<double>(savedSampleRate) * 60.0 / out.transport.bpm;
+                        lane.addOrSetPoint(static_cast<double>(*frame) / framesPerBeat, static_cast<float>(*val));
+                    }
+                }
+            }
+            lanes.push_back(std::move(lane));
+        }
+        return lanes;
+    };
+
     const unsigned int targetSampleRate =
         overrideSampleRate.value_or(out.transport.sampleRate);
     out.transport.sampleRate = targetSampleRate;
@@ -606,35 +641,7 @@ ProjectLoadResult loadProjectFromFile(
                 }
             }
 
-            if (const JsonValue* lanesArr = getField(trVal, "automationLanes"); lanesArr && lanesArr->isArray()) {
-                for (const JsonValue& lVal : *lanesArr->asArray()) {
-                    if (!lVal.isObject()) continue;
-
-                    const std::string param = getStringField(lVal, "targetParam").value_or("");
-                    const float defVal = static_cast<float>(getNumberField(lVal, "defaultValue").value_or(1.0));
-                    AutomationLane lane(param, defVal);
-
-                    if (const JsonValue* ptsArr = getField(lVal, "points"); ptsArr && ptsArr->isArray()) {
-                        for (const JsonValue& pVal : *ptsArr->asArray()) {
-                            if (!pVal.isObject()) continue;
-
-                            const auto val = getNumberField(pVal, "value");
-                            if (!val) continue;
-                            // Format 3 stores "beat". Older files stored "frame" at the file's sample rate
-                            // and tempo: convert it (the tempo is read before the tracks).
-                            if (const auto beat = getNumberField(pVal, "beat")) {
-                                // "shape" is missing in older files and when it is Linear
-                                const AutomationShape shape = automationShapeFromName(getStringField(pVal, "shape").value_or(""));
-                                lane.addOrSetPoint(*beat, static_cast<float>(*val), shape);
-                            } else if (const auto frame = getSizeTField(pVal, "frame")) {
-                                const double framesPerBeat = static_cast<double>(savedSampleRate) * 60.0 / out.transport.bpm;
-                                lane.addOrSetPoint(static_cast<double>(*frame) / framesPerBeat, static_cast<float>(*val));
-                            }
-                        }
-                    }
-                    track.automationLanes.push_back(std::move(lane));
-                }
-            }
+            track.automationLanes = parseLanes(trVal);
 
             if (const JsonValue* sendsArr = getField(trVal, "sends"); sendsArr && sendsArr->isArray()) {
                 for (const JsonValue& sVal : *sendsArr->asArray()) {
@@ -730,6 +737,7 @@ ProjectLoadResult loadProjectFromFile(
             if (const auto m = getBoolField(bVal, "mute")) bus.mute = *m;
             if (const auto n = getStringField(bVal, "name")) bus.name = *n;
             bus.fx = parseEffects(bVal);
+            bus.automationLanes = parseLanes(bVal);
             out.returnBuses.push_back(bus);
         }
     }

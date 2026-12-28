@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "AudioTrack.hpp"
+#include "AutomationRig.hpp"
 #include "MidiTrack.hpp"
 #include "ClapHost.hpp"
 #include "FxChain.hpp"
@@ -66,6 +67,7 @@ struct ReturnBus {
     std::atomic<bool> mute{false};
     std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
     FxChain fx;   // built-in effects, after the CLAP plugin and before the bus fader
+    AutomationRig automation;   // the lanes that move this bus's knobs while it plays (publish: UI thread)
     // Plugin delay compensation: holds the bus back so it lines up with the slowest bus. Audio thread only.
     SampleDelayLine compDelay;
     bool compDelayHot{false};   // the delay line holds sound (to be cleared when the bus is skipped)
@@ -135,6 +137,7 @@ struct MixerTrack {
     std::atomic<bool> removed{false};
     std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
     FxChain fx;   // built-in effects, after the CLAP plugin and before the sends and the fader
+    AutomationRig automation;   // the lanes that move this track's knobs while it plays (publish: UI thread)
     // Plugin delay compensation: holds the track back (after its effects, before its sends and fader) so it
     // lines up with the slowest track. Audio thread only.
     SampleDelayLine compDelay;
@@ -369,6 +372,10 @@ private:
     };
     [[nodiscard]] std::size_t compensationCapacity() const noexcept;   // frames, from the sample rate
     void planCompensation(std::size_t trackCount, std::size_t busCount, CompensationPlan& plan) const noexcept;
+    // Audio thread, once a block while playing: moves the knobs the automation lanes point at to their value
+    // for this block (see the .cpp for which moment of the song each knob reads).
+    void applyAutomation(std::size_t startFrame, std::size_t trackCount, std::size_t busCount,
+                         const CompensationPlan& plan) noexcept;
 
     std::array<std::unique_ptr<MixerTrack>, kMaxTracks> tracks_{};
     std::atomic<std::size_t> trackCount_{0};

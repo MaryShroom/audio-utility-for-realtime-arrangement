@@ -15,25 +15,6 @@
 
 namespace {
 
-void applySessionAutomationForFrame(
-    Mixer& mixer,
-    const ProjectSession& session,
-    std::size_t frame,
-    double framesPerBeat
-) noexcept {
-    const std::size_t count = std::min(mixer.trackCount(), session.tracks.size());
-    for (std::size_t i = 0; i < count; ++i) {
-        MixerTrack& mTrack = mixer.trackAt(i);
-        for (const AutomationLane& lane : session.tracks[i].automationLanes) {
-            if (lane.targetParam() == "track.gain") {
-                mTrack.setGain(lane.valueAtFrame(frame, framesPerBeat));
-            } else if (lane.targetParam() == "track.pan") {
-                mTrack.setPan(lane.valueAtFrame(frame, framesPerBeat));
-            }
-        }
-    }
-}
-
 // Frames in one beat at the session's tempo (120 BPM when the tempo is bad).
 double sessionFramesPerBeat(const ProjectSession& session, unsigned int sampleRate) noexcept {
     const double bpm = (std::isfinite(session.transport.bpm) && session.transport.bpm > 0.0)
@@ -224,7 +205,6 @@ bool OfflineRenderJob::step(double budgetSeconds) {
             metronome_->renderBlock(std::span<float>(clickMono_).first(nFrames), *transport_, blockStartFrame, nFrames);
         }
         if (config_.renderTracks) {
-            applySessionAutomationForFrame(*mixer_, session_, blockStartFrame, sessionFramesPerBeat(session_, config_.sampleRate));
             mixer_->renderMaster(blockStartFrame, nFrames, std::span<float>(mixLeft_).first(nFrames),
                                  std::span<float>(mixRight_).first(nFrames));
         }

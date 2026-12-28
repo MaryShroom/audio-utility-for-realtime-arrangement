@@ -199,6 +199,26 @@ void FxChain::copyFrom(const FxChain& other) {
     }
 }
 
+bool FxChain::automateParam(std::size_t slot, const char* typeKey, const char* paramName, float value) noexcept {
+    if (slot >= kMaxFxSlots || typeKey == nullptr || paramName == nullptr || !std::isfinite(value)) return false;
+    busy_.store(true, std::memory_order_seq_cst);   // same handshake as process(): remove() waits for us
+    bool done = false;
+    if (AudioEffect* e = slots_[slot].live.load(std::memory_order_seq_cst);
+        e != nullptr && std::strcmp(e->typeKey(), typeKey) == 0) {
+        for (std::size_t i = 0; i < e->paramCount(); ++i) {
+            const EffectParamInfo info = e->paramInfo(i);
+            if (std::strcmp(info.name, paramName) != 0) continue;
+            float v = std::clamp(value, info.minValue, info.maxValue);
+            if (info.kind == EffectParamInfo::Kind::Choice) v = std::round(v);
+            e->setParam(i, v);
+            done = true;
+            break;
+        }
+    }
+    busy_.store(false, std::memory_order_seq_cst);
+    return done;
+}
+
 bool FxChain::active() const noexcept {
     for (const auto& s : slots_) {
         if (s.live.load(std::memory_order_acquire) != nullptr) return true;

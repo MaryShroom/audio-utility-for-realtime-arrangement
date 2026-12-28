@@ -103,6 +103,14 @@ public:
     // UI thread. Asks every effect again and stores the new sum. The chain calls it itself; call it when a
     // plugin says its latency changed.
     void updateLatency() noexcept;
+    // Audio thread (automation). Sets one knob of the effect in `slot`, but only when that effect is of type
+    // `typeKey` and has a knob called `paramName` (else nothing happens and false comes back). The value is
+    // kept inside the knob's range; a Choice knob takes the nearest whole number.
+    bool automateParam(std::size_t slot, const char* typeKey, const char* paramName, float value) noexcept;
+    // Audio thread. The latency of the effects before `slot`: sound that reaches the slot is that late.
+    [[nodiscard]] std::uint32_t latencyBeforeSlot(std::size_t slot) const noexcept {
+        return slot < kMaxFxSlots ? slots_[slot].latencyBefore.load(std::memory_order_acquire) : 0u;
+    }
     // Audio thread. True when at least one effect is in the chain.
     [[nodiscard]] bool active() const noexcept;
 

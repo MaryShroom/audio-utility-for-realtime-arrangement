@@ -41,6 +41,7 @@ struct ProjectReturnBus {
     bool mute{false};
     std::string name;   // empty = not named ("Bus N")
     std::vector<ProjectEffect> fx;   // optional in the file
+    std::vector<AutomationLane> automationLanes;   // optional in the file
 };
 
 struct ProjectTransportData {

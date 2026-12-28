@@ -1,5 +1,7 @@
 #include "Mixer.hpp"
 
+#include "AudioClip.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -149,6 +151,75 @@ void Mixer::planCompensation(std::size_t trackCount, std::size_t busCount, Compe
     plan.total = static_cast<std::uint32_t>(std::min<std::uint64_t>(total, 0xFFFFFFFFu));
 }
 
+void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std::size_t busCount,
+                            const CompensationPlan& plan) noexcept {
+    if (midiTransport_ == nullptr) return;   // the tempo comes from there
+    const double bpm = midiTransport_->bpm();
+    if (!(bpm > 0.0)) return;
+    const double framesPerBeat = sampleRate_ * 60.0 / bpm;
+
+    // A knob is read for the sound it works on. With plugin delay compensation that sound left its clip a
+    // while ago, so the lane is read that many samples before the playhead (not before the song start).
+    const auto valueAt = [&](const AutomationLane& lane, std::uint32_t delay) noexcept {
+        const std::size_t frame = startFrame > delay ? startFrame - delay : 0;
+        const float v = lane.valueAtFrame(frame, framesPerBeat);
+        return std::isfinite(v) ? v : lane.defaultValue();
+    };
+    using Kind = AutomationTarget::Kind;
+    const float gainMax = AudioClip::kMaxGain;
+
+    for (std::size_t ti = 0; ti < trackCount && ti < kMaxTracks; ++ti) {
+        MixerTrack* t = tracks_[ti].get();
+        if (t == nullptr || t->isRemoved()) continue;
+        // The fader, the pan and the sends come after the track's effects and its hold-back: the sound is
+        // plan.slowestTrack late there. Mute works on the track's input.
+        t->automation.forEach([&](const AutomationRig::Entry& e) noexcept {
+            switch (e.target.kind) {
+                case Kind::Gain: t->setGain(std::clamp(valueAt(e.lane, plan.slowestTrack), 0.0f, gainMax)); break;
+                case Kind::Pan: t->setPan(valueAt(e.lane, plan.slowestTrack)); break;
+                case Kind::Mute: t->setMute(valueAt(e.lane, 0) >= 0.5f); break;
+                case Kind::SendLevel:
+                    if (e.target.index >= 0 && static_cast<std::size_t>(e.target.index) < kMaxSendsPerTrack) {
+                        t->sends[static_cast<std::size_t>(e.target.index)].level.store(
+                            std::clamp(valueAt(e.lane, plan.slowestTrack), 0.0f, 1.0f), std::memory_order_release);
+                    }
+                    break;
+                case Kind::EffectParam:
+                    if (e.target.index >= 0) {
+                        const auto slot = static_cast<std::size_t>(e.target.index);
+                        t->fx.automateParam(slot, e.target.effectType.c_str(), e.target.paramName.c_str(),
+                                            valueAt(e.lane, t->fx.latencyBeforeSlot(slot)));
+                    }
+                    break;
+                case Kind::ClapParam:   // AURA does not list a plugin's parameters yet
+                case Kind::Unknown: break;
+            }
+        });
+    }
+
+    for (std::size_t bi = 0; bi < busCount && bi < kMaxReturnBuses; ++bi) {
+        ReturnBus& bus = returnBuses_[bi];
+        // A bus gets its sound after the tracks' hold-back; its fader and pan come after its own effects.
+        bus.automation.forEach([&](const AutomationRig::Entry& e) noexcept {
+            switch (e.target.kind) {
+                case Kind::Gain: bus.setGain(std::clamp(valueAt(e.lane, plan.total), 0.0f, gainMax)); break;
+                case Kind::Pan: bus.setPan(valueAt(e.lane, plan.total)); break;
+                case Kind::Mute: bus.setMute(valueAt(e.lane, plan.slowestTrack) >= 0.5f); break;
+                case Kind::EffectParam:
+                    if (e.target.index >= 0) {
+                        const auto slot = static_cast<std::size_t>(e.target.index);
+                        bus.fx.automateParam(slot, e.target.effectType.c_str(), e.target.paramName.c_str(),
+                                             valueAt(e.lane, plan.slowestTrack + bus.fx.latencyBeforeSlot(slot)));
+                    }
+                    break;
+                case Kind::SendLevel:   // buses have no sends
+                case Kind::ClapParam:
+                case Kind::Unknown: break;
+            }
+        });
+    }
+}
+
 std::uint32_t Mixer::totalLatencySamples() const noexcept {
     const std::size_t busCount = std::min(returnBusesInUse_.load(std::memory_order_acquire), returnBuses_.size());
     CompensationPlan plan;
@@ -258,6 +329,7 @@ MixerTrack& Mixer::duplicateTrack(std::size_t index, const std::string& nameSuff
     copy->fx.configure(sampleRate_, maxFrames_);
     copy->compDelay.prepare(compensationCapacity());
     copy->fx.copyFrom(src.fx);   // same effects, same settings (separate instances)
+    copy->automation.publish(src.automation.lanesCopy());   // and the same automation
     copy->sendSlots = src.sendSlots;
     for (std::size_t i = 0; i < kMaxSendsPerTrack; ++i) {
         const SendSlot& from = src.sends[i];
@@ -516,6 +588,8 @@ void Mixer::renderMaster(
     // Plugin delay compensation: how long each track, each bus and the direct sum is held back.
     CompensationPlan plan;
     planCompensation(activeTracks, busCount, plan);
+    // Automation lanes move the knobs while the song plays (not while only the tails ring out).
+    if (!tailOnly) applyAutomation(startFrame, activeTracks, busCount, plan);
     // The tracks add into the master straight, or (when the direct sum has to wait for a slow bus) into
     // their own buffers that go through a delay line first.
     const bool directSeparate = (plan.direct > 0 || directDelayHot_) && directLeft_.size() >= framesToRender &&
