@@ -186,6 +186,26 @@ private:
     float after_;
 };
 
+// Replaces a track's automation lanes (adding, moving or deleting a point, changing a shape). The curve
+// may already be set when the command runs (a point drag publishes as it goes); executing again is harmless.
+// The track must outlive the command: clear the undo stack when tracks are removed.
+class SetAutomationCommand final : public Command {
+public:
+    SetAutomationCommand(MixerTrack& track, std::vector<AutomationLane> before, std::vector<AutomationLane> after,
+                         std::string label)
+        : track_(&track), before_(std::move(before)), after_(std::move(after)), label_(std::move(label)) {}
+
+    [[nodiscard]] std::string label() const override { return label_; }
+    void execute() override { track_->automation.publish(after_); }
+    void undo() override { track_->automation.publish(before_); }
+
+private:
+    MixerTrack* track_;
+    std::vector<AutomationLane> before_;
+    std::vector<AutomationLane> after_;
+    std::string label_;
+};
+
 // Everything one send slot holds.
 struct SendSettings {
     std::size_t bus{0};

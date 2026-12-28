@@ -89,6 +89,24 @@ public:
         return true;
     }
 
+    // Moves point `index` to a new beat and value. The caller keeps the beat between the neighbours
+    // (the order must stay sorted); a beat outside them is clamped here with a small gap.
+    bool movePoint(std::size_t index, double beat, float value) noexcept {
+        if (index >= points_.size() || !std::isfinite(beat)) return false;
+        constexpr double kGap = 1e-3;
+        const double lo = index == 0 ? 0.0 : points_[index - 1].beat + kGap;
+        const double hi = index + 1 >= points_.size() ? 1e9 : points_[index + 1].beat - kGap;
+        points_[index].beat = std::clamp(beat, lo, std::max(lo, hi));
+        points_[index].value = value;
+        return true;
+    }
+
+    bool removePointIndex(std::size_t index) {
+        if (index >= points_.size()) return false;
+        points_.erase(points_.begin() + static_cast<std::ptrdiff_t>(index));
+        return true;
+    }
+
     bool removePointAt(double beat) {
         auto it = std::lower_bound(
             points_.begin(), points_.end(), beat,

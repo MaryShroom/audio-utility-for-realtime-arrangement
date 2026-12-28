@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioClip.hpp"
+#include "AutomationLane.hpp"
 #include "MidiClip.hpp"
 
 #include <cstddef>
@@ -13,7 +14,7 @@ namespace aura::ui {
     // Things the timeline remembers between frames. main.cpp owns one of these.
     struct TimelineState {
         enum class Drag : std::uint8_t { None, Ruler, VScroll, HScroll, ClipMove, ClipTrimStart, ClipTrimEnd, FadeIn, FadeOut,
-                          Region, LoopStart, LoopEnd, LaneResize };
+                          Region, LoopStart, LoopEnd, LaneResize, AutoPoint };
 
         float pxPerBeat{20.0f};   // horizontal zoom: width of one beat in pixels
         float scrollX{0.0f};      // pixels scrolled to the right
@@ -28,6 +29,22 @@ namespace aura::ui {
         float resizeStartY{0.0f};
         float resizeStartH{0.0f};
         bool laneResizeCursor{false};   // the mouse is on such an edge (or dragging it): UiMain shows the up-down cursor
+
+        // Dragging a point of an automation lane (Drag::AutoPoint). The lanes are copied at the press, changed in
+        // autoWork while the mouse moves (and published so the sound follows), and one undo step is made at the release.
+        int autoTrack{-1};
+        int autoLane{-1};
+        int autoPoint{-1};
+        bool autoChanged{false};
+        bool autoMoved{false};     // the mouse has left its press spot (a click without a move changes nothing)
+        float autoPressX{0.0f};
+        float autoPressY{0.0f};
+        std::vector<AutomationLane> autoBefore;
+        std::vector<AutomationLane> autoWork;
+        // The point under the mouse (for the highlight); -1 = none.
+        int autoHoverTrack{-1};
+        int autoHoverLane{-1};
+        int autoHoverPoint{-1};
 
         // Selected clip (-1 = none). The index is into the track's clip list.
         int selTrack{-1};
