@@ -15,7 +15,7 @@ namespace aura::ui {
     // Things the timeline remembers between frames. main.cpp owns one of these.
     struct TimelineState {
         enum class Drag : std::uint8_t { None, Ruler, VScroll, HScroll, ClipMove, ClipTrimStart, ClipTrimEnd, FadeIn, FadeOut,
-                          Region, LoopStart, LoopEnd, LaneResize, AutoPoint };
+                          Region, LoopStart, LoopEnd, LaneResize, AutoPoint, AutoItem };
 
         float pxPerBeat{20.0f};   // horizontal zoom: width of one beat in pixels
         float scrollX{0.0f};      // pixels scrolled to the right
@@ -37,6 +37,11 @@ namespace aura::ui {
         int autoLane{-1};
         int autoPoint{-1};
         bool autoChanged{false};
+        // Dragging an automation item on a lane's strip (Drag::AutoItem; autoTrack / autoLane / autoBefore / autoWork
+        // as above, autoPoint is the item's index): moving it, or changing its length from its right edge.
+        bool autoItemResize{false};
+        bool autoItemCopy{false};    // Ctrl was held: the item being dragged is a new linked copy
+        double autoItemGrab{0.0};    // how far into the item (in beats) the mouse took it
         bool autoTension{false};   // the drag bends the segment that starts at autoPoint (instead of moving the point)
         bool autoMoved{false};     // the mouse has left its press spot (a click without a move changes nothing)
         float autoPressX{0.0f};

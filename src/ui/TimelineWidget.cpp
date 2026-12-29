@@ -1251,6 +1251,39 @@ void TimelineWidget::update(
                     commitAuto(tr, before, std::move(work), "Add Automation Item");
                 }
             }
+            if (inStrip && !m.leftDoubleClicked) {
+                // Press on the strip: the right edge of an item changes its length, the rest of it moves it
+                // (with Ctrl: a linked copy moves, the item stays).
+                const double hereBeat = beatAtX(m.x);
+                int ii = -1;
+                bool resize = false;
+                for (std::size_t k = 0; k < lane.items().size(); ++k) {
+                    if (std::fabs(autoOriginX + static_cast<float>(lane.itemEnd(k)) * beatPx - m.x) <= 5.0f) { ii = static_cast<int>(k); resize = true; break; }
+                }
+                if (ii < 0) ii = lane.itemIndexAt(hereBeat);
+                bool copy = false;
+                if (ii >= 0 && !resize && m.ctrlHeld) {
+                    const AutomationItem src = lane.items()[static_cast<std::size_t>(ii)];
+                    ii = lane.addItem(src.pattern, src.start, src.length);   // (nothing is kept unless it is moved)
+                    copy = ii >= 0;
+                }
+                if (ii >= 0) {
+                    s.drag = Drag::AutoItem;
+                    s.autoTrack = autoHit.track;
+                    s.autoLane = autoHit.lane;
+                    s.autoPoint = ii;
+                    s.autoItemResize = resize;
+                    s.autoItemCopy = copy;
+                    s.autoItemGrab = hereBeat - lane.items()[static_cast<std::size_t>(ii)].start;
+                    s.autoChanged = false;
+                    s.autoMoved = false;
+                    s.autoTension = false;
+                    s.autoPressX = m.x;
+                    s.autoPressY = m.y;
+                    s.autoBefore = std::move(before);
+                    s.autoWork = std::move(work);
+                }
+            }
             if (!inStrip && pi < 0 && hi < 0 && m.leftDoubleClicked) {
                 const double beat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
                 lane.addOrSetPoint(beat, autoValueAtY(autoPlot(autoHit.row), autoHit.info, m.y),
@@ -1678,6 +1711,50 @@ void TimelineWidget::update(
     }
     // Dragging an automation point: the point follows the mouse (beat snapped, between its neighbours; value inside the
     // knob's range) and the lanes are published as it goes, so the sound follows. One undo step at the release.
+    if (s.drag == Drag::AutoItem) {
+        const std::size_t at = static_cast<std::size_t>(std::max(s.autoTrack, 0));
+        const std::size_t al = static_cast<std::size_t>(std::max(s.autoLane, 0));
+        const bool ok = m.leftDown && mixer != nullptr && s.autoTrack >= 0 && at < mixer->trackCount() &&
+                        !mixer->trackAt(at).isRemoved() && al < s.autoWork.size() &&
+                        s.autoPoint >= 0 && static_cast<std::size_t>(s.autoPoint) < s.autoWork[al].items().size();
+        if (ok) {
+            if (std::fabs(m.x - s.autoPressX) >= 2.0f) s.autoMoved = true;
+            if (s.autoMoved) {
+                AutomationLane& lane = s.autoWork[al];
+                const std::size_t ii = static_cast<std::size_t>(s.autoPoint);
+                const AutomationItem cur = lane.items()[ii];
+                const double minLen = std::max(snapStep, 0.0625);
+                if (s.autoItemResize) {
+                    double len = std::max(snapBeat(beatAtX(m.x)) - cur.start, minLen);
+                    if (ii + 1 < lane.items().size()) len = std::min(len, std::max(lane.items()[ii + 1].start - cur.start, minLen));   // (not under the next item)
+                    if (len != cur.length && lane.setItemLength(ii, len)) {
+                        s.autoChanged = true;
+                        mixer->trackAt(at).automation.publish(s.autoWork);
+                    }
+                } else {
+                    const double start = std::max(0.0, snapBeat(beatAtX(m.x) - s.autoItemGrab));
+                    if (start != cur.start || s.autoItemCopy) {
+                        const int ni = lane.moveItem(ii, start);
+                        if (ni >= 0) s.autoPoint = ni;
+                        if (start != cur.start) {
+                            s.autoChanged = true;
+                            mixer->trackAt(at).automation.publish(s.autoWork);
+                        }
+                    }
+                }
+            }
+        } else {
+            if (s.autoChanged && mixer != nullptr && at < mixer->trackCount() && !mixer->trackAt(at).isRemoved()) {
+                commitAuto(mixer->trackAt(at), std::move(s.autoBefore), std::move(s.autoWork),
+                           s.autoItemCopy ? "Copy Automation Item" : s.autoItemResize ? "Resize Automation Item" : "Move Automation Item");
+            }
+            s.drag = Drag::None;
+            s.autoTrack = s.autoLane = s.autoPoint = -1;
+            s.autoChanged = s.autoMoved = s.autoTension = s.autoItemResize = s.autoItemCopy = false;
+            s.autoBefore.clear();
+            s.autoWork.clear();
+        }
+    }
     if (s.drag == Drag::AutoPoint) {
         const std::size_t at = static_cast<std::size_t>(std::max(s.autoTrack, 0));
         const std::size_t al = static_cast<std::size_t>(std::max(s.autoLane, 0));
