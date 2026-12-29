@@ -231,6 +231,20 @@ std::vector<ProjectEffect> parseEffects(const JsonValue& owner) {
     return out;
 }
 
+JsonValue serializeAutomationPoints(const std::vector<AutomationPoint>& points) {
+    JsonValue::Array pts;
+    pts.reserve(points.size());
+    for (const auto& pt : points) {
+        JsonValue::Object ptObj;
+        ptObj.emplace("beat", JsonValue(pt.beat));
+        ptObj.emplace("value", JsonValue(static_cast<double>(pt.value)));
+        if (pt.shape != AutomationShape::Linear) ptObj.emplace("shape", JsonValue(std::string(automationShapeName(pt.shape))));
+        if (pt.tension != 0.0f) ptObj.emplace("tension", JsonValue(static_cast<double>(pt.tension)));
+        pts.emplace_back(std::move(ptObj));
+    }
+    return JsonValue(std::move(pts));
+}
+
 JsonValue serializeAutomationLanes(const std::vector<AutomationLane>& lanes) {
     JsonValue::Array arr;
     arr.reserve(lanes.size());
@@ -239,17 +253,28 @@ JsonValue serializeAutomationLanes(const std::vector<AutomationLane>& lanes) {
         obj.emplace("targetParam", JsonValue(lane.targetParam()));
         obj.emplace("defaultValue", JsonValue(static_cast<double>(lane.defaultValue())));
 
-        JsonValue::Array pts;
-        pts.reserve(lane.size());
-        for (const auto& pt : lane.points()) {
-            JsonValue::Object ptObj;
-            ptObj.emplace("beat", JsonValue(pt.beat));
-            ptObj.emplace("value", JsonValue(static_cast<double>(pt.value)));
-            if (pt.shape != AutomationShape::Linear) ptObj.emplace("shape", JsonValue(std::string(automationShapeName(pt.shape))));
-            if (pt.tension != 0.0f) ptObj.emplace("tension", JsonValue(static_cast<double>(pt.tension)));
-            pts.emplace_back(std::move(ptObj));
+        obj.emplace("points", serializeAutomationPoints(lane.points()));
+        if (!lane.items().empty()) {
+            // Items (see AutomationItem): the patterns they play and where. Missing in older files.
+            JsonValue::Array patterns;
+            for (const AutomationPattern& p : lane.patterns()) {
+                JsonValue::Object po;
+                po.emplace("id", JsonValue(static_cast<double>(p.id)));
+                po.emplace("length", JsonValue(p.length));
+                po.emplace("points", serializeAutomationPoints(p.points));
+                patterns.emplace_back(std::move(po));
+            }
+            obj.emplace("patterns", JsonValue(std::move(patterns)));
+            JsonValue::Array items;
+            for (const AutomationItem& it : lane.items()) {
+                JsonValue::Object io;
+                io.emplace("pattern", JsonValue(static_cast<double>(it.pattern)));
+                io.emplace("start", JsonValue(it.start));
+                io.emplace("length", JsonValue(it.length));
+                items.emplace_back(std::move(io));
+            }
+            obj.emplace("items", JsonValue(std::move(items)));
         }
-        obj.emplace("points", JsonValue(std::move(pts)));
         arr.emplace_back(std::move(obj));
     }
     return JsonValue(std::move(arr));
@@ -523,6 +548,45 @@ ProjectLoadResult loadProjectFromFile(
                     } else if (const auto frame = getSizeTField(pVal, "frame")) {
                         const double framesPerBeat = static_cast<double>(savedSampleRate) * 60.0 / out.transport.bpm;
                         lane.addOrSetPoint(static_cast<double>(*frame) / framesPerBeat, static_cast<float>(*val));
+                    }
+                }
+            }
+            // Items: "patterns" (id, length, points in the pattern's beats) and "items" (pattern, start, length).
+            // An item whose pattern is missing is dropped; both are missing in older files.
+            if (const JsonValue* patArr = getField(lVal, "patterns"); patArr && patArr->isArray()) {
+                std::vector<std::pair<std::uint32_t, std::uint32_t>> idMap;   // (id in the file, id in the lane)
+                for (const JsonValue& pv : *patArr->asArray()) {
+                    if (!pv.isObject()) continue;
+                    const auto fileId = getNumberField(pv, "id");
+                    const auto length = getNumberField(pv, "length");
+                    if (!fileId || !length) continue;
+                    AutomationLane tmp;   // (just to sort the points the same way a lane does)
+                    if (const JsonValue* pp = getField(pv, "points"); pp && pp->isArray()) {
+                        for (const JsonValue& pt : *pp->asArray()) {
+                            const auto b = getNumberField(pt, "beat");
+                            const auto v = getNumberField(pt, "value");
+                            if (!b || !v) continue;
+                            tmp.addOrSetPoint(*b, static_cast<float>(*v), automationShapeFromName(getStringField(pt, "shape").value_or("")));
+                            if (const auto t = getNumberField(pt, "tension")) {
+                                for (std::size_t k = 0; k < tmp.points().size(); ++k) {
+                                    if (tmp.points()[k].beat == std::max(0.0, *b)) tmp.setTension(k, static_cast<float>(*t));
+                                }
+                            }
+                        }
+                    }
+                    const std::uint32_t id = lane.addPattern(*length, tmp.points());
+                    if (id != 0) idMap.emplace_back(static_cast<std::uint32_t>(*fileId), id);
+                }
+                if (const JsonValue* itArr = getField(lVal, "items"); itArr && itArr->isArray()) {
+                    for (const JsonValue& iv : *itArr->asArray()) {
+                        if (!iv.isObject()) continue;
+                        const auto pat = getNumberField(iv, "pattern");
+                        const auto start = getNumberField(iv, "start");
+                        const auto length = getNumberField(iv, "length");
+                        if (!pat || !start || !length) continue;
+                        for (const auto& [fileId, laneId] : idMap) {
+                            if (fileId == static_cast<std::uint32_t>(*pat)) { lane.addItem(laneId, *start, *length); break; }
+                        }
                     }
                 }
             }

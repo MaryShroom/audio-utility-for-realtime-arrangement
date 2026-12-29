@@ -55,6 +55,24 @@ struct AutomationPoint {
     float tension{0.0f};
 };
 
+// A stretch of curve that can be put on a lane more than once (an "automation item"). `points` are in the
+// pattern's own beats, 0 .. length. Items that use the same pattern share it: bend it once and every one of
+// them changes.
+struct AutomationPattern {
+    std::uint32_t id{0};
+    double length{4.0};
+    std::vector<AutomationPoint> points;
+};
+
+// Where a pattern plays on the lane: from `start` for `length` beats, starting over when the pattern ends (so a
+// longer item loops it). Where items follow each other the later start wins, so an item ends where the next
+// one begins. Outside every item the lane's own points apply, as before.
+struct AutomationItem {
+    std::uint32_t pattern{0};
+    double start{0.0};
+    double length{4.0};
+};
+
 class AutomationLane {
 public:
     explicit AutomationLane(std::string targetParam = {}, float defaultValue = 1.0f)
@@ -157,9 +175,121 @@ public:
         return false;
     }
 
-    // Real-time safe read: no allocations or locks. Between two points the first point's shape decides;
-    // flat before the first and after the last; the default value when there are no points.
-    [[nodiscard]] float valueAtBeat(double beat) const noexcept {
+    // ---- Items (see AutomationItem). Everything here is for the UI thread, except the reads. ----
+    [[nodiscard]] const std::vector<AutomationItem>& items() const noexcept { return items_; }
+    [[nodiscard]] const std::vector<AutomationPattern>& patterns() const noexcept { return patterns_; }
+    [[nodiscard]] const AutomationPattern* findPattern(std::uint32_t id) const noexcept {
+        for (const AutomationPattern& p : patterns_) if (p.id == id) return &p;
+        return nullptr;
+    }
+
+    // A new pattern; returns its id (0 = refused). Points are sorted and clamped into 0 .. length.
+    std::uint32_t addPattern(double length, std::vector<AutomationPoint> points) {
+        if (!(length > 0.0) || !std::isfinite(length)) return 0;
+        std::uint32_t id = 1;
+        for (const AutomationPattern& p : patterns_) id = std::max(id, p.id + 1);
+        patterns_.push_back(AutomationPattern{id, length, {}});
+        setPatternPoints(id, std::move(points));
+        return id;
+    }
+    // Replaces a pattern's points (sorted, clamped into 0 .. length, doubles at one beat dropped).
+    bool setPatternPoints(std::uint32_t id, std::vector<AutomationPoint> points) {
+        for (AutomationPattern& p : patterns_) {
+            if (p.id != id) continue;
+            points.erase(std::remove_if(points.begin(), points.end(), [](const AutomationPoint& pt) noexcept {
+                             return !std::isfinite(pt.beat) || !std::isfinite(pt.value);
+                         }), points.end());
+            for (AutomationPoint& pt : points) {
+                pt.beat = std::clamp(pt.beat, 0.0, p.length);
+                pt.tension = std::isfinite(pt.tension) ? std::clamp(pt.tension, -1.0f, 1.0f) : 0.0f;
+            }
+            std::stable_sort(points.begin(), points.end(), [](const AutomationPoint& a, const AutomationPoint& b) noexcept { return a.beat < b.beat; });
+            points.erase(std::unique(points.begin(), points.end(), [](const AutomationPoint& a, const AutomationPoint& b) noexcept { return a.beat == b.beat; }), points.end());
+            p.points = std::move(points);
+            return true;
+        }
+        return false;
+    }
+    // Puts an item on the lane; returns its index (the items stay sorted by start) or -1.
+    int addItem(std::uint32_t pattern, double start, double length) {
+        if (findPattern(pattern) == nullptr || !std::isfinite(start) || !(length > 0.0) || !std::isfinite(length)) return -1;
+        start = std::max(0.0, start);
+        const auto it = std::upper_bound(items_.begin(), items_.end(), start,
+                                         [](double s, const AutomationItem& i) noexcept { return s < i.start; });
+        const auto at = items_.insert(it, AutomationItem{pattern, start, length});
+        return static_cast<int>(at - items_.begin());
+    }
+    // Takes an item off the lane; a pattern no item uses any more goes too.
+    bool removeItem(std::size_t index) {
+        if (index >= items_.size()) return false;
+        items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(index));
+        prunePatterns();
+        return true;
+    }
+    // Moves an item; returns its new index (-1 when there is no such item).
+    int moveItem(std::size_t index, double start) {
+        if (index >= items_.size() || !std::isfinite(start)) return -1;
+        const AutomationItem item = items_[index];
+        items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(index));
+        return addItem(item.pattern, start, item.length);
+    }
+    bool setItemLength(std::size_t index, double length) noexcept {
+        if (index >= items_.size() || !(length > 0.0) || !std::isfinite(length)) return false;
+        items_[index].length = length;
+        return true;
+    }
+    // Where the item really ends: its length, or the start of the next item when that comes first.
+    [[nodiscard]] double itemEnd(std::size_t index) const noexcept {
+        if (index >= items_.size()) return 0.0;
+        double end = items_[index].start + items_[index].length;
+        if (index + 1 < items_.size()) end = std::min(end, items_[index + 1].start);
+        return end;
+    }
+    // The item that plays at `beat`, or -1.
+    [[nodiscard]] int itemIndexAt(double beat) const noexcept {
+        if (items_.empty() || !(beat >= 0.0)) return -1;
+        const auto it = std::upper_bound(items_.begin(), items_.end(), beat,
+                                         [](double b, const AutomationItem& i) noexcept { return b < i.start; });
+        if (it == items_.begin()) return -1;
+        const std::size_t idx = static_cast<std::size_t>(it - items_.begin()) - 1;
+        return beat < itemEnd(idx) ? static_cast<int>(idx) : -1;
+    }
+    [[nodiscard]] bool coveredByItem(double beat) const noexcept { return itemIndexAt(beat) >= 0; }
+    // Takes off every item that plays anywhere in t0 .. t1 (a recording over them replaces them).
+    void removeItemsOverlapping(double t0, double t1) {
+        for (std::size_t i = items_.size(); i-- > 0;) {
+            if (items_[i].start <= t1 && itemEnd(i) > t0) items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        prunePatterns();
+    }
+    // A new item at `start` made from what the lane's own points do there: its pattern is that stretch of curve.
+    // Returns the item's index, or -1.
+    int makeItemFromCurve(double start, double length) {
+        if (!(length > 0.0) || !std::isfinite(length) || !std::isfinite(start)) return -1;
+        start = std::max(0.0, start);
+        std::vector<AutomationPoint> pts;
+        pts.push_back(AutomationPoint{0.0, baseValueAtBeat(start), AutomationShape::Linear, 0.0f});
+        for (const AutomationPoint& p : points_) {
+            if (p.beat > start && p.beat < start + length) pts.push_back(AutomationPoint{p.beat - start, p.value, p.shape, p.tension});
+        }
+        pts.push_back(AutomationPoint{length, baseValueAtBeat(start + length), AutomationShape::Linear, 0.0f});
+        const std::uint32_t id = addPattern(length, std::move(pts));
+        return id == 0 ? -1 : addItem(id, start, length);
+    }
+    // Gives an item a pattern of its own (a copy), so that changing it leaves the other items alone.
+    bool makeItemUnique(std::size_t index) {
+        if (index >= items_.size()) return false;
+        const AutomationPattern* p = findPattern(items_[index].pattern);
+        if (p == nullptr) return false;
+        const std::uint32_t id = addPattern(p->length, p->points);   // (p may move: it is not used after this)
+        if (id == 0) return false;
+        items_[index].pattern = id;
+        prunePatterns();
+        return true;
+    }
+
+    // The value the lane's own points give at `beat`, items or not.
+    [[nodiscard]] float baseValueAtBeat(double beat) const noexcept {
         if (points_.empty()) return defaultValue_;
         if (!(beat > points_.front().beat)) return points_.front().value;   // (also a NaN)
         if (beat >= points_.back().beat) return points_.back().value;
@@ -169,6 +299,21 @@ public:
             [](double b, const AutomationPoint& pt) noexcept { return b < pt.beat; }
         );
         return interpolate(*(upper - 1), *upper, beat);
+    }
+
+    // Real-time safe read: no allocations or locks. Inside an item the item's pattern (starting over when it
+    // ends); elsewhere the lane's own points: between two points the first point's shape decides; flat before
+    // the first and after the last; the default value when there are no points.
+    [[nodiscard]] float valueAtBeat(double beat) const noexcept {
+        if (!items_.empty()) {
+            const int ii = itemIndexAt(beat);
+            if (ii >= 0) {
+                const AutomationItem& item = items_[static_cast<std::size_t>(ii)];
+                const AutomationPattern* p = findPattern(item.pattern);
+                if (p != nullptr && p->length > 0.0 && !p->points.empty()) return valueIn(p->points, std::fmod(beat - item.start, p->length));
+            }
+        }
+        return baseValueAtBeat(beat);
     }
 
     // The same for a position in frames; `framesPerBeat` = sampleRate * 60 / bpm.
@@ -182,6 +327,10 @@ public:
                        std::span<float> outValues) const noexcept {
         const std::size_t count = std::min(numFrames, outValues.size());
         if (count == 0) return;
+        if (!items_.empty() && framesPerBeat > 0.0) {   // (items: one lookup per sample)
+            for (std::size_t i = 0; i < count; ++i) outValues[i] = valueAtBeat(static_cast<double>(startFrame + i) / framesPerBeat);
+            return;
+        }
         if (points_.empty() || !(framesPerBeat > 0.0)) {
             std::fill_n(outValues.begin(), count, defaultValue_);
             return;
@@ -210,6 +359,22 @@ public:
     }
 
 private:
+    // A pattern's curve at a local beat: flat before the first point and after the last.
+    [[nodiscard]] static float valueIn(const std::vector<AutomationPoint>& pts, double beat) noexcept {
+        if (!(beat > pts.front().beat)) return pts.front().value;
+        if (beat >= pts.back().beat) return pts.back().value;
+        const auto upper = std::upper_bound(pts.begin(), pts.end(), beat,
+                                            [](double b, const AutomationPoint& pt) noexcept { return b < pt.beat; });
+        return interpolate(*(upper - 1), *upper, beat);
+    }
+
+    void prunePatterns() {
+        patterns_.erase(std::remove_if(patterns_.begin(), patterns_.end(), [&](const AutomationPattern& p) {
+                            for (const AutomationItem& i : items_) if (i.pattern == p.id) return false;
+                            return true;
+                        }), patterns_.end());
+    }
+
     [[nodiscard]] static float interpolate(const AutomationPoint& p0, const AutomationPoint& p1, double beat) noexcept {
         const double span = p1.beat - p0.beat;
         if (!(span > 0.0)) return p1.value;
@@ -230,4 +395,6 @@ private:
     std::string targetParam_;
     float defaultValue_{1.0f};
     std::vector<AutomationPoint> points_;
+    std::vector<AutomationPattern> patterns_;
+    std::vector<AutomationItem> items_;   // sorted by start
 };

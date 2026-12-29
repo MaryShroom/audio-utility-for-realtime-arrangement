@@ -419,6 +419,8 @@ void drawFades(
 
 // ---- Automation lanes under a track ----
 constexpr float kAutoPadY = 9.0f;     // room above 100 % and below 0 % in a lane row
+constexpr float kAutoStripH = kAutoPadY - 1.0f;   // the strip along the top of a lane row where its items are
+constexpr double kAutoItemBeats = 4.0;            // how long a new item is
 constexpr float kAutoPointS = 7.0f;   // the square on a point
 
 ColorRgb mixColour(ColorRgb a, ColorRgb b, float t) noexcept {
@@ -447,11 +449,13 @@ constexpr float kAutoGrabPx = 7.0f;   // how close the mouse must be to a point 
 // The point under the mouse, or -1.
 int autoPointAt(const AutomationLane& lane, const AutomationTargetInfo& info, RectPx row, float originX, float beatPx,
                 float mx, float my) noexcept {
+    if (my < row.y + kAutoStripH) return -1;   // (the strip is for items)
     const RectPx plot = autoPlot(row);
     int best = -1;
     float bestD = kAutoGrabPx * kAutoGrabPx + 1.0f;
     for (std::size_t i = 0; i < lane.points().size(); ++i) {
         const AutomationPoint& pt = lane.points()[i];
+        if (lane.coveredByItem(pt.beat)) continue;   // (an item hides the lane's own points)
         const float dx = originX + static_cast<float>(pt.beat) * beatPx - mx;
         const float dy = autoYOf(plot, info, pt.value) - my;
         if (std::fabs(dx) > kAutoGrabPx || std::fabs(dy) > kAutoGrabPx) continue;
@@ -468,6 +472,7 @@ bool autoHandlePos(const AutomationLane& lane, const AutomationTargetInfo& info,
     const auto& pts = lane.points();
     if (i + 1 >= pts.size() || pts[i].shape == AutomationShape::Hold || pts[i].value == pts[i + 1].value) return false;
     const double mid = 0.5 * (pts[i].beat + pts[i + 1].beat);
+    if (lane.coveredByItem(mid)) return false;
     x = std::floor(originX + static_cast<float>(mid) * beatPx);
     y = autoYOf(plot, info, lane.valueAtBeat(mid));
     return true;
@@ -476,6 +481,7 @@ constexpr float kAutoHandleS = 5.0f;   // drawn size
 // The segment whose handle is under the mouse, or -1.
 int autoHandleAt(const AutomationLane& lane, const AutomationTargetInfo& info, RectPx row, float originX, float beatPx,
                  float mx, float my) noexcept {
+    if (my < row.y + kAutoStripH) return -1;
     const RectPx plot = autoPlot(row);
     for (std::size_t i = 0; i + 1 < lane.points().size(); ++i) {
         float x = 0.0f, y = 0.0f;
@@ -557,6 +563,23 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
     }
     if (info.valid && info.maxValue > info.minValue && plot.h > 4.0f) {
         const float range = info.maxValue - info.minValue;
+        // Items: a tinted band behind the curve where one plays, and a strip along the top of the row with a tick
+        // where its pattern starts over.
+        for (std::size_t k = 0; k < lane.items().size(); ++k) {
+            const AutomationItem& item = lane.items()[k];
+            const float ix0 = std::floor(originX + static_cast<float>(item.start) * beatPx);
+            const float ix1 = std::floor(originX + static_cast<float>(lane.itemEnd(k)) * beatPx);
+            if (ix1 < view.x || ix0 > view.x + view.w) continue;
+            paint.fill(RectPx{ix0, plot.y, ix1 - ix0, plot.h}, view, mixColour(theme::kPaper, tint, 0.18f));
+            const RectPx strip{ix0, row.y + 1.0f, std::max(2.0f, ix1 - ix0), kAutoStripH - 1.0f};
+            paint.fill(strip, view, mixColour(theme::kPaper, tint, 0.85f));
+            paint.outline(strip, view, theme::kInk);
+            if (const AutomationPattern* pat = lane.findPattern(item.pattern); pat != nullptr && pat->length > 0.0) {
+                for (double b = item.start + pat->length; b < lane.itemEnd(k) - 1e-9; b += pat->length) {
+                    paint.fill(RectPx{std::floor(originX + static_cast<float>(b) * beatPx), strip.y, 1.0f, strip.h}, view, theme::kInk);
+                }
+            }
+        }
         const auto yOf = [&](float v) {
             const float f = std::clamp((v - info.minValue) / range, 0.0f, 1.0f);
             return std::floor(plot.y + plot.h * (1.0f - f));
@@ -601,6 +624,7 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
         int pointNo = -1;
         for (const AutomationPoint& pt : lane.points()) {
             ++pointNo;
+            if (lane.coveredByItem(pt.beat)) continue;   // (hidden under an item)
             const float x = std::floor(originX + static_cast<float>(pt.beat) * beatPx);
             if (x < view.x - kAutoPointS || x > view.x + view.w + kAutoPointS) continue;
             const RectPx sq{x - std::floor(kAutoPointS * 0.5f), yOf(pt.value) - std::floor(kAutoPointS * 0.5f) + 1.0f, kAutoPointS, kAutoPointS};
@@ -946,7 +970,11 @@ void TimelineWidget::update(
         const int pi = autoPointAt(lane, autoHit.info, autoHit.row, autoOriginX, beatPx, m.x, m.y);
         s.selTrack = autoHit.track;
         s.selClip = -1;
-        if (pi >= 0) {
+        if (m.y < autoHit.row.y + kAutoStripH) {
+            // On the strip: an item there is taken off the lane.
+            const int ii = lane.itemIndexAt(beatAtX(m.x));
+            if (ii >= 0 && lane.removeItem(static_cast<std::size_t>(ii))) commitAuto(tr, before, std::move(after), "Delete Automation Item");
+        } else if (pi >= 0) {
             lane.removePointIndex(static_cast<std::size_t>(pi));
             commitAuto(tr, before, std::move(after), "Delete Automation Point");
         } else if (!autoHit.info.toggle) {   // (a switch has only the staircase)
@@ -1215,7 +1243,15 @@ void TimelineWidget::update(
                 commitAuto(tr, before, std::move(work), "Reset Curve");
             }
             if (bend) pi = hi;
-            if (pi < 0 && hi < 0 && m.leftDoubleClicked) {
+            const bool inStrip = m.y < autoHit.row.y + kAutoStripH;
+            if (inStrip && m.leftDoubleClicked) {
+                // Double-click on the strip where no item is: a new item there, made from the curve that is there.
+                const double beat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
+                if (!lane.coveredByItem(beatAtX(m.x)) && lane.makeItemFromCurve(beat, kAutoItemBeats) >= 0) {
+                    commitAuto(tr, before, std::move(work), "Add Automation Item");
+                }
+            }
+            if (!inStrip && pi < 0 && hi < 0 && m.leftDoubleClicked) {
                 const double beat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
                 lane.addOrSetPoint(beat, autoValueAtY(autoPlot(autoHit.row), autoHit.info, m.y),
                                    autoHit.info.toggle ? AutomationShape::Hold : AutomationShape::Linear);

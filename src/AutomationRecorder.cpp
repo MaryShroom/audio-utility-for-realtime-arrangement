@@ -99,6 +99,7 @@ void AutomationRecorder::mergeTake(AutomationLane& lane, const std::vector<Sampl
     if (fresh.empty()) return;
     const double t0 = fresh.front().beat;
     const double t1 = fresh.back().beat;
+    lane.removeItemsOverlapping(t0, t1);   // (an item would hide what was recorded)
     const std::vector<AutomationPoint> old = lane.points();
     lane.clear();
     for (const AutomationPoint& p : old) {
