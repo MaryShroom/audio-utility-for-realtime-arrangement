@@ -50,6 +50,9 @@ struct AutomationPoint {
     double beat{0.0};
     float value{0.0f};
     AutomationShape shape{AutomationShape::Linear};
+    // Bends the segment that starts here (not for Hold): 0 = as the shape is, above 0 it stays near the start value
+    // longer and rises late, below 0 it leaves quickly and settles early. -1 .. 1, never overshoots.
+    float tension{0.0f};
 };
 
 class AutomationLane {
@@ -104,6 +107,24 @@ public:
         if (index >= points_.size()) return false;
         points_[index].shape = shape;
         return true;
+    }
+
+    bool setTension(std::size_t index, float tension) noexcept {
+        if (index >= points_.size() || !std::isfinite(tension)) return false;
+        points_[index].tension = std::clamp(tension, -1.0f, 1.0f);
+        return true;
+    }
+
+    // Puts a whole point (shape and tension too) at its beat, replacing what was there.
+    void insertPoint(const AutomationPoint& p) {
+        if (!std::isfinite(p.beat) || !std::isfinite(p.value)) return;
+        addOrSetPoint(p.beat, p.value, p.shape);
+        const auto it = std::lower_bound(points_.begin(), points_.end(), std::max(0.0, p.beat),
+                                         [](const AutomationPoint& pt, double b) noexcept { return pt.beat < b; });
+        if (it != points_.end()) {
+            it->shape = p.shape;
+            it->tension = std::isfinite(p.tension) ? std::clamp(p.tension, -1.0f, 1.0f) : 0.0f;
+        }
     }
 
     // Moves point `index` to a new beat and value. The caller keeps the beat between the neighbours
@@ -195,6 +216,7 @@ private:
         if (p0.shape == AutomationShape::Hold) return p0.value;   // jumps to p1 when its beat is reached
         double alpha = (beat - p0.beat) / span;
         if (p0.shape == AutomationShape::Smooth) alpha = 0.5 - 0.5 * std::cos(alpha * 3.14159265358979323846);
+        if (p0.tension != 0.0f) alpha = std::pow(alpha, std::exp2(2.0 * static_cast<double>(p0.tension)));
         return static_cast<float>(static_cast<double>(p0.value) + alpha * static_cast<double>(p1.value - p0.value));
     }
 

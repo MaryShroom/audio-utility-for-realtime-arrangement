@@ -461,6 +461,36 @@ int autoPointAt(const AutomationLane& lane, const AutomationTargetInfo& info, Re
     return best;
 }
 
+// The bend handle of the segment that starts at point `i`: halfway along it in time, on the curve. False when the
+// segment has none (a staircase, a flat one, or the last point).
+bool autoHandlePos(const AutomationLane& lane, const AutomationTargetInfo& info, RectPx plot, float originX, float beatPx,
+                   std::size_t i, float& x, float& y) noexcept {
+    const auto& pts = lane.points();
+    if (i + 1 >= pts.size() || pts[i].shape == AutomationShape::Hold || pts[i].value == pts[i + 1].value) return false;
+    const double mid = 0.5 * (pts[i].beat + pts[i + 1].beat);
+    x = std::floor(originX + static_cast<float>(mid) * beatPx);
+    y = autoYOf(plot, info, lane.valueAtBeat(mid));
+    return true;
+}
+constexpr float kAutoHandleS = 5.0f;   // drawn size
+// The segment whose handle is under the mouse, or -1.
+int autoHandleAt(const AutomationLane& lane, const AutomationTargetInfo& info, RectPx row, float originX, float beatPx,
+                 float mx, float my) noexcept {
+    const RectPx plot = autoPlot(row);
+    for (std::size_t i = 0; i + 1 < lane.points().size(); ++i) {
+        float x = 0.0f, y = 0.0f;
+        if (!autoHandlePos(lane, info, plot, originX, beatPx, i, x, y)) continue;
+        if (std::fabs(x - mx) <= kAutoGrabPx && std::fabs(y - my) <= kAutoGrabPx) return static_cast<int>(i);
+    }
+    return -1;
+}
+// The tension that puts the segment's middle at `frac` (0..1, how far from the start value towards the end value).
+float autoTensionForMiddle(float frac) noexcept {
+    frac = std::clamp(frac, 0.02f, 0.98f);
+    const float p = std::log(frac) / std::log(0.5f);   // the middle is at 0.5^p
+    return std::clamp(0.5f * std::log2(p), -1.0f, 1.0f);
+}
+
 // The "x" at the right of a lane's name, and the "+ lane" button on the row under the lanes.
 RectPx autoRemoveRect(float headsX, float rowTop) noexcept {
     return RectPx{headsX + TimelineWidget::kHeadW - 8.0f - 14.0f, rowTop + 4.0f, 14.0f, 14.0f};
@@ -517,7 +547,7 @@ RectPx autoPickPanel(const TimelineState& s, RectPx bounds, int visible) noexcep
 // One lane: guide lines at 0 / 25 / 50 / 75 / 100 %, the curve with a soft fill under it, a square on every
 // point. `view` is the part of the screen the lanes may draw in; `originX` is where beat 0 is.
 void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const AutomationTargetInfo& info,
-                        RectPx row, const RectPx& view, float originX, float beatPx, ColorRgb tint, int hotPoint,
+                        RectPx row, const RectPx& view, float originX, float beatPx, ColorRgb tint, int hotPoint, int hotHandle,
                         const std::vector<std::vector<AutomationRecorder::Sample>>* takes) noexcept {
     paint.fill(row, view, theme::kPaper);
     const RectPx plot = autoPlot(row);
@@ -576,6 +606,15 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
             const RectPx sq{x - std::floor(kAutoPointS * 0.5f), yOf(pt.value) - std::floor(kAutoPointS * 0.5f) + 1.0f, kAutoPointS, kAutoPointS};
             paint.fill(sq, view, pointNo == hotPoint ? theme::kInk : theme::kPaper);   // the point under the mouse is filled
             paint.outline(sq, view, theme::kInk);
+        }
+        // The bend handles (small, round-ish): drag one up or down to bend its segment; double-click resets it.
+        for (std::size_t i = 0; i + 1 < lane.points().size(); ++i) {
+            float hx = 0.0f, hy = 0.0f;
+            if (!autoHandlePos(lane, info, plot, originX, beatPx, i, hx, hy)) continue;
+            if (hx < view.x - kAutoHandleS || hx > view.x + view.w + kAutoHandleS) continue;
+            const RectPx hr{hx - std::floor(kAutoHandleS * 0.5f), hy - std::floor(kAutoHandleS * 0.5f) + 1.0f, kAutoHandleS, kAutoHandleS};
+            paint.fill(hr, view, static_cast<int>(i) == hotHandle ? theme::kInk : tint);
+            paint.outline(hr, view, theme::kInk);
         }
     }
     fillHairlineH(paint, row.x, row.y + row.h - 1.0f, row.w, view, theme::kSoft);
@@ -889,12 +928,13 @@ void TimelineWidget::update(
     }
 
     // Which point is the mouse over (for the highlight)?
-    s.autoHoverTrack = s.autoHoverLane = s.autoHoverPoint = -1;
+    s.autoHoverTrack = s.autoHoverLane = s.autoHoverPoint = s.autoHoverHandle = -1;
     if (autoEditable && s.drag == Drag::None) {
         const AutomationLane& lane = mixer->trackAt(static_cast<std::size_t>(autoHit.track)).automation.entries()[static_cast<std::size_t>(autoHit.lane)].lane;
         s.autoHoverTrack = autoHit.track;
         s.autoHoverLane = autoHit.lane;
         s.autoHoverPoint = autoPointAt(lane, autoHit.info, autoHit.row, autoOriginX, beatPx, m.x, m.y);
+        if (s.autoHoverPoint < 0) s.autoHoverHandle = autoHandleAt(lane, autoHit.info, autoHit.row, autoOriginX, beatPx, m.x, m.y);
     }
 
     // Right-click in a lane: on a point deletes it, on a segment steps its shape Linear -> Hold -> Smooth.
@@ -1167,7 +1207,15 @@ void TimelineWidget::update(
             AutomationLane& lane = work[static_cast<std::size_t>(autoHit.lane)];
             int pi = autoPointAt(lane, autoHit.info, autoHit.row, autoOriginX, beatPx, m.x, m.y);
             bool added = false;
-            if (pi < 0 && m.leftDoubleClicked) {
+            // On a bend handle: a drag bends the segment, a double-click straightens it again.
+            const int hi = pi < 0 ? autoHandleAt(lane, autoHit.info, autoHit.row, autoOriginX, beatPx, m.x, m.y) : -1;
+            const bool bend = hi >= 0 && !m.leftDoubleClicked;
+            if (hi >= 0 && m.leftDoubleClicked) {
+                lane.setTension(static_cast<std::size_t>(hi), 0.0f);
+                commitAuto(tr, before, std::move(work), "Reset Curve");
+            }
+            if (bend) pi = hi;
+            if (pi < 0 && hi < 0 && m.leftDoubleClicked) {
                 const double beat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
                 lane.addOrSetPoint(beat, autoValueAtY(autoPlot(autoHit.row), autoHit.info, m.y),
                                    autoHit.info.toggle ? AutomationShape::Hold : AutomationShape::Linear);
@@ -1182,6 +1230,7 @@ void TimelineWidget::update(
                 s.autoLane = autoHit.lane;
                 s.autoPoint = pi;
                 s.autoChanged = added;
+                s.autoTension = bend;
                 s.autoMoved = added;   // a new point sits under the mouse already
                 s.autoPressX = m.x;
                 s.autoPressY = m.y;
@@ -1602,7 +1651,24 @@ void TimelineWidget::update(
         if (ok) {
             MixerTrack& tr = mixer->trackAt(at);
             if (std::fabs(m.x - s.autoPressX) >= 2.0f || std::fabs(m.y - s.autoPressY) >= 2.0f) s.autoMoved = true;
-            if (s.autoMoved) {
+            if (s.autoMoved && s.autoTension) {
+                // Bending: the segment's middle follows the mouse (up or down), as a tension from -1 to 1.
+                AutomationLane& lane = s.autoWork[al];
+                const AutomationTargetInfo info = describeTarget(lane.target(), tr);
+                const float rowTop = g.lanes.y - scrollYc + laneOffset(mixer, at) + laneHeight(mixer, at) + static_cast<float>(al) * kAutoRowH;
+                const RectPx plot = autoPlot(RectPx{autoOriginX, rowTop, g.totalW, kAutoRowH});
+                const std::size_t pn = static_cast<std::size_t>(s.autoPoint);
+                if (pn + 1 < lane.points().size() && lane.points()[pn].value != lane.points()[pn + 1].value) {
+                    const float a = lane.points()[pn].value;
+                    const float b = lane.points()[pn + 1].value;
+                    const float tension = autoTensionForMiddle((autoValueAtY(plot, info, m.y) - a) / (b - a));
+                    if (tension != lane.points()[pn].tension) {
+                        lane.setTension(pn, tension);
+                        s.autoChanged = true;
+                        tr.automation.publish(s.autoWork);
+                    }
+                }
+            } else if (s.autoMoved) {
                 AutomationLane& lane = s.autoWork[al];
                 const AutomationTargetInfo info = describeTarget(lane.target(), tr);
                 const float rowTop = g.lanes.y - scrollYc + laneOffset(mixer, at) + laneHeight(mixer, at) + static_cast<float>(al) * kAutoRowH;
@@ -1620,11 +1686,12 @@ void TimelineWidget::update(
             }
         } else {
             if (s.autoChanged && mixer != nullptr && at < mixer->trackCount() && !mixer->trackAt(at).isRemoved()) {
-                commitAuto(mixer->trackAt(at), std::move(s.autoBefore), std::move(s.autoWork), "Move Automation Point");
+                commitAuto(mixer->trackAt(at), std::move(s.autoBefore), std::move(s.autoWork),
+                           s.autoTension ? "Bend Automation Curve" : "Move Automation Point");
             }
             s.drag = Drag::None;
             s.autoTrack = s.autoLane = s.autoPoint = -1;
-            s.autoChanged = s.autoMoved = false;
+            s.autoChanged = s.autoMoved = s.autoTension = false;
             s.autoBefore.clear();
             s.autoWork.clear();
         }
@@ -2169,14 +2236,16 @@ void TimelineWidget::render(
                         const int ti = static_cast<int>(i);
                         const int tj = static_cast<int>(j);
                         int hot = -1;
+                        int hotHandle = -1;
                         if (state.drag == Drag::AutoPoint) {
-                            if (state.autoTrack == ti && state.autoLane == tj) hot = state.autoPoint;
+                            if (state.autoTrack == ti && state.autoLane == tj) (state.autoTension ? hotHandle : hot) = state.autoPoint;
                         } else if (state.autoHoverTrack == ti && state.autoHoverLane == tj) {
                             hot = state.autoHoverPoint;
+                            hotHandle = state.autoHoverHandle;
                         }
                         const auto* takes = state.recorder != nullptr
                             ? state.recorder->takesFor(static_cast<std::uint16_t>(ti), lanes[j].lane.id()) : nullptr;
-                        drawAutomationLane(paint, lanes[j].lane, describeTarget(lanes[j].target, tr), row, view, originX, beatPx, tint, hot, takes);
+                        drawAutomationLane(paint, lanes[j].lane, describeTarget(lanes[j].target, tr), row, view, originX, beatPx, tint, hot, hotHandle, takes);
                     }
                 }
 

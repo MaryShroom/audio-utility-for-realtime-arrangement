@@ -37,6 +37,7 @@ namespace aura::ui {
         int autoLane{-1};
         int autoPoint{-1};
         bool autoChanged{false};
+        bool autoTension{false};   // the drag bends the segment that starts at autoPoint (instead of moving the point)
         bool autoMoved{false};     // the mouse has left its press spot (a click without a move changes nothing)
         float autoPressX{0.0f};
         float autoPressY{0.0f};
@@ -56,6 +57,7 @@ namespace aura::ui {
         int autoHoverTrack{-1};
         int autoHoverLane{-1};
         int autoHoverPoint{-1};
+        int autoHoverHandle{-1};   // the segment whose bend handle is under the mouse
 
         // Selected clip (-1 = none). The index is into the track's clip list.
         int selTrack{-1};

@@ -246,6 +246,7 @@ JsonValue serializeAutomationLanes(const std::vector<AutomationLane>& lanes) {
             ptObj.emplace("beat", JsonValue(pt.beat));
             ptObj.emplace("value", JsonValue(static_cast<double>(pt.value)));
             if (pt.shape != AutomationShape::Linear) ptObj.emplace("shape", JsonValue(std::string(automationShapeName(pt.shape))));
+            if (pt.tension != 0.0f) ptObj.emplace("tension", JsonValue(static_cast<double>(pt.tension)));
             pts.emplace_back(std::move(ptObj));
         }
         obj.emplace("points", JsonValue(std::move(pts)));
@@ -513,6 +514,12 @@ ProjectLoadResult loadProjectFromFile(
                         // "shape" is missing in older files and when it is Linear
                         const AutomationShape shape = automationShapeFromName(getStringField(pVal, "shape").value_or(""));
                         lane.addOrSetPoint(*beat, static_cast<float>(*val), shape);
+                        // "tension" is missing in older files and when it is 0
+                        if (const auto tension = getNumberField(pVal, "tension"); tension && !lane.points().empty()) {
+                            for (std::size_t k = 0; k < lane.points().size(); ++k) {
+                                if (lane.points()[k].beat == std::max(0.0, *beat)) lane.setTension(k, static_cast<float>(*tension));
+                            }
+                        }
                     } else if (const auto frame = getSizeTField(pVal, "frame")) {
                         const double framesPerBeat = static_cast<double>(savedSampleRate) * 60.0 / out.transport.bpm;
                         lane.addOrSetPoint(static_cast<double>(*frame) / framesPerBeat, static_cast<float>(*val));

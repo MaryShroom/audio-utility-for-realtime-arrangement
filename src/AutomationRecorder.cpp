@@ -102,9 +102,9 @@ void AutomationRecorder::mergeTake(AutomationLane& lane, const std::vector<Sampl
     const std::vector<AutomationPoint> old = lane.points();
     lane.clear();
     for (const AutomationPoint& p : old) {
-        if (p.beat < t0 || p.beat > t1) lane.addOrSetPoint(p.beat, p.value, p.shape);
+        if (p.beat < t0 || p.beat > t1) lane.insertPoint(p);
     }
-    for (const AutomationPoint& p : fresh) lane.addOrSetPoint(p.beat, p.value, p.shape);
+    for (const AutomationPoint& p : fresh) lane.insertPoint(p);
 }
 
 std::size_t AutomationRecorder::finish(Mixer& mixer, UndoStack& undo) {
