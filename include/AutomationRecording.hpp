@@ -13,6 +13,12 @@ struct AutomationTakeSample {
     std::uint16_t owner{0};     // a track's index, or kBusFlag | a return bus's index
     float value{0.0f};          // NaN = the take of this lane ends here (touch mode: the hand let go)
     double beat{0.0};
+    // laneId 0: a knob that no lane drives yet, moved by hand while the Auto button is on. What knob it is
+    // (the recorder makes the lane when playback stops):
+    std::uint8_t kind{0};       // AutomationTarget::Kind
+    std::uint8_t slot{0};       // SendLevel: the send slot. EffectParam / ClapParam: the effect slot
+    std::uint16_t param{0};     // EffectParam: the number of the knob in the effect
+    std::uint32_t clapId{0};    // ClapParam: the plugin's parameter id
 
     static constexpr std::uint16_t kBusFlag = 0x8000;
 };

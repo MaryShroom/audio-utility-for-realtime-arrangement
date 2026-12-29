@@ -783,6 +783,7 @@ int main(int argc, char** argv) {
 
         aura::ui::MouseInputState mouse = window.mouseState();
         mixer.setHandDown(mouse.leftDown);   // (for automation lanes recording in Touch mode)
+        mixer.setAutoRecord(timelineState.autoRecord);   // (the AUTO button)
 
         // Detect any fresh mouse motion, click/release, or wheel input
         const bool hadMouseDelta =

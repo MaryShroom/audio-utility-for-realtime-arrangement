@@ -266,6 +266,49 @@ void FxChain::clearClapMoves() noexcept {
     busy_.store(false, std::memory_order_seq_cst);
 }
 
+int FxChain::paramIndexOf(std::size_t slot, const char* typeKey, const char* paramName) const noexcept {
+    if (slot >= kMaxFxSlots || typeKey == nullptr || paramName == nullptr) return -1;
+    busy_.store(true, std::memory_order_seq_cst);
+    const std::size_t i = findParam(slots_[slot].live.load(std::memory_order_seq_cst), typeKey, paramName);
+    busy_.store(false, std::memory_order_seq_cst);
+    return i == static_cast<std::size_t>(-1) ? -1 : static_cast<int>(i);
+}
+
+std::size_t FxChain::paramCountAt(std::size_t slot) const noexcept {
+    if (slot >= kMaxFxSlots) return 0;
+    busy_.store(true, std::memory_order_seq_cst);
+    const AudioEffect* e = slots_[slot].live.load(std::memory_order_seq_cst);
+    const std::size_t n = e != nullptr ? e->paramCount() : 0;
+    busy_.store(false, std::memory_order_seq_cst);
+    return n;
+}
+
+bool FxChain::readParamIndex(std::size_t slot, std::size_t index, float& value) const noexcept {
+    if (slot >= kMaxFxSlots) return false;
+    busy_.store(true, std::memory_order_seq_cst);
+    bool done = false;
+    if (const AudioEffect* e = slots_[slot].live.load(std::memory_order_seq_cst); e != nullptr && index < e->paramCount()) {
+        value = e->param(index);
+        done = true;
+    }
+    busy_.store(false, std::memory_order_seq_cst);
+    return done;
+}
+
+std::size_t FxChain::copyClapMoves(std::size_t slot, ClapMove* out, std::size_t max) const noexcept {
+    if (slot >= kMaxFxSlots || out == nullptr) return 0;
+    busy_.store(true, std::memory_order_seq_cst);
+    std::size_t n = 0;
+    if (const ClapEffect* c = asClap(slots_[slot].live.load(std::memory_order_seq_cst), std::string())) {
+        for (const ClapPluginInstance::ParamMove& m : c->paramMoves()) {
+            if (n >= max) break;
+            out[n++] = ClapMove{m.id, m.value};
+        }
+    }
+    busy_.store(false, std::memory_order_seq_cst);
+    return n;
+}
+
 bool FxChain::readParam(std::size_t slot, const char* typeKey, const char* paramName, float& value) const noexcept {
     if (slot >= kMaxFxSlots || typeKey == nullptr || paramName == nullptr) return false;
     busy_.store(true, std::memory_order_seq_cst);

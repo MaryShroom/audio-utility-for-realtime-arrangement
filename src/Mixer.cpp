@@ -3,6 +3,7 @@
 #include "AudioClip.hpp"
 
 #include <algorithm>
+#include <bitset>
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -161,6 +162,11 @@ void Mixer::restartAutomation() noexcept {
         if (tracks_[i]) tracks_[i]->fx.clearClapMoves();
     }
     for (ReturnBus& bus : returnBuses_) bus.fx.clearClapMoves();
+    // The Auto button starts looking at the knobs afresh.
+    for (std::size_t i = 0; i < trackCount_.load(std::memory_order_acquire) && i < kMaxTracks; ++i) {
+        if (tracks_[i]) tracks_[i]->watch.reset();
+    }
+    for (ReturnBus& bus : returnBuses_) bus.watch.reset();
 }
 
 void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::size_t trackCount, std::size_t busCount,
@@ -225,6 +231,12 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
                 st.last = m;
             }
         }
+        if (e.lane.recordMode() == AutomationRecordMode::Write && !st.written) {
+            // W on a plugin knob: the plugin's value cannot be read, so the lane's own value is where the take starts.
+            st.written = true;
+            st.last = e.lane.valueAtFrame(startFrame > delay ? startFrame - delay : 0, framesPerBeat);
+            if (!std::isfinite(st.last)) st.last = e.lane.defaultValue();
+        }
         if (st.overridden) {
             record(owner, e, st, st.last, delay);
             return;
@@ -244,6 +256,107 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
         }
     };
 
+    // The Auto button: a knob that no lane drives, moved by hand while the song plays, is reported (like an armed
+    // lane's knob, from the first move until playback stops). The recorder makes a lane for it afterwards.
+    // `delays` are how late the sound is at gain, pan, mute and the sends, and at slot 0 of the effects.
+    struct WatchDelays {
+        std::uint32_t gain{0}, pan{0}, mute{0}, send{0}, fx{0};
+    };
+    const bool autoRec = autoRecord_.load(std::memory_order_relaxed);
+    const auto watchOwner = [&](KnobWatch& w, AutomationRig& rig, FxChain& fx, std::uint16_t owner, bool isBus, float gain, float pan,
+                                bool mute, const std::array<SendSlot, kMaxSendsPerTrack>* sends, const WatchDelays& d) noexcept {
+        using Kd = AutomationTarget::Kind;
+        // Which knobs a lane already drives.
+        std::bitset<KnobWatch::kCount> driven;
+        struct DrivenClap {
+            std::uint8_t slot{0};
+            std::uint32_t id{0};
+        };
+        std::array<DrivenClap, 16> drivenClap{};
+        std::size_t drivenClapCount = 0;
+        const auto fxIndex = [](std::size_t slot, std::size_t i) { return 3 + kMaxSendsPerTrack + slot * KnobWatch::kFxKnobs + i; };
+        rig.forEach([&](const AutomationRig::Entry& e, State&) noexcept {
+            switch (e.target.kind) {
+                case Kd::Gain: driven.set(0); break;
+                case Kd::Pan: driven.set(1); break;
+                case Kd::Mute: driven.set(2); break;
+                case Kd::SendLevel:
+                    if (e.target.index >= 0 && static_cast<std::size_t>(e.target.index) < kMaxSendsPerTrack)
+                        driven.set(3 + static_cast<std::size_t>(e.target.index));
+                    break;
+                case Kd::EffectParam:
+                    if (e.target.index >= 0) {
+                        const int i = fx.paramIndexOf(static_cast<std::size_t>(e.target.index), e.target.effectType.c_str(), e.target.paramName.c_str());
+                        if (i >= 0 && static_cast<std::size_t>(i) < KnobWatch::kFxKnobs) driven.set(fxIndex(static_cast<std::size_t>(e.target.index), static_cast<std::size_t>(i)));
+                    }
+                    break;
+                case Kd::ClapParam:
+                    if (e.target.index >= 0 && drivenClapCount < drivenClap.size())
+                        drivenClap[drivenClapCount++] = DrivenClap{static_cast<std::uint8_t>(e.target.index), e.target.clapParamId};
+                    break;
+                case Kd::Unknown: break;
+            }
+        });
+        const auto beatAt = [&](std::uint32_t delay) noexcept {
+            return static_cast<double>(startFrame > delay ? startFrame - delay : 0) / framesPerBeat;
+        };
+        const auto push = [&](Kd kind, std::size_t slot, std::size_t param, std::uint32_t clapId, float value, double beat) noexcept {
+            takeRing_.push(AutomationTakeSample{0, owner, value, beat, static_cast<std::uint8_t>(kind), static_cast<std::uint8_t>(slot),
+                                                static_cast<std::uint16_t>(param), clapId});
+        };
+        const auto look = [&](std::size_t k, float now, Kd kind, std::size_t slot, std::size_t param, std::uint32_t delay) noexcept {
+            if (driven.test(k)) { w.state[k] = 1; w.value[k] = now; return; }
+            const double beat = beatAt(delay);
+            if (w.state[k] == 0) { w.state[k] = 1; w.value[k] = now; return; }
+            if (w.state[k] == 1) {
+                if (now == w.value[k]) return;
+                // The value before the move first (a frame earlier), so the lane holds it up to the move.
+                push(kind, slot, param, 0, w.value[k], beat - 1.0 / framesPerBeat);
+                w.state[k] = 2;
+            }
+            w.value[k] = now;
+            push(kind, slot, param, 0, now, beat);
+        };
+        look(0, gain, Kd::Gain, 0, 0, d.gain);
+        look(1, pan, Kd::Pan, 0, 0, d.pan);
+        look(2, mute ? 1.0f : 0.0f, Kd::Mute, 0, 0, d.mute);
+        if (sends != nullptr) {
+            for (std::size_t s = 0; s < kMaxSendsPerTrack; ++s) look(3 + s, (*sends)[s].level.load(std::memory_order_acquire), Kd::SendLevel, s, 0, d.send);
+        }
+        for (std::size_t slot = 0; slot < kMaxFxSlots; ++slot) {
+            const std::size_t n = std::min(fx.paramCountAt(slot), KnobWatch::kFxKnobs);
+            for (std::size_t i = 0; i < KnobWatch::kFxKnobs; ++i) {
+                float v = 0.0f;
+                if (i >= n || !fx.readParamIndex(slot, i, v)) { w.state[fxIndex(slot, i)] = 0; continue; }   // (no effect there: nothing to compare)
+                look(fxIndex(slot, i), v, Kd::EffectParam, slot, i, d.fx + fx.latencyBeforeSlot(slot));
+            }
+            // A CLAP effect says by itself which parameters its own window moved.
+            std::array<FxChain::ClapMove, 16> moves{};
+            const std::size_t mc = fx.copyClapMoves(slot, moves.data(), moves.size());
+            for (std::size_t j = 0; j < mc; ++j) {
+                bool isDriven = false;
+                for (std::size_t q = 0; q < drivenClapCount; ++q) isDriven = isDriven || (drivenClap[q].slot == slot && drivenClap[q].id == moves[j].id);
+                if (isDriven || !std::isfinite(moves[j].value)) continue;
+                std::size_t at = w.clapCount;
+                for (std::size_t q = 0; q < w.clapCount; ++q) {
+                    if (w.clap[q].slot == slot && w.clap[q].id == moves[j].id) { at = q; break; }
+                }
+                if (at == w.clapCount) {
+                    if (w.clapCount >= KnobWatch::kClapTouched) continue;
+                    w.clap[w.clapCount++] = KnobWatch::ClapTouched{static_cast<std::uint8_t>(slot), moves[j].id, 0.0f};
+                }
+                w.clap[at].value = static_cast<float>(moves[j].value);
+            }
+        }
+        for (std::size_t q = 0; q < w.clapCount; ++q) {   // (held until playback stops, like a latched lane)
+            const std::size_t slot = w.clap[q].slot;
+            bool isDriven = false;
+            for (std::size_t r = 0; r < drivenClapCount; ++r) isDriven = isDriven || (drivenClap[r].slot == slot && drivenClap[r].id == w.clap[q].id);
+            if (!isDriven) push(Kd::ClapParam, slot, 0, w.clap[q].id, w.clap[q].value, beatAt(d.fx + fx.latencyBeforeSlot(slot)));
+        }
+        (void)isBus;
+    };
+
     for (std::size_t ti = 0; ti < trackCount && ti < kMaxTracks; ++ti) {
         MixerTrack* t = tracks_[ti].get();
         if (t == nullptr || t->isRemoved()) continue;
@@ -251,6 +364,7 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
         // The fader, the pan and the sends come after the track's effects and its hold-back: the sound is
         // plan.slowestTrack late there. Mute works on the track's input.
         t->automation.forEach([&](const AutomationRig::Entry& e, State& st) noexcept {
+            if (e.lane.recordMode() == AutomationRecordMode::Write) st.overridden = true;   // (W: the hand has the knob from the start)
             switch (e.target.kind) {
                 case Kind::Gain:
                     if (drive(st, t->getGain(), [&] { t->setGain(std::clamp(valueAt(e.lane, plan.slowestTrack), 0.0f, gainMax)); return t->getGain(); }))
@@ -294,6 +408,10 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
                 case Kind::Unknown: break;
             }
         });
+        if (autoRec) {
+            watchOwner(t->watch, t->automation, t->fx, owner, false, t->getGain(), t->getPan(), t->isMuted(), &t->sends,
+                       WatchDelays{plan.slowestTrack, plan.slowestTrack, 0, plan.slowestTrack, 0});
+        }
         t->fx.clearClapMoves();   // (every lane has looked at them)
     }
 
@@ -302,6 +420,7 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
         const auto owner = static_cast<std::uint16_t>(AutomationTakeSample::kBusFlag | bi);
         // A bus gets its sound after the tracks' hold-back; its fader and pan come after its own effects.
         bus.automation.forEach([&](const AutomationRig::Entry& e, State& st) noexcept {
+            if (e.lane.recordMode() == AutomationRecordMode::Write) st.overridden = true;
             switch (e.target.kind) {
                 case Kind::Gain:
                     if (drive(st, bus.getGain(), [&] { bus.setGain(std::clamp(valueAt(e.lane, plan.total), 0.0f, gainMax)); return bus.getGain(); }))
@@ -337,6 +456,10 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
                 case Kind::Unknown: break;
             }
         });
+        if (autoRec) {
+            watchOwner(bus.watch, bus.automation, bus.fx, owner, true, bus.getGain(), bus.getPan(), bus.isMuted(), nullptr,
+                       WatchDelays{plan.total, plan.total, plan.slowestTrack, 0, plan.slowestTrack});
+        }
         bus.fx.clearClapMoves();
     }
 }

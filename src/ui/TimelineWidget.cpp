@@ -951,6 +951,7 @@ void TimelineWidget::update(
             s.follow = !s.follow;
             s.followPaused = false;
         }
+        if (tb.autoRec.w > 0.0f && pointInRect(tb.autoRec, m.x, m.y)) s.autoRecord = !s.autoRecord;
         if (tb.loop.w > 0.0f && pointInRect(tb.loop, m.x, m.y)) {
             if (s.hasLoop) {
                 s.loopOn = !s.loopOn;
@@ -1236,18 +1237,19 @@ void TimelineWidget::update(
     };
 
     // A click in the name column on an open owner's (track's or return bus's) lane rows, `aTop` being where they start:
-    // "R" / "T" arms the lane, "x" removes it, "+ lane" opens the list of knobs. True if the click was used.
+    // "R" / "T" / "W" arms the lane, "x" removes it, "+ lane" opens the list of knobs. True if the click was used.
     const auto autoHeadClick = [&](std::size_t o, float aTop) {
         AutomationRig& rig = rigAt(*mixer, o);
         const std::size_t nl = rig.entries().size();
         for (std::size_t j = 0; j < nl; ++j) {
             const float rowTop = aTop + static_cast<float>(j) * kAutoRowH;
             if (pointInRect(autoArmRect(g.heads.x, rowTop), m.x, m.y)) {
-                // Off -> R (latch) -> T (touch) -> off. A view-like switch (not saved, no undo step).
+                // Off -> R (latch) -> T (touch) -> W (write) -> off. A view-like switch (not saved, no undo step).
                 std::vector<AutomationLane> lanes = rig.lanesCopy();
                 const AutomationRecordMode mode = lanes[j].recordMode();
                 lanes[j].setRecordMode(mode == AutomationRecordMode::Off ? AutomationRecordMode::Latch
                                        : mode == AutomationRecordMode::Latch ? AutomationRecordMode::Touch
+                                       : mode == AutomationRecordMode::Touch ? AutomationRecordMode::Write
                                                                              : AutomationRecordMode::Off);
                 rig.publish(std::move(lanes));
                 return true;
@@ -2346,6 +2348,11 @@ void TimelineWidget::render(
                     paint.outline(tb.follow, bounds, theme::kInk);
                     smallWords.centred("FOLLOW", tb.follow, bounds, state.follow ? theme::kPaper : theme::kInk);
                 }
+                if (tb.autoRec.w > 0.0f) {   // AUTO: a knob that no lane drives is recorded into a new lane when moved while playing
+                    if (state.autoRecord) paint.fill(tb.autoRec, bounds, theme::kLoud);
+                    paint.outline(tb.autoRec, bounds, theme::kInk);
+                    smallWords.centred("AUTO", tb.autoRec, bounds, state.autoRecord ? theme::kPaper : theme::kInk);
+                }
                 if (tb.loop.w > 0.0f) {
                     const bool on = state.hasLoop && state.loopOn;
                     if (on) paint.fill(tb.loop, bounds, theme::kInk);
@@ -2794,7 +2801,8 @@ void TimelineWidget::render(
                         const bool armed = lanes[j].lane.armed();
                         paint.fill(ar, g.heads, armed ? theme::kLoud : theme::kPaper);
                         paint.outline(ar, g.heads, theme::kInk);
-                        smallWords.centred(lanes[j].lane.recordMode() == AutomationRecordMode::Touch ? "T" : "R", ar, g.heads,
+                        const AutomationRecordMode rm = lanes[j].lane.recordMode();
+                        smallWords.centred(rm == AutomationRecordMode::Touch ? "T" : rm == AutomationRecordMode::Write ? "W" : "R", ar, g.heads,
                                            armed ? theme::kPaper : theme::kInk);
                     }
                     fillHairlineH(paint, g.heads.x, rowTop + kAutoRowH - 1.0f, kHeadW, g.heads, theme::kSoft);
@@ -2902,7 +2910,7 @@ double TimelineWidget::snapStepBeats(int index, double beatsPerBar) noexcept {
 TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
     TitleBar t;
     if (bounds.w < kHeadW + 8.0f || bounds.h < kLanesTop + 8.0f) return t;
-    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSnapW = 64.0f, kRowH = 20.0f, kGap = 12.0f, kFollowW = 62.0f, kLoopW = 68.0f, kReadoutW = 84.0f;
+    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSnapW = 64.0f, kRowH = 20.0f, kGap = 12.0f, kFollowW = 62.0f, kLoopW = 68.0f, kAutoW = 54.0f, kReadoutW = 84.0f;
     const float y = bounds.y + 3.0f, h = kTitleH - 6.0f;
     const float right = bounds.x + bounds.w - kPad;   // nothing past here
     float x = bounds.x + kHeadW + kPad;
@@ -2921,6 +2929,9 @@ TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
     if (x + kLoopW > right) return t;
     t.loop = RectPx{x, y, kLoopW, h};
     x += kLoopW + kGap;
+    if (x + kAutoW > right) return t;
+    t.autoRec = RectPx{x, y, kAutoW, h};
+    x += kAutoW + kGap;
     if (x + kReadoutW > right) return t;
     t.readout = RectPx{x, y, kReadoutW, h};
     return t;

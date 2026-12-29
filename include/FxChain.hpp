@@ -114,6 +114,18 @@ public:
     // The newest value the plugin set itself (in its window) for this parameter since the last clearClapMoves().
     bool clapMove(std::size_t slot, const std::string& pluginId, std::uint32_t paramId, double& value) const noexcept;
     void clearClapMoves() noexcept;   // every slot
+    // Audio thread (the Auto button, see Mixer::applyAutomation). The number of the knob called `paramName` in the
+    // effect of type `typeKey` in `slot`, or -1. How many knobs the effect in `slot` has (0 for none; a CLAP
+    // effect has none of this kind). The value of knob number `index`.
+    [[nodiscard]] int paramIndexOf(std::size_t slot, const char* typeKey, const char* paramName) const noexcept;
+    [[nodiscard]] std::size_t paramCountAt(std::size_t slot) const noexcept;
+    bool readParamIndex(std::size_t slot, std::size_t index, float& value) const noexcept;
+    // Audio thread. What the CLAP effect in `slot` changed itself since clearClapMoves(): up to `max` of them, newest last.
+    struct ClapMove {
+        std::uint32_t id{0};
+        double value{0.0};
+    };
+    std::size_t copyClapMoves(std::size_t slot, ClapMove* out, std::size_t max) const noexcept;
     // Audio thread. The knob's value now; false when the effect or the knob is not there.
     bool readParam(std::size_t slot, const char* typeKey, const char* paramName, float& value) const noexcept;
     // Audio thread. The latency of the effects before `slot`: sound that reaches the slot is that late.

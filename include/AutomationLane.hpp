@@ -17,7 +17,8 @@
 enum class AutomationRecordMode : std::uint8_t {
     Off,
     Latch,   // from the first move until playback stops
-    Touch    // only while the mouse button is held; on release the lane takes the knob back
+    Touch,   // only while the mouse button is held; on release the lane takes the knob back
+    Write    // from the moment playback starts, whatever the hand does: the knob's value is recorded all the time
 };
 
 // A breakpoint. `beat` is the position in quarter-note beats from the song start (not frames), so a

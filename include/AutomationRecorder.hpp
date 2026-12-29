@@ -49,12 +49,18 @@ public:
     // Puts the take into the lane: what the lane had from the take's first to its last beat is replaced.
     static void mergeTake(AutomationLane& lane, const std::vector<Sample>& take, const AutomationTargetInfo& info);
 
-private:
+    // What was recorded for one lane (or one knob without a lane).
     struct LaneTakes {
         std::uint16_t owner{0};
-        std::uint32_t laneId{0};
+        std::uint32_t laneId{0};   // 0: a knob without a lane yet (the Auto button); then the four below say which knob
+        std::uint8_t kind{0};
+        std::uint8_t slot{0};
+        std::uint16_t param{0};
+        std::uint32_t clapId{0};
         bool open{false};                          // the last take can still grow
         std::vector<std::vector<Sample>> takes;   // a jump backwards (a loop) or far forwards (a seek) starts a new one
     };
+
+private:
     std::vector<LaneTakes> lanes_;
 };

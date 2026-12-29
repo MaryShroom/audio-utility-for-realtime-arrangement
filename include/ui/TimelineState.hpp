@@ -86,6 +86,7 @@ namespace aura::ui {
 
         // Title-row toolbar. snapIndex: 0 = off, 1 = bar, 2 = 1/4, 3 = 1/8, 4 = 1/16 (see snapStepBeats).
         int snapIndex{4};
+        bool autoRecord{false};    // the AUTO button: knobs without a lane are recorded into new lanes (not saved)
         bool follow{false};        // scroll along with the playhead while playing
         bool snapOpen{false};      // the SNAP list under its button is showing
         int snapHot{-1};           // the row of that list under the mouse

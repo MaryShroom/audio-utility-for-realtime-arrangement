@@ -3,9 +3,11 @@
 #include "ClipCommands.hpp"
 #include "Mixer.hpp"
 #include "UndoStack.hpp"
+#include "effects/ClapEffect.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
 
 namespace {
@@ -21,7 +23,11 @@ void AutomationRecorder::drain(Mixer& mixer) {
         if (!std::isfinite(s.beat)) continue;
         LaneTakes* lt = nullptr;
         for (LaneTakes& l : lanes_) {
-            if (l.laneId == s.laneId && l.owner == s.owner) { lt = &l; break; }
+            if (l.laneId == s.laneId && l.owner == s.owner &&
+                (s.laneId != 0 || (l.kind == s.kind && l.slot == s.slot && l.param == s.param && l.clapId == s.clapId))) {
+                lt = &l;
+                break;
+            }
         }
         if (std::isnan(s.value)) {   // the take ends
             if (lt != nullptr) lt->open = false;
@@ -29,7 +35,7 @@ void AutomationRecorder::drain(Mixer& mixer) {
         }
         if (!std::isfinite(s.value)) continue;
         if (lt == nullptr) {
-            lanes_.push_back(LaneTakes{s.owner, s.laneId, false, {}});
+            lanes_.push_back(LaneTakes{s.owner, s.laneId, s.kind, s.slot, s.param, s.clapId, false, {}});
             lt = &lanes_.back();
         }
         bool startNew = lt->takes.empty() || !lt->open;
@@ -108,6 +114,27 @@ void AutomationRecorder::mergeTake(AutomationLane& lane, const std::vector<Sampl
     for (const AutomationPoint& p : fresh) lane.insertPoint(p);
 }
 
+// The target of a knob that had no lane: built from what the audio thread reported.
+static AutomationTarget targetOf(const AutomationRecorder::LaneTakes& lt, const FxChain& fx) {
+    using Kind = AutomationTarget::Kind;
+    switch (static_cast<Kind>(lt.kind)) {
+        case Kind::Gain: case Kind::Pan: case Kind::Mute: return AutomationTarget::simple(static_cast<Kind>(lt.kind));
+        case Kind::SendLevel: return AutomationTarget::sendLevel(lt.slot);
+        case Kind::EffectParam: {
+            const AudioEffect* e = fx.at(lt.slot);
+            if (e == nullptr || lt.param >= e->paramCount()) break;
+            return AutomationTarget::fxParam(lt.slot, e->typeKey(), e->paramInfo(lt.param).name);
+        }
+        case Kind::ClapParam: {
+            const AudioEffect* e = fx.at(lt.slot);
+            if (e == nullptr || std::strcmp(e->typeKey(), "clap") != 0) break;
+            return AutomationTarget::clapParam(lt.slot, static_cast<const ClapEffect*>(e)->pluginId(), lt.clapId);
+        }
+        case Kind::Unknown: break;
+    }
+    return AutomationTarget{};
+}
+
 std::size_t AutomationRecorder::finish(Mixer& mixer, UndoStack& undo) {
     std::vector<RecordAutomationCommand::Change> changes;
     std::size_t lanesChanged = 0;
@@ -137,6 +164,26 @@ std::size_t AutomationRecorder::finish(Mixer& mixer, UndoStack& undo) {
         bool changed = false;
         for (const LaneTakes& lt : lanes_) {
             if (lt.owner != owner) continue;
+            if (lt.laneId == 0) {   // a knob that had no lane: make one (or use the one that was made since)
+                const AutomationTarget target = targetOf(lt, isBus ? bus->fx : track->fx);
+                if (target.kind == AutomationTarget::Kind::Unknown) continue;
+                const AutomationTargetInfo info = isBus ? describeTarget(target, *bus) : describeTarget(target, *track);
+                if (!info.valid) continue;
+                AutomationLane* lane = nullptr;
+                for (AutomationLane& l : after) {
+                    if (l.targetParam() == target.toString()) { lane = &l; break; }
+                }
+                if (lane == nullptr) {
+                    after.emplace_back(target.toString(), info.defaultValue);
+                    lane = &after.back();
+                }
+                for (const std::vector<Sample>& take : lt.takes) {
+                    if (!take.empty()) mergeTake(*lane, take, info);
+                }
+                changed = true;
+                ++lanesChanged;
+                continue;
+            }
             for (AutomationLane& lane : after) {
                 if (lane.id() != lt.laneId) continue;
                 const AutomationTarget target = lane.target();

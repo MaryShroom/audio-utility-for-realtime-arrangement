@@ -62,6 +62,27 @@ struct PeakMeter {
     }
 };
 
+// What the audio thread remembers about the knobs of one track or bus, to notice a hand moving one that no lane
+// drives (the Auto button, see Mixer::applyAutomation). Audio thread only.
+struct KnobWatch {
+    static constexpr std::size_t kFxKnobs = 8;   // the first knobs of each effect are watched
+    static constexpr std::size_t kCount = 3 + kMaxSendsPerTrack + kMaxFxSlots * kFxKnobs;   // gain, pan, mute, sends, effect knobs
+    static constexpr std::size_t kClapTouched = 8;
+    std::array<float, kCount> value{};
+    std::array<std::uint8_t, kCount> state{};   // 0 no value yet, 1 seen, 2 moved by hand (reported until playback stops)
+    struct ClapTouched {
+        std::uint8_t slot{0};
+        std::uint32_t id{0};
+        float value{0.0f};
+    };
+    std::array<ClapTouched, kClapTouched> clap{};
+    std::size_t clapCount{0};
+    void reset() noexcept {
+        state.fill(0);
+        clapCount = 0;
+    }
+};
+
 struct ReturnBus {
     std::atomic<float> gain{1.0f};
     std::atomic<float> pan{0.0f};
@@ -70,6 +91,7 @@ struct ReturnBus {
     FxChain fx;   // built-in effects, after the CLAP plugin and before the bus fader
     AutomationRig automation;   // the lanes that move this bus's knobs while it plays (publish: UI thread)
     bool automationOpen{false};   // the timeline shows this bus's automation lanes. UI thread only.
+    KnobWatch watch;
     // Plugin delay compensation: holds the bus back so it lines up with the slowest bus. Audio thread only.
     SampleDelayLine compDelay;
     bool compDelayHot{false};   // the delay line holds sound (to be cleared when the bus is skipped)
@@ -147,6 +169,7 @@ struct MixerTrack {
     std::uint8_t colour{0};   // palette index for the UI (0 = none). UI thread only.
     bool collapsed{false};    // timeline lane folded to a thin strip. UI thread only.
     bool automationOpen{false};   // the timeline shows this track's automation lanes under it. UI thread only.
+    KnobWatch watch;
     float laneHeight{0.0f};   // timeline lane height in pixels, 0 = the default. UI thread only.
 
     explicit MixerTrack(std::string name = "Track")
@@ -247,6 +270,9 @@ public:
     [[nodiscard]] AutomationTakeRing& automationTakes() noexcept { return takeRing_; }
     // UI thread, every frame: is the mouse button held? A lane in Touch mode records only while it is.
     void setHandDown(bool down) noexcept { handDown_.store(down, std::memory_order_relaxed); }
+    // UI thread, every frame: the Auto button. While it is on and the song plays, a knob that no lane drives and that
+    // is moved by hand is recorded too (the recorder makes a lane for it when playback stops).
+    void setAutoRecord(bool on) noexcept { autoRecord_.store(on, std::memory_order_relaxed); }
     // Audio thread. True when any track or return bus has an effect (so a tail may be ringing).
     [[nodiscard]] bool hasEffects() const noexcept;
     // UI thread, once a frame. Lets the level bars of the tracks and the return buses fall.
@@ -389,6 +415,7 @@ private:
 
     AutomationTakeRing takeRing_;
     std::atomic<bool> handDown_{false};
+    std::atomic<bool> autoRecord_{false};
     std::array<std::unique_ptr<MixerTrack>, kMaxTracks> tracks_{};
     std::atomic<std::size_t> trackCount_{0};
     std::vector<float> scratchLeft_;
