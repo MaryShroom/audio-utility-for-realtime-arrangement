@@ -497,6 +497,39 @@ float autoTensionForMiddle(float frac) noexcept {
     return std::clamp(0.5f * std::log2(p), -1.0f, 1.0f);
 }
 
+// Which curve the mouse edits in a lane at a beat: the lane's own points, or the pattern of the item playing there.
+// Only the first stretch of a pattern can be edited: over a repeat, or the part of a pattern an item cuts off,
+// nothing can (`blocked`).
+struct AutoCtx {
+    bool blocked{false};
+    std::uint32_t pattern{0};   // 0 = the lane's own points
+    int item{-1};
+    double shift{0.0};          // where the curve's beat 0 is on the timeline
+    double length{0.0};         // the pattern's length
+};
+AutoCtx autoCtxAt(const AutomationLane& lane, double beat) noexcept {
+    AutoCtx c;
+    const int ii = lane.itemIndexAt(beat);
+    if (ii < 0) return c;
+    const AutomationItem& item = lane.items()[static_cast<std::size_t>(ii)];
+    const AutomationPattern* p = lane.findPattern(item.pattern);
+    c.item = ii;
+    if (p == nullptr) { c.blocked = true; return c; }
+    c.pattern = p->id;
+    c.shift = item.start;
+    c.length = p->length;
+    c.blocked = beat >= item.start + p->length;
+    return c;
+}
+// A pattern's points as a lane of their own, so that the point editing above works on them too.
+AutomationLane autoPatternCurve(const AutomationLane& lane, std::uint32_t pattern) {
+    AutomationLane curve;
+    if (const AutomationPattern* p = lane.findPattern(pattern)) {
+        for (const AutomationPoint& pt : p->points) curve.insertPoint(pt);
+    }
+    return curve;
+}
+
 // The "x" at the right of a lane's name, and the "+ lane" button on the row under the lanes.
 RectPx autoRemoveRect(float headsX, float rowTop) noexcept {
     return RectPx{headsX + TimelineWidget::kHeadW - 8.0f - 14.0f, rowTop + 4.0f, 14.0f, 14.0f};
@@ -554,6 +587,7 @@ RectPx autoPickPanel(const TimelineState& s, RectPx bounds, int visible) noexcep
 // point. `view` is the part of the screen the lanes may draw in; `originX` is where beat 0 is.
 void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const AutomationTargetInfo& info,
                         RectPx row, const RectPx& view, float originX, float beatPx, ColorRgb tint, int hotPoint, int hotHandle,
+                        int hotItem, std::uint32_t hotPattern,
                         const std::vector<std::vector<AutomationRecorder::Sample>>* takes) noexcept {
     paint.fill(row, view, theme::kPaper);
     const RectPx plot = autoPlot(row);
@@ -621,6 +655,35 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
                 if (open) flush();
             }
         }
+        // The points and bend handles of each item's pattern (its first stretch).
+        for (std::size_t k = 0; k < lane.items().size(); ++k) {
+            const AutomationItem& item = lane.items()[k];
+            const AutomationPattern* pat = lane.findPattern(item.pattern);
+            if (pat == nullptr) continue;
+            const bool hot = static_cast<int>(k) == hotItem || (hotPattern != 0 && item.pattern == hotPattern);
+            const float itemX = originX + static_cast<float>(item.start) * beatPx;
+            const double visible = std::min(pat->length, lane.itemEnd(k) - item.start);
+            int no = -1;
+            for (const AutomationPoint& pt : pat->points) {
+                ++no;
+                if (pt.beat > visible) continue;
+                const float x = std::floor(itemX + static_cast<float>(pt.beat) * beatPx);
+                if (x < view.x - kAutoPointS || x > view.x + view.w + kAutoPointS) continue;
+                const RectPx sq{x - std::floor(kAutoPointS * 0.5f), yOf(pt.value) - std::floor(kAutoPointS * 0.5f) + 1.0f, kAutoPointS, kAutoPointS};
+                paint.fill(sq, view, hot && no == hotPoint ? theme::kInk : theme::kPaper);
+                paint.outline(sq, view, theme::kInk);
+            }
+            const AutomationLane curve = autoPatternCurve(lane, item.pattern);
+            for (std::size_t i = 0; i + 1 < curve.points().size(); ++i) {
+                float hx = 0.0f, hy = 0.0f;
+                if (!autoHandlePos(curve, info, plot, itemX, beatPx, i, hx, hy) || curve.points()[i + 1].beat > visible) continue;
+                if (hx < view.x - kAutoHandleS || hx > view.x + view.w + kAutoHandleS) continue;
+                const RectPx hr{hx - std::floor(kAutoHandleS * 0.5f), hy - std::floor(kAutoHandleS * 0.5f) + 1.0f, kAutoHandleS, kAutoHandleS};
+                paint.fill(hr, view, hot && static_cast<int>(i) == hotHandle ? theme::kInk : tint);
+                paint.outline(hr, view, theme::kInk);
+            }
+        }
+        const bool baseHot = hotItem < 0 && hotPattern == 0;
         int pointNo = -1;
         for (const AutomationPoint& pt : lane.points()) {
             ++pointNo;
@@ -628,7 +691,7 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
             const float x = std::floor(originX + static_cast<float>(pt.beat) * beatPx);
             if (x < view.x - kAutoPointS || x > view.x + view.w + kAutoPointS) continue;
             const RectPx sq{x - std::floor(kAutoPointS * 0.5f), yOf(pt.value) - std::floor(kAutoPointS * 0.5f) + 1.0f, kAutoPointS, kAutoPointS};
-            paint.fill(sq, view, pointNo == hotPoint ? theme::kInk : theme::kPaper);   // the point under the mouse is filled
+            paint.fill(sq, view, baseHot && pointNo == hotPoint ? theme::kInk : theme::kPaper);   // the point under the mouse is filled
             paint.outline(sq, view, theme::kInk);
         }
         // The bend handles (small, round-ish): drag one up or down to bend its segment; double-click resets it.
@@ -637,7 +700,7 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
             if (!autoHandlePos(lane, info, plot, originX, beatPx, i, hx, hy)) continue;
             if (hx < view.x - kAutoHandleS || hx > view.x + view.w + kAutoHandleS) continue;
             const RectPx hr{hx - std::floor(kAutoHandleS * 0.5f), hy - std::floor(kAutoHandleS * 0.5f) + 1.0f, kAutoHandleS, kAutoHandleS};
-            paint.fill(hr, view, static_cast<int>(i) == hotHandle ? theme::kInk : tint);
+            paint.fill(hr, view, baseHot && static_cast<int>(i) == hotHandle ? theme::kInk : tint);
             paint.outline(hr, view, theme::kInk);
         }
     }
@@ -952,13 +1015,19 @@ void TimelineWidget::update(
     }
 
     // Which point is the mouse over (for the highlight)?
-    s.autoHoverTrack = s.autoHoverLane = s.autoHoverPoint = s.autoHoverHandle = -1;
+    s.autoHoverTrack = s.autoHoverLane = s.autoHoverPoint = s.autoHoverHandle = s.autoHoverItem = -1;
     if (autoEditable && s.drag == Drag::None) {
-        const AutomationLane& lane = mixer->trackAt(static_cast<std::size_t>(autoHit.track)).automation.entries()[static_cast<std::size_t>(autoHit.lane)].lane;
+        const AutomationLane& base = mixer->trackAt(static_cast<std::size_t>(autoHit.track)).automation.entries()[static_cast<std::size_t>(autoHit.lane)].lane;
+        const AutoCtx cx = autoCtxAt(base, beatAtX(m.x));
         s.autoHoverTrack = autoHit.track;
         s.autoHoverLane = autoHit.lane;
-        s.autoHoverPoint = autoPointAt(lane, autoHit.info, autoHit.row, autoOriginX, beatPx, m.x, m.y);
-        if (s.autoHoverPoint < 0) s.autoHoverHandle = autoHandleAt(lane, autoHit.info, autoHit.row, autoOriginX, beatPx, m.x, m.y);
+        if (!cx.blocked) {
+            const AutomationLane curve = cx.pattern != 0 ? autoPatternCurve(base, cx.pattern) : base;
+            const float ox = autoOriginX + static_cast<float>(cx.shift) * beatPx;
+            s.autoHoverItem = cx.item;
+            s.autoHoverPoint = autoPointAt(curve, autoHit.info, autoHit.row, ox, beatPx, m.x, m.y);
+            if (s.autoHoverPoint < 0) s.autoHoverHandle = autoHandleAt(curve, autoHit.info, autoHit.row, ox, beatPx, m.x, m.y);
+        }
     }
 
     // Right-click in a lane: on a point deletes it, on a segment steps its shape Linear -> Hold -> Smooth.
@@ -966,19 +1035,28 @@ void TimelineWidget::update(
         MixerTrack& tr = mixer->trackAt(static_cast<std::size_t>(autoHit.track));
         const std::vector<AutomationLane> before = tr.automation.lanesCopy();
         std::vector<AutomationLane> after = before;
-        AutomationLane& lane = after[static_cast<std::size_t>(autoHit.lane)];
-        const int pi = autoPointAt(lane, autoHit.info, autoHit.row, autoOriginX, beatPx, m.x, m.y);
+        AutomationLane& baseLane = after[static_cast<std::size_t>(autoHit.lane)];
+        const bool onStrip = m.y < autoHit.row.y + kAutoStripH;
+        const AutoCtx cx = onStrip ? AutoCtx{} : autoCtxAt(baseLane, beatAtX(m.x));
+        AutomationLane patCurve = cx.pattern != 0 ? autoPatternCurve(baseLane, cx.pattern) : AutomationLane{};
+        AutomationLane& lane = cx.pattern != 0 ? patCurve : baseLane;   // the curve under the mouse
+        const double shift = cx.shift;
+        const int pi = cx.blocked ? -1 : autoPointAt(lane, autoHit.info, autoHit.row, autoOriginX + static_cast<float>(shift) * beatPx, beatPx, m.x, m.y);
+        const auto storeCurve = [&] { if (cx.pattern != 0) baseLane.setPatternPoints(cx.pattern, patCurve.points()); };
         s.selTrack = autoHit.track;
         s.selClip = -1;
-        if (m.y < autoHit.row.y + kAutoStripH) {
+        if (cx.blocked) {
+            // (over a repeat of a pattern: nothing to edit)
+        } else if (onStrip) {
             // On the strip: an item there is taken off the lane.
             const int ii = lane.itemIndexAt(beatAtX(m.x));
             if (ii >= 0 && lane.removeItem(static_cast<std::size_t>(ii))) commitAuto(tr, before, std::move(after), "Delete Automation Item");
         } else if (pi >= 0) {
             lane.removePointIndex(static_cast<std::size_t>(pi));
+            storeCurve();
             commitAuto(tr, before, std::move(after), "Delete Automation Point");
         } else if (!autoHit.info.toggle) {   // (a switch has only the staircase)
-            const double b = beatAtX(m.x);
+            const double b = beatAtX(m.x) - shift;
             const auto& pts = lane.points();
             std::size_t seg = pts.size();
             for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
@@ -988,6 +1066,7 @@ void TimelineWidget::update(
                 const AutomationShape cur = pts[seg].shape;
                 lane.setShape(seg, cur == AutomationShape::Linear ? AutomationShape::Hold
                                    : cur == AutomationShape::Hold ? AutomationShape::Smooth : AutomationShape::Linear);
+                storeCurve();
                 commitAuto(tr, before, std::move(after), "Automation Shape");
             }
         }
@@ -1232,23 +1311,36 @@ void TimelineWidget::update(
             MixerTrack& tr = mixer->trackAt(static_cast<std::size_t>(autoHit.track));
             std::vector<AutomationLane> before = tr.automation.lanesCopy();
             std::vector<AutomationLane> work = before;
-            AutomationLane& lane = work[static_cast<std::size_t>(autoHit.lane)];
-            int pi = autoPointAt(lane, autoHit.info, autoHit.row, autoOriginX, beatPx, m.x, m.y);
+            AutomationLane& baseLane = work[static_cast<std::size_t>(autoHit.lane)];
+            const bool inStrip = m.y < autoHit.row.y + kAutoStripH;
+            // The curve under the mouse: the lane's own points, or the pattern of the item that plays there
+            // (copied into patCurve, edited, and put back by storeCurve()).
+            const AutoCtx cx = inStrip ? AutoCtx{} : autoCtxAt(baseLane, beatAtX(m.x));
+            AutomationLane patCurve = cx.pattern != 0 ? autoPatternCurve(baseLane, cx.pattern) : AutomationLane{};
+            AutomationLane& lane = cx.pattern != 0 ? patCurve : baseLane;
+            const float ox = autoOriginX + static_cast<float>(cx.shift) * beatPx;
+            const auto storeCurve = [&] { if (cx.pattern != 0) baseLane.setPatternPoints(cx.pattern, patCurve.points()); };
+            int pi = cx.blocked ? -1 : autoPointAt(lane, autoHit.info, autoHit.row, ox, beatPx, m.x, m.y);
             bool added = false;
             // On a bend handle: a drag bends the segment, a double-click straightens it again.
-            const int hi = pi < 0 ? autoHandleAt(lane, autoHit.info, autoHit.row, autoOriginX, beatPx, m.x, m.y) : -1;
+            const int hi = pi < 0 && !cx.blocked ? autoHandleAt(lane, autoHit.info, autoHit.row, ox, beatPx, m.x, m.y) : -1;
             const bool bend = hi >= 0 && !m.leftDoubleClicked;
             if (hi >= 0 && m.leftDoubleClicked) {
                 lane.setTension(static_cast<std::size_t>(hi), 0.0f);
+                storeCurve();
                 commitAuto(tr, before, std::move(work), "Reset Curve");
             }
             if (bend) pi = hi;
-            const bool inStrip = m.y < autoHit.row.y + kAutoStripH;
             if (inStrip && m.leftDoubleClicked) {
-                // Double-click on the strip where no item is: a new item there, made from the curve that is there.
+                // Double-click on the strip: where no item is, a new item made from the curve that is there; on
+                // an item that shares its pattern with another, a pattern of its own.
                 const double beat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
-                if (!lane.coveredByItem(beatAtX(m.x)) && lane.makeItemFromCurve(beat, kAutoItemBeats) >= 0) {
-                    commitAuto(tr, before, std::move(work), "Add Automation Item");
+                const int under = lane.itemIndexAt(beatAtX(m.x));
+                if (under < 0) {
+                    if (lane.makeItemFromCurve(beat, kAutoItemBeats) >= 0) commitAuto(tr, before, std::move(work), "Add Automation Item");
+                } else if (lane.patternUsers(lane.items()[static_cast<std::size_t>(under)].pattern) > 1 &&
+                           lane.makeItemUnique(static_cast<std::size_t>(under))) {
+                    commitAuto(tr, before, std::move(work), "Make Automation Item Unique");
                 }
             }
             if (inStrip && !m.leftDoubleClicked) {
@@ -1273,6 +1365,7 @@ void TimelineWidget::update(
                     s.autoLane = autoHit.lane;
                     s.autoPoint = ii;
                     s.autoItemResize = resize;
+                    s.autoItemLoop = resize && m.shiftHeld;   // Shift on the edge: where the pattern starts over
                     s.autoItemCopy = copy;
                     s.autoItemGrab = hereBeat - lane.items()[static_cast<std::size_t>(ii)].start;
                     s.autoChanged = false;
@@ -1284,8 +1377,8 @@ void TimelineWidget::update(
                     s.autoWork = std::move(work);
                 }
             }
-            if (!inStrip && pi < 0 && hi < 0 && m.leftDoubleClicked) {
-                const double beat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
+            if (!inStrip && !cx.blocked && pi < 0 && hi < 0 && m.leftDoubleClicked) {
+                const double beat = std::clamp(snapBeat(beatAtX(m.x)) - cx.shift, 0.0, cx.pattern != 0 ? cx.length : static_cast<double>(kBeats));
                 lane.addOrSetPoint(beat, autoValueAtY(autoPlot(autoHit.row), autoHit.info, m.y),
                                    autoHit.info.toggle ? AutomationShape::Hold : AutomationShape::Linear);
                 for (std::size_t i = 0; i < lane.points().size(); ++i) {
@@ -1294,6 +1387,10 @@ void TimelineWidget::update(
                 added = pi >= 0;
             }
             if (pi >= 0) {
+                storeCurve();
+                s.autoPattern = cx.pattern;
+                s.autoShift = cx.shift;
+                s.autoPatLen = cx.length;
                 s.drag = Drag::AutoPoint;
                 s.autoTrack = autoHit.track;
                 s.autoLane = autoHit.lane;
@@ -1724,7 +1821,15 @@ void TimelineWidget::update(
                 const std::size_t ii = static_cast<std::size_t>(s.autoPoint);
                 const AutomationItem cur = lane.items()[ii];
                 const double minLen = std::max(snapStep, 0.0625);
-                if (s.autoItemResize) {
+                if (s.autoItemResize && s.autoItemLoop) {
+                    // Shift on the edge: where the pattern starts over (every item that shares it follows).
+                    const AutomationPattern* pat = lane.findPattern(cur.pattern);
+                    const double len = std::max(snapBeat(beatAtX(m.x)) - cur.start, minLen);
+                    if (pat != nullptr && len != pat->length && lane.setPatternLength(cur.pattern, len)) {
+                        s.autoChanged = true;
+                        mixer->trackAt(at).automation.publish(s.autoWork);
+                    }
+                } else if (s.autoItemResize) {
                     double len = std::max(snapBeat(beatAtX(m.x)) - cur.start, minLen);
                     if (ii + 1 < lane.items().size()) len = std::min(len, std::max(lane.items()[ii + 1].start - cur.start, minLen));   // (not under the next item)
                     if (len != cur.length && lane.setItemLength(ii, len)) {
@@ -1746,11 +1851,12 @@ void TimelineWidget::update(
         } else {
             if (s.autoChanged && mixer != nullptr && at < mixer->trackCount() && !mixer->trackAt(at).isRemoved()) {
                 commitAuto(mixer->trackAt(at), std::move(s.autoBefore), std::move(s.autoWork),
-                           s.autoItemCopy ? "Copy Automation Item" : s.autoItemResize ? "Resize Automation Item" : "Move Automation Item");
+                           s.autoItemCopy ? "Copy Automation Item"
+                           : s.autoItemLoop ? "Change Pattern Length" : s.autoItemResize ? "Resize Automation Item" : "Move Automation Item");
             }
             s.drag = Drag::None;
             s.autoTrack = s.autoLane = s.autoPoint = -1;
-            s.autoChanged = s.autoMoved = s.autoTension = s.autoItemResize = s.autoItemCopy = false;
+            s.autoChanged = s.autoMoved = s.autoTension = s.autoItemResize = s.autoItemCopy = s.autoItemLoop = false;
             s.autoBefore.clear();
             s.autoWork.clear();
         }
@@ -1760,14 +1866,19 @@ void TimelineWidget::update(
         const std::size_t al = static_cast<std::size_t>(std::max(s.autoLane, 0));
         const bool ok = m.leftDown && mixer != nullptr && s.autoTrack >= 0 && at < mixer->trackCount() &&
                         !mixer->trackAt(at).isRemoved() && al < s.autoWork.size() &&
-                        s.autoPoint >= 0 && static_cast<std::size_t>(s.autoPoint) < s.autoWork[al].size();
+                        s.autoPoint >= 0 &&
+                        static_cast<std::size_t>(s.autoPoint) < (s.autoPattern != 0 ? (s.autoWork[al].findPattern(s.autoPattern) != nullptr
+                                                                                       ? s.autoWork[al].findPattern(s.autoPattern)->points.size() : 0)
+                                                                                    : s.autoWork[al].size());
         if (ok) {
             MixerTrack& tr = mixer->trackAt(at);
             if (std::fabs(m.x - s.autoPressX) >= 2.0f || std::fabs(m.y - s.autoPressY) >= 2.0f) s.autoMoved = true;
             if (s.autoMoved && s.autoTension) {
                 // Bending: the segment's middle follows the mouse (up or down), as a tension from -1 to 1.
-                AutomationLane& lane = s.autoWork[al];
-                const AutomationTargetInfo info = describeTarget(lane.target(), tr);
+                AutomationLane& baseLane = s.autoWork[al];
+                AutomationLane patCurve = s.autoPattern != 0 ? autoPatternCurve(baseLane, s.autoPattern) : AutomationLane{};
+                AutomationLane& lane = s.autoPattern != 0 ? patCurve : baseLane;
+                const AutomationTargetInfo info = describeTarget(baseLane.target(), tr);
                 const float rowTop = g.lanes.y - scrollYc + laneOffset(mixer, at) + laneHeight(mixer, at) + static_cast<float>(al) * kAutoRowH;
                 const RectPx plot = autoPlot(RectPx{autoOriginX, rowTop, g.totalW, kAutoRowH});
                 const std::size_t pn = static_cast<std::size_t>(s.autoPoint);
@@ -1777,22 +1888,27 @@ void TimelineWidget::update(
                     const float tension = autoTensionForMiddle((autoValueAtY(plot, info, m.y) - a) / (b - a));
                     if (tension != lane.points()[pn].tension) {
                         lane.setTension(pn, tension);
+                        if (s.autoPattern != 0) baseLane.setPatternPoints(s.autoPattern, patCurve.points());
                         s.autoChanged = true;
                         tr.automation.publish(s.autoWork);
                     }
                 }
             } else if (s.autoMoved) {
-                AutomationLane& lane = s.autoWork[al];
-                const AutomationTargetInfo info = describeTarget(lane.target(), tr);
+                AutomationLane& baseLane = s.autoWork[al];
+                AutomationLane patCurve = s.autoPattern != 0 ? autoPatternCurve(baseLane, s.autoPattern) : AutomationLane{};
+                AutomationLane& lane = s.autoPattern != 0 ? patCurve : baseLane;
+                const AutomationTargetInfo info = describeTarget(baseLane.target(), tr);
                 const float rowTop = g.lanes.y - scrollYc + laneOffset(mixer, at) + laneHeight(mixer, at) + static_cast<float>(al) * kAutoRowH;
                 const RectPx plot = autoPlot(RectPx{autoOriginX, rowTop, g.totalW, kAutoRowH});
                 const std::size_t pn = static_cast<std::size_t>(s.autoPoint);
                 const AutomationPoint old = lane.points()[pn];
-                const double beat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
+                const double beat = std::clamp(snapBeat(beatAtX(m.x)) - s.autoShift, 0.0,
+                                               s.autoPattern != 0 ? s.autoPatLen : static_cast<double>(kBeats));
                 const float value = autoValueAtY(plot, info, m.y);
                 lane.movePoint(pn, beat, value);
                 const AutomationPoint now = lane.points()[pn];
                 if (now.beat != old.beat || now.value != old.value) {
+                    if (s.autoPattern != 0) baseLane.setPatternPoints(s.autoPattern, patCurve.points());
                     s.autoChanged = true;
                     tr.automation.publish(s.autoWork);
                 }
@@ -1805,6 +1921,7 @@ void TimelineWidget::update(
             s.drag = Drag::None;
             s.autoTrack = s.autoLane = s.autoPoint = -1;
             s.autoChanged = s.autoMoved = s.autoTension = false;
+            s.autoPattern = 0;
             s.autoBefore.clear();
             s.autoWork.clear();
         }
@@ -2350,15 +2467,21 @@ void TimelineWidget::render(
                         const int tj = static_cast<int>(j);
                         int hot = -1;
                         int hotHandle = -1;
+                        int hotItem = -1;
+                        std::uint32_t hotPattern = 0;
                         if (state.drag == Drag::AutoPoint) {
-                            if (state.autoTrack == ti && state.autoLane == tj) (state.autoTension ? hotHandle : hot) = state.autoPoint;
+                            if (state.autoTrack == ti && state.autoLane == tj) {
+                                (state.autoTension ? hotHandle : hot) = state.autoPoint;
+                                hotPattern = state.autoPattern;   // (every item that shares the pattern shows it)
+                            }
                         } else if (state.autoHoverTrack == ti && state.autoHoverLane == tj) {
                             hot = state.autoHoverPoint;
                             hotHandle = state.autoHoverHandle;
+                            hotItem = state.autoHoverItem;
                         }
                         const auto* takes = state.recorder != nullptr
                             ? state.recorder->takesFor(static_cast<std::uint16_t>(ti), lanes[j].lane.id()) : nullptr;
-                        drawAutomationLane(paint, lanes[j].lane, describeTarget(lanes[j].target, tr), row, view, originX, beatPx, tint, hot, hotHandle, takes);
+                        drawAutomationLane(paint, lanes[j].lane, describeTarget(lanes[j].target, tr), row, view, originX, beatPx, tint, hot, hotHandle, hotItem, hotPattern, takes);
                     }
                 }
 

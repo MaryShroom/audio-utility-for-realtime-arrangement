@@ -40,8 +40,14 @@ namespace aura::ui {
         // Dragging an automation item on a lane's strip (Drag::AutoItem; autoTrack / autoLane / autoBefore / autoWork
         // as above, autoPoint is the item's index): moving it, or changing its length from its right edge.
         bool autoItemResize{false};
+        bool autoItemLoop{false};    // Shift was held on the edge: it changes the pattern's length, not the item's
         bool autoItemCopy{false};    // Ctrl was held: the item being dragged is a new linked copy
         double autoItemGrab{0.0};    // how far into the item (in beats) the mouse took it
+        // A point drag that edits an item's pattern (not the lane's own points): the pattern, where its beat 0 is on
+        // the timeline and how long it is. 0 = the lane's own points.
+        std::uint32_t autoPattern{0};
+        double autoShift{0.0};
+        double autoPatLen{0.0};
         bool autoTension{false};   // the drag bends the segment that starts at autoPoint (instead of moving the point)
         bool autoMoved{false};     // the mouse has left its press spot (a click without a move changes nothing)
         float autoPressX{0.0f};
@@ -62,7 +68,8 @@ namespace aura::ui {
         int autoHoverTrack{-1};
         int autoHoverLane{-1};
         int autoHoverPoint{-1};
-        int autoHoverHandle{-1};   // the segment whose bend handle is under the mouse
+        int autoHoverHandle{-1};
+        int autoHoverItem{-1};     // the item whose pattern the hovered point / handle belongs to (-1: the lane's own)   // the segment whose bend handle is under the mouse
 
         // Selected clip (-1 = none). The index is into the track's clip list.
         int selTrack{-1};

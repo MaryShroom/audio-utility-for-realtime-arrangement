@@ -210,6 +210,24 @@ public:
         }
         return false;
     }
+    // Changes where a pattern starts over. Points after the new end are dropped. Every item that uses it follows.
+    bool setPatternLength(std::uint32_t id, double length) {
+        if (!(length > 0.0) || !std::isfinite(length)) return false;
+        for (AutomationPattern& p : patterns_) {
+            if (p.id != id) continue;
+            p.length = length;
+            p.points.erase(std::remove_if(p.points.begin(), p.points.end(), [&](const AutomationPoint& pt) noexcept { return pt.beat > length; }),
+                           p.points.end());
+            return true;
+        }
+        return false;
+    }
+    // How many items use a pattern.
+    [[nodiscard]] std::size_t patternUsers(std::uint32_t id) const noexcept {
+        std::size_t n = 0;
+        for (const AutomationItem& i : items_) if (i.pattern == id) ++n;
+        return n;
+    }
     // Puts an item on the lane; returns its index (the items stay sorted by start) or -1.
     int addItem(std::uint32_t pattern, double start, double length) {
         if (findPattern(pattern) == nullptr || !std::isfinite(start) || !(length > 0.0) || !std::isfinite(length)) return -1;
