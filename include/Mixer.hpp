@@ -69,6 +69,7 @@ struct ReturnBus {
     std::atomic<ClapPluginInstance*> clapPlugin{nullptr};
     FxChain fx;   // built-in effects, after the CLAP plugin and before the bus fader
     AutomationRig automation;   // the lanes that move this bus's knobs while it plays (publish: UI thread)
+    bool automationOpen{false};   // the timeline shows this bus's automation lanes. UI thread only.
     // Plugin delay compensation: holds the bus back so it lines up with the slowest bus. Audio thread only.
     SampleDelayLine compDelay;
     bool compDelayHot{false};   // the delay line holds sound (to be cleared when the bus is skipped)

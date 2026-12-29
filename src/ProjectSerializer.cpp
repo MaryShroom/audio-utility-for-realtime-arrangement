@@ -290,6 +290,7 @@ JsonValue serializeReturnBuses(const std::vector<ProjectReturnBus>& buses) {
         obj.emplace("mute", JsonValue(bus.mute));
         if (!bus.name.empty()) obj.emplace("name", JsonValue(bus.name));   // old files have none
         if (!bus.fx.empty()) obj.emplace("fx", serializeEffects(bus.fx));
+        if (bus.automationOpen) obj.emplace("automationOpen", JsonValue(true));
         if (!bus.automationLanes.empty()) obj.emplace("automationLanes", serializeAutomationLanes(bus.automationLanes));
         arr.emplace_back(std::move(obj));
     }
@@ -810,6 +811,7 @@ ProjectLoadResult loadProjectFromFile(
             if (const auto m = getBoolField(bVal, "mute")) bus.mute = *m;
             if (const auto n = getStringField(bVal, "name")) bus.name = *n;
             bus.fx = parseEffects(bVal);
+            if (const auto open = getBoolField(bVal, "automationOpen")) bus.automationOpen = *open;
             bus.automationLanes = parseLanes(bVal);
             out.returnBuses.push_back(bus);
         }

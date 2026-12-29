@@ -193,14 +193,18 @@ class SetAutomationCommand final : public Command {
 public:
     SetAutomationCommand(MixerTrack& track, std::vector<AutomationLane> before, std::vector<AutomationLane> after,
                          std::string label)
-        : track_(&track), before_(std::move(before)), after_(std::move(after)), label_(std::move(label)) {}
+        : SetAutomationCommand(track.automation, std::move(before), std::move(after), std::move(label)) {}
+    // The same for a return bus (or anything else that owns a rig).
+    SetAutomationCommand(AutomationRig& rig, std::vector<AutomationLane> before, std::vector<AutomationLane> after,
+                         std::string label)
+        : rig_(&rig), before_(std::move(before)), after_(std::move(after)), label_(std::move(label)) {}
 
     [[nodiscard]] std::string label() const override { return label_; }
-    void execute() override { track_->automation.publish(after_); }
-    void undo() override { track_->automation.publish(before_); }
+    void execute() override { rig_->publish(after_); }
+    void undo() override { rig_->publish(before_); }
 
 private:
-    MixerTrack* track_;
+    AutomationRig* rig_;
     std::vector<AutomationLane> before_;
     std::vector<AutomationLane> after_;
     std::string label_;

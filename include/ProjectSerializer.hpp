@@ -42,6 +42,7 @@ struct ProjectReturnBus {
     std::string name;   // empty = not named ("Bus N")
     std::vector<ProjectEffect> fx;   // optional in the file
     std::vector<AutomationLane> automationLanes;   // optional in the file
+    bool automationOpen{false};   // the lanes are shown in the timeline (optional field)
 };
 
 struct ProjectTransportData {
