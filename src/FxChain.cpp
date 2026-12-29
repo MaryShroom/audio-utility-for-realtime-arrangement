@@ -227,6 +227,45 @@ bool FxChain::automateParam(std::size_t slot, const char* typeKey, const char* p
     return done;
 }
 
+namespace {
+// The effect, if it is a CLAP effect of this plugin (an empty id matches any).
+ClapEffect* asClap(AudioEffect* e, const std::string& pluginId) noexcept {
+    if (e == nullptr || std::strcmp(e->typeKey(), "clap") != 0) return nullptr;
+    auto* c = static_cast<ClapEffect*>(e);
+    return (pluginId.empty() || pluginId == c->pluginId()) ? c : nullptr;
+}
+}  // namespace
+
+bool FxChain::queueClapParam(std::size_t slot, const std::string& pluginId, std::uint32_t paramId, double value, std::uint32_t offset) noexcept {
+    if (slot >= kMaxFxSlots || !std::isfinite(value)) return false;
+    busy_.store(true, std::memory_order_seq_cst);   // same handshake as process(): remove() waits for us
+    bool done = false;
+    if (ClapEffect* c = asClap(slots_[slot].live.load(std::memory_order_seq_cst), pluginId)) done = c->queueParam(paramId, value, offset);
+    busy_.store(false, std::memory_order_seq_cst);
+    return done;
+}
+
+bool FxChain::clapMove(std::size_t slot, const std::string& pluginId, std::uint32_t paramId, double& value) const noexcept {
+    if (slot >= kMaxFxSlots) return false;
+    busy_.store(true, std::memory_order_seq_cst);
+    bool found = false;
+    if (const ClapEffect* c = asClap(slots_[slot].live.load(std::memory_order_seq_cst), pluginId)) {
+        for (const ClapPluginInstance::ParamMove& m : c->paramMoves()) {
+            if (m.id == paramId) { value = m.value; found = true; }   // (the newest one wins)
+        }
+    }
+    busy_.store(false, std::memory_order_seq_cst);
+    return found;
+}
+
+void FxChain::clearClapMoves() noexcept {
+    busy_.store(true, std::memory_order_seq_cst);
+    for (auto& s : slots_) {
+        if (ClapEffect* c = asClap(s.live.load(std::memory_order_seq_cst), std::string())) c->clearParamMoves();
+    }
+    busy_.store(false, std::memory_order_seq_cst);
+}
+
 bool FxChain::readParam(std::size_t slot, const char* typeKey, const char* paramName, float& value) const noexcept {
     if (slot >= kMaxFxSlots || typeKey == nullptr || paramName == nullptr) return false;
     busy_.store(true, std::memory_order_seq_cst);

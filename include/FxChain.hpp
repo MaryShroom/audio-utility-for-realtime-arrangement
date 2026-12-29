@@ -108,6 +108,12 @@ public:
     // kept inside the knob's range; a Choice knob takes the nearest whole number.
     // `applied` gets the value the knob really has afterwards.
     bool automateParam(std::size_t slot, const char* typeKey, const char* paramName, float value, float* applied = nullptr) noexcept;
+    // Audio thread. Parameters of a CLAP effect (an empty pluginId matches any plugin):
+    // gives it a value for its next block, `offset` frames in. False: no such effect, or it cannot take it now.
+    bool queueClapParam(std::size_t slot, const std::string& pluginId, std::uint32_t paramId, double value, std::uint32_t offset) noexcept;
+    // The newest value the plugin set itself (in its window) for this parameter since the last clearClapMoves().
+    bool clapMove(std::size_t slot, const std::string& pluginId, std::uint32_t paramId, double& value) const noexcept;
+    void clearClapMoves() noexcept;   // every slot
     // Audio thread. The knob's value now; false when the effect or the knob is not there.
     bool readParam(std::size_t slot, const char* typeKey, const char* paramName, float& value) const noexcept;
     // Audio thread. The latency of the effects before `slot`: sound that reaches the slot is that late.

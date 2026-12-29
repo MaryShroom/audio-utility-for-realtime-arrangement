@@ -27,10 +27,12 @@
 #include "ui/TextDraw.hpp"
 #include "ui/AuraTheme.hpp"
 #include "ui/SmoothScroll.hpp"
+#include "effects/ClapEffect.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 
@@ -609,6 +611,14 @@ std::vector<AutoCandidate> autoCandidates(const Mixer& mixer, std::size_t owner)
         for (std::size_t p = 0; p < e->paramCount(); ++p) {
             add(AutomationTarget::fxParam(static_cast<int>(slot), e->typeKey(), e->paramInfo(p).name), "FX " + std::to_string(slot + 1) + " ");
         }
+        if (std::strcmp(e->typeKey(), "clap") == 0) {   // a CLAP plugin: the parameters it lets the host move
+            auto* ce = static_cast<ClapEffect*>(const_cast<AudioEffect*>(e));
+            if (!ce->isMissing()) {
+                for (const ClapParamInfo& p : ce->params()) {
+                    add(AutomationTarget::clapParam(static_cast<int>(slot), ce->pluginId(), p.id), "FX " + std::to_string(slot + 1) + " ");
+                }
+            }
+        }
     }
     return out;
 }
@@ -1033,7 +1043,9 @@ void TimelineWidget::update(
             const std::vector<AutoCandidate> cands = autoCandidates(*mixer, pt);
             const int visible = autoPickVisible(cands.size());
             const int maxScroll = static_cast<int>(cands.size()) - visible;
-            if (m.wheelY != 0.0f) s.autoPickScroll += m.wheelY > 0.0f ? -1 : 1;
+            // (a plugin can have hundreds of parameters: a longer list scrolls faster)
+            const int wheelStep = cands.size() > static_cast<std::size_t>(4 * kAutoPickRows) ? 4 : 1;
+            if (m.wheelY != 0.0f) s.autoPickScroll += m.wheelY > 0.0f ? -wheelStep : wheelStep;
             s.autoPickScroll = std::clamp(s.autoPickScroll, 0, std::max(0, maxScroll));
             const RectPx panel = autoPickPanel(s, bounds, visible);
             if (pointInRect(panel, m.x, m.y)) {

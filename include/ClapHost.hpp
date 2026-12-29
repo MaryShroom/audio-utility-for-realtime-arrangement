@@ -13,6 +13,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <algorithm>
 
@@ -22,6 +23,17 @@ struct ClapPluginInfo {
     std::string version;
     std::string vendor;
     bool audioEffect{false};   // its features include "audio-effect"
+};
+
+// One parameter a plugin lets the host automate (CLAP params extension). Main thread.
+struct ClapParamInfo {
+    clap_id id{CLAP_INVALID_ID};
+    std::string name;
+    std::string module;   // where it sits in the plugin's own tree ("Filter"), may be empty
+    double minValue{0.0};
+    double maxValue{1.0};
+    double defaultValue{0.0};
+    bool stepped{false};   // whole numbers only (a switch or a list of choices)
 };
 
 struct ClapParamEvent {
@@ -179,6 +191,22 @@ public:
     // Queries CLAP_EXT_PARAMS for the first parameter ID and default value if available.
     [[nodiscard]] bool tryGetFirstParam(clap_id& outId, double& outDefaultValue) const noexcept;
 
+    // ---- Main thread: the parameters a lane can move ----
+    // The plugin's automatable parameters (not hidden, not read-only). Built on the first call and again after
+    // the plugin said its parameters changed. The list stays valid until the next call.
+    [[nodiscard]] const std::vector<ClapParamInfo>& params();
+    [[nodiscard]] const ClapParamInfo* findParam(clap_id id);
+    [[nodiscard]] const std::string& pluginId() const noexcept { return pluginId_; }
+
+    // Audio thread: settings the plugin changed itself (in its window) while the last blocks ran, newest last.
+    // A lane uses them to notice a hand on the knob. Cleared with clearParamMoves().
+    struct ParamMove {
+        clap_id id{CLAP_INVALID_ID};
+        double value{0.0};
+    };
+    [[nodiscard]] std::span<const ParamMove> paramMoves() const noexcept { return {moved_.data(), movedCount_}; }
+    void clearParamMoves() noexcept { movedCount_ = 0; }
+
     // Zero-allocation audio-thread helper to queue a parameter event before processStereo().
     // Queued events are consumed and cleared at the end of processStereo().
     bool queueParamValue(
@@ -267,6 +295,7 @@ private:
     std::atomic<bool> callbackRequested_{false};
     std::atomic<bool> stateDirty_{false};
 
+    std::string pluginId_;
     std::string hostName_;
     std::string hostVersion_;
     clap_host_t host_{};
@@ -294,6 +323,14 @@ private:
     static constexpr std::size_t kMaxEcho = 64;
     std::array<clap_event_param_value_t, kMaxEcho> echo_{};
     std::uint32_t echoCount_{0};
+    static constexpr std::size_t kMaxMoves = 64;
+    std::array<ParamMove, kMaxMoves> moved_{};
+    std::size_t movedCount_{0};
+    // The parameter list (see params()).
+    const clap_plugin_params_t* paramsExt() const noexcept;
+    std::vector<ClapParamInfo> paramList_;
+    std::unordered_map<clap_id, std::size_t> paramIndex_;
+    std::atomic<bool> paramsDirty_{true};
     std::vector<float> inScratchL_;
     std::vector<float> inScratchR_;
     std::string lastError_;

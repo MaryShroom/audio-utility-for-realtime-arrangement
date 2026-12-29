@@ -16,7 +16,8 @@ struct ReturnBus;
 //   send.<n>.level                           level of send slot n (0 based), tracks only
 //   fx.<slot>.<type>.<name>                  a built-in effect's knob: slot 0..7, the effect's typeKey()
 //                                            ("delay"), the knob's name as in project files ("Feedback")
-//   fx.<slot>.clap.#<id>                     a CLAP plugin's parameter, by its CLAP param id
+//   fx.<slot>.clap.<plugin id>#<id>          a CLAP effect's parameter, by the plugin's id and the CLAP param id
+//                                            (an older "fx.<slot>.clap.#<id>" has no plugin id: any plugin)
 //
 // Effects can be moved, so the slot alone is not enough: the type is part of the id, and a lane whose slot
 // holds another effect type (or nothing) is not valid, it is kept and does nothing.
@@ -28,6 +29,7 @@ struct AutomationTarget {
     std::string effectType;     // EffectParam / ClapParam: AudioEffect::typeKey() ("delay", "clap")
     std::string paramName;      // EffectParam: the knob's name
     std::uint32_t clapParamId{0};   // ClapParam
+    std::string clapPluginId;       // ClapParam: which plugin the id belongs to (empty: not known)
     std::string raw;            // Unknown: the text as read
 
     // Never fails: text that does not make sense becomes Kind::Unknown (with the text kept in `raw`).
@@ -36,6 +38,7 @@ struct AutomationTarget {
 
     [[nodiscard]] static AutomationTarget fxParam(int slot, std::string type, std::string name);
     [[nodiscard]] static AutomationTarget sendLevel(int slot);
+    [[nodiscard]] static AutomationTarget clapParam(int slot, std::string pluginId, std::uint32_t paramId);
     [[nodiscard]] static AutomationTarget simple(Kind kind);   // Gain, Pan or Mute
 
     // The same knob after its effect moved to another slot (a lane follows its effect when the chain is

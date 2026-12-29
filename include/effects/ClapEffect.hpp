@@ -41,6 +41,20 @@ public:
     [[nodiscard]] const std::vector<std::uint8_t>& stateBlob() const;
     void setState(const std::vector<std::uint8_t>& bytes);
 
+    // ---- Parameters a lane can move ----
+    // UI thread: the plugin's automatable parameters (see ClapPluginInstance::params()).
+    [[nodiscard]] const std::vector<ClapParamInfo>& params() { return instance_ ? instance_->params() : noParams_; }
+    [[nodiscard]] const ClapParamInfo* findParam(std::uint32_t id) { return instance_ ? instance_->findParam(id) : nullptr; }
+    // Audio thread: a value for the plugin's next block, `offset` frames into it. False when it cannot be used.
+    bool queueParam(std::uint32_t id, double value, std::uint32_t offset) noexcept {
+        return instance_ != nullptr && !isBypassed() && instance_->isProcessing() && instance_->queueParamValue(id, value, offset);
+    }
+    // Audio thread: settings the plugin changed in its own window since the last clearParamMoves().
+    [[nodiscard]] std::span<const ClapPluginInstance::ParamMove> paramMoves() const noexcept {
+        return instance_ ? instance_->paramMoves() : std::span<const ClapPluginInstance::ParamMove>{};
+    }
+    void clearParamMoves() noexcept { if (instance_) instance_->clearParamMoves(); }
+
     void prepare(double sampleRate, std::size_t maxBlockFrames) override;
     void reset() noexcept override;
     void process(std::span<float> left, std::span<float> right) noexcept override;
@@ -54,6 +68,7 @@ private:
     std::string name_;
     std::string displayName_;
     std::string error_;
+    std::vector<ClapParamInfo> noParams_;
     std::unique_ptr<ClapPluginInstance> instance_;   // built in place, never moved (see ClapLibrary)
     std::size_t maxFrames_{1024};
     bool portsLogged_{false};   // the audio port layout is written to stderr once

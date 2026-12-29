@@ -78,7 +78,10 @@ void ClapEffect::process(std::span<float> left, std::span<float> right) noexcept
 
 void ClapEffect::processSidechain(std::span<float> left, std::span<float> right, std::span<const float> scLeft,
                                   std::span<const float> scRight) noexcept {
-    if (instance_ == nullptr || isBypassed() || !instance_->isActive() || !instance_->isProcessing()) return;
+    if (instance_ == nullptr || isBypassed() || !instance_->isActive() || !instance_->isProcessing()) {
+        if (instance_ != nullptr) instance_->clearQueuedParamValues();   // (a lane's events must not pile up for later)
+        return;
+    }
     const std::size_t n = effectiveFrameCount(left, right);
     const bool haveSc = scLeft.size() >= n && scRight.size() >= n;
     for (std::size_t done = 0; done < n;) {

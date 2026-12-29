@@ -3,6 +3,7 @@
 #include "AudioClip.hpp"
 #include "Mixer.hpp"
 #include "effects/AudioEffect.hpp"
+#include "effects/ClapEffect.hpp"
 
 #include <charconv>
 #include <cstring>
@@ -50,6 +51,16 @@ AutomationTarget AutomationTarget::fxParam(int slot, std::string type, std::stri
     return t;
 }
 
+AutomationTarget AutomationTarget::clapParam(int slot, std::string pluginId, std::uint32_t paramId) {
+    AutomationTarget t;
+    t.kind = Kind::ClapParam;
+    t.index = slot;
+    t.effectType = "clap";
+    t.clapPluginId = std::move(pluginId);
+    t.clapParamId = paramId;
+    return t;
+}
+
 AutomationTarget AutomationTarget::withFxSlot(int slot) const {
     AutomationTarget t = *this;
     if (kind == Kind::EffectParam || kind == Kind::ClapParam) t.index = slot;
@@ -90,15 +101,11 @@ AutomationTarget AutomationTarget::parse(std::string_view text) {
         const std::string_view name = rest.substr(d2 + 1);   // may contain dots or spaces
         if (type.empty() || name.empty()) return unknown(text);
 
-        if (type == "clap") {   // fx.<slot>.clap.#<param id>
+        if (type == "clap") {   // fx.<slot>.clap.<plugin id>#<param id>   (the plugin id may be empty or contain dots)
+            const std::size_t hash = name.rfind('#');
             unsigned long long id = 0;
-            if (name.front() != '#' || !parseUnsigned(name.substr(1), id) || id > 0xFFFFFFFFull) return unknown(text);
-            AutomationTarget t;
-            t.kind = Kind::ClapParam;
-            t.index = static_cast<int>(slot);
-            t.effectType = "clap";
-            t.clapParamId = static_cast<std::uint32_t>(id);
-            return t;
+            if (hash == std::string_view::npos || !parseUnsigned(name.substr(hash + 1), id) || id > 0xFFFFFFFFull) return unknown(text);
+            return clapParam(static_cast<int>(slot), std::string(name.substr(0, hash)), static_cast<std::uint32_t>(id));
         }
         return fxParam(static_cast<int>(slot), std::string(type), std::string(name));
     }
@@ -112,7 +119,7 @@ std::string AutomationTarget::toString() const {
         case Kind::Mute: return "track.mute";
         case Kind::SendLevel: return "send." + std::to_string(index) + ".level";
         case Kind::EffectParam: return "fx." + std::to_string(index) + "." + effectType + "." + paramName;
-        case Kind::ClapParam: return "fx." + std::to_string(index) + ".clap.#" + std::to_string(clapParamId);
+        case Kind::ClapParam: return "fx." + std::to_string(index) + ".clap." + clapPluginId + "#" + std::to_string(clapParamId);
         case Kind::Unknown: break;
     }
     return raw;
@@ -157,7 +164,23 @@ AutomationTargetInfo describeCommon(const AutomationTarget& t, const FxChain& fx
             }
             return info;
         }
-        case Kind::ClapParam:    // AURA does not list a plugin's parameters yet: kept, does nothing
+        case Kind::ClapParam: {
+            if (t.index < 0 || static_cast<std::size_t>(t.index) >= kMaxFxSlots) return info;
+            const AudioEffect* e = fx.at(static_cast<std::size_t>(t.index));
+            if (e == nullptr || std::strcmp(e->typeKey(), "clap") != 0) return info;
+            // (typeKey "clap" is only ever a ClapEffect)
+            auto* ce = const_cast<ClapEffect*>(static_cast<const ClapEffect*>(e));   // params() builds its cache
+            if (ce->isMissing() || (!t.clapPluginId.empty() && t.clapPluginId != ce->pluginId())) return info;
+            const ClapParamInfo* p = ce->findParam(t.clapParamId);
+            if (p == nullptr) return info;
+            info.valid = true;
+            info.toggle = p->stepped && (p->maxValue - p->minValue) <= 1.0;   // a switch; a longer list of choices is a plain lane (the plugin rounds)
+            info.minValue = static_cast<float>(p->minValue);
+            info.maxValue = static_cast<float>(p->maxValue);
+            info.defaultValue = static_cast<float>(p->defaultValue);
+            info.label = std::string(e->typeName()) + ": " + (p->module.empty() ? p->name : p->module + "/" + p->name);
+            return info;
+        }
         case Kind::Unknown:
             return info;
     }

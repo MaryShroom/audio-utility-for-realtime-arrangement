@@ -156,9 +156,14 @@ void Mixer::restartAutomation() noexcept {
         if (tracks_[i]) tracks_[i]->automation.restart();
     }
     for (ReturnBus& bus : returnBuses_) bus.automation.restart();
+    // What a plugin's own window changed before this play is not a hand on a lane's knob (see applyAutomation).
+    for (std::size_t i = 0; i < trackCount_.load(std::memory_order_acquire) && i < kMaxTracks; ++i) {
+        if (tracks_[i]) tracks_[i]->fx.clearClapMoves();
+    }
+    for (ReturnBus& bus : returnBuses_) bus.fx.clearClapMoves();
 }
 
-void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std::size_t busCount,
+void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::size_t trackCount, std::size_t busCount,
                             const CompensationPlan& plan) noexcept {
     if (midiTransport_ == nullptr) return;   // the tempo comes from there
     const double bpm = midiTransport_->bpm();
@@ -201,6 +206,42 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
         }
         const std::size_t frame = startFrame > delay ? startFrame - delay : 0;
         takeRing_.push(AutomationTakeSample{e.lane.id(), owner, value, static_cast<double>(frame) / framesPerBeat});
+    };
+
+    // A CLAP effect's parameter: the lane sends the plugin its values for this block (one every 32 frames where
+    // the value changed, so a ramp is a fine staircase). If the plugin reports that its own window moved the
+    // parameter to something the lane did not write, that is a hand: the lane lets go (and records, if armed).
+    // `delay` is how long the sound has been on its way to the effect, as for the built-in effects.
+    const auto clapLane = [&](FxChain& fx, std::uint16_t owner, const AutomationRig::Entry& e, State& st, std::uint32_t delay) noexcept {
+        if (e.target.index < 0 || static_cast<std::size_t>(e.target.index) >= kMaxFxSlots) return;
+        const auto slot = static_cast<std::size_t>(e.target.index);
+        double moved = 0.0;
+        if (fx.clapMove(slot, e.target.clapPluginId, e.target.clapParamId, moved) && std::isfinite(moved)) {
+            const float m = static_cast<float>(moved);
+            if (st.overridden) {
+                st.last = m;
+            } else if (!st.written || std::fabs(m - st.last) > 1e-5f * (1.0f + std::fabs(st.last))) {   // (not just the plugin repeating our value)
+                st.overridden = true;
+                st.last = m;
+            }
+        }
+        if (st.overridden) {
+            record(owner, e, st, st.last, delay);
+            return;
+        }
+        constexpr std::size_t kStep = 32;
+        for (std::size_t o = 0; o < numFrames; o += kStep) {
+            const std::size_t at = startFrame + o;
+            const float v = [&] {
+                const float x = e.lane.valueAtFrame(at > delay ? at - delay : 0, framesPerBeat);
+                return std::isfinite(x) ? x : e.lane.defaultValue();
+            }();
+            if (st.written && v == st.last) continue;
+            // No such effect, bypassed, or the plugin's event list is full: try again next block.
+            if (!fx.queueClapParam(slot, e.target.clapPluginId, e.target.clapParamId, v, static_cast<std::uint32_t>(o))) return;
+            st.last = v;
+            st.written = true;
+        }
     };
 
     for (std::size_t ti = 0; ti < trackCount && ti < kMaxTracks; ++ti) {
@@ -247,10 +288,13 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
                             record(owner, e, st, now, t->fx.latencyBeforeSlot(slot));
                     }
                     break;
-                case Kind::ClapParam:   // AURA does not list a plugin's parameters yet
+                case Kind::ClapParam:
+                    if (e.target.index >= 0) clapLane(t->fx, owner, e, st, t->fx.latencyBeforeSlot(static_cast<std::size_t>(e.target.index)));
+                    break;
                 case Kind::Unknown: break;
             }
         });
+        t->fx.clearClapMoves();   // (every lane has looked at them)
     }
 
     for (std::size_t bi = 0; bi < busCount && bi < kMaxReturnBuses; ++bi) {
@@ -285,11 +329,15 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t trackCount, std:
                             record(owner, e, st, now, plan.slowestTrack + bus.fx.latencyBeforeSlot(slot));
                     }
                     break;
-                case Kind::SendLevel:   // buses have no sends
                 case Kind::ClapParam:
+                    if (e.target.index >= 0)
+                        clapLane(bus.fx, owner, e, st, plan.slowestTrack + bus.fx.latencyBeforeSlot(static_cast<std::size_t>(e.target.index)));
+                    break;
+                case Kind::SendLevel:   // buses have no sends
                 case Kind::Unknown: break;
             }
         });
+        bus.fx.clearClapMoves();
     }
 }
 
@@ -662,7 +710,7 @@ void Mixer::renderMaster(
     CompensationPlan plan;
     planCompensation(activeTracks, busCount, plan);
     // Automation lanes move the knobs while the song plays (not while only the tails ring out).
-    if (!tailOnly) applyAutomation(startFrame, activeTracks, busCount, plan);
+    if (!tailOnly) applyAutomation(startFrame, framesToRender, activeTracks, busCount, plan);
     // The tracks add into the master straight, or (when the direct sum has to wait for a slow bus) into
     // their own buffers that go through a delay line first.
     const bool directSeparate = (plan.direct > 0 || directDelayHot_) && directLeft_.size() >= framesToRender &&

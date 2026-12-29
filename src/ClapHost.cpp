@@ -70,7 +70,9 @@ bool ClapPluginInstance::outEventsTryPush(
     // got no change of sound and no saved value while this said "no".)
     if (event->type == CLAP_EVENT_PARAM_VALUE && event->size >= sizeof(clap_event_param_value_t)) {
         if (self->echoCount_ < kMaxEcho) {
-            self->echo_[self->echoCount_++] = *reinterpret_cast<const clap_event_param_value_t*>(event);
+            const auto* pv = reinterpret_cast<const clap_event_param_value_t*>(event);
+            self->echo_[self->echoCount_++] = *pv;
+            if (self->movedCount_ < kMaxMoves) self->moved_[self->movedCount_++] = ParamMove{pv->param_id, pv->value};
             self->stateDirty_.store(true, std::memory_order_relaxed);
             requestIdleFlush();   // (one more block, so the echo gets delivered even when nothing plays)
         }
@@ -89,6 +91,7 @@ ClapPluginInstance::ClapPluginInstance(
     : dlHandle_(dlHandle),
       entry_(entry),
       factory_(factory),
+      pluginId_(pluginId),
       hostName_(hostName),
       hostVersion_(hostVersion) {
     inEvents_.ctx = this;
@@ -164,6 +167,7 @@ ClapPluginInstance::ClapPluginInstance(ClapPluginInstance&& other) noexcept
       factory_(std::exchange(other.factory_, nullptr)),
       plugin_(std::exchange(other.plugin_, nullptr)),
       latencyExt_(std::exchange(other.latencyExt_, nullptr)),
+      pluginId_(std::move(other.pluginId_)),
       hostName_(std::move(other.hostName_)),
       hostVersion_(std::move(other.hostVersion_)),
       host_(other.host_),
@@ -204,6 +208,8 @@ ClapPluginInstance& ClapPluginInstance::operator=(ClapPluginInstance&& other) no
         factory_ = std::exchange(other.factory_, nullptr);
         plugin_ = std::exchange(other.plugin_, nullptr);
         latencyExt_ = std::exchange(other.latencyExt_, nullptr);
+        pluginId_ = std::move(other.pluginId_);
+        paramsDirty_.store(true);
         hostName_ = std::move(other.hostName_);
         hostVersion_ = std::move(other.hostVersion_);
         host_ = other.host_;
@@ -395,6 +401,46 @@ std::uint32_t ClapPluginInstance::getReportedLatencySamples() const noexcept {
         return 0u;
     }
     return latencyExt_->get(plugin_);
+}
+
+const clap_plugin_params_t* ClapPluginInstance::paramsExt() const noexcept {
+    if (!plugin_ || !plugin_->get_extension) return nullptr;
+    const auto* ext = static_cast<const clap_plugin_params_t*>(plugin_->get_extension(plugin_, CLAP_EXT_PARAMS));
+    return (ext && ext->count && ext->get_info) ? ext : nullptr;
+}
+
+const std::vector<ClapParamInfo>& ClapPluginInstance::params() {
+    if (!paramsDirty_.exchange(false, std::memory_order_acq_rel)) return paramList_;
+    paramList_.clear();
+    paramIndex_.clear();
+    const clap_plugin_params_t* ext = paramsExt();
+    if (ext == nullptr) return paramList_;
+    const std::uint32_t n = ext->count(plugin_);
+    paramList_.reserve(n);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        clap_param_info_t info{};
+        if (!ext->get_info(plugin_, i, &info)) continue;
+        if ((info.flags & CLAP_PARAM_IS_HIDDEN) != 0u || (info.flags & CLAP_PARAM_IS_READONLY) != 0u) continue;
+        if ((info.flags & CLAP_PARAM_IS_AUTOMATABLE) == 0u) continue;
+        if (!std::isfinite(info.min_value) || !std::isfinite(info.max_value) || !(info.max_value > info.min_value)) continue;
+        ClapParamInfo p;
+        p.id = info.id;
+        p.name = info.name;
+        p.module = info.module;
+        p.minValue = info.min_value;
+        p.maxValue = info.max_value;
+        p.defaultValue = std::isfinite(info.default_value) ? std::clamp(info.default_value, info.min_value, info.max_value) : info.min_value;
+        p.stepped = (info.flags & CLAP_PARAM_IS_STEPPED) != 0u;
+        paramIndex_.emplace(p.id, paramList_.size());
+        paramList_.push_back(std::move(p));
+    }
+    return paramList_;
+}
+
+const ClapParamInfo* ClapPluginInstance::findParam(clap_id id) {
+    const std::vector<ClapParamInfo>& list = params();
+    const auto it = paramIndex_.find(id);
+    return it == paramIndex_.end() ? nullptr : &list[it->second];
 }
 
 bool ClapPluginInstance::tryGetFirstParam(clap_id& outId, double& outDefaultValue) const noexcept {
@@ -808,7 +854,12 @@ struct ClapHostBridge {
         if (ClapPluginInstance* p = self(host)) p->stateDirty_.store(true);
     }
     // params: a plugin asking for a flush gets one idle audio block (see rtAudioCallback)
-    static void paramsRescan(const clap_host_t*, clap_param_rescan_flags) noexcept {}
+    static void paramsRescan(const clap_host_t* host, clap_param_rescan_flags flags) noexcept {
+        // New, removed or renamed parameters: the list is read again the next time somebody asks for it.
+        if ((flags & (CLAP_PARAM_RESCAN_ALL | CLAP_PARAM_RESCAN_INFO)) != 0u) {
+            if (ClapPluginInstance* p = self(host)) p->paramsDirty_.store(true, std::memory_order_release);
+        }
+    }
     static void paramsClear(const clap_host_t*, clap_id, clap_param_clear_flags) noexcept {}
     static void paramsRequestFlush(const clap_host_t*) noexcept { ClapPluginInstance::requestIdleFlush(); }
     // latency: the plugin reports a new value; the UI loop reads it (latency.get) and the mixer re-aligns

@@ -384,7 +384,7 @@ private:
     void planCompensation(std::size_t trackCount, std::size_t busCount, CompensationPlan& plan) const noexcept;
     // Audio thread, once a block while playing: moves the knobs the automation lanes point at to their value
     // for this block (see the .cpp for which moment of the song each knob reads).
-    void applyAutomation(std::size_t startFrame, std::size_t trackCount, std::size_t busCount,
+    void applyAutomation(std::size_t startFrame, std::size_t numFrames, std::size_t trackCount, std::size_t busCount,
                          const CompensationPlan& plan) noexcept;
 
     AutomationTakeRing takeRing_;
