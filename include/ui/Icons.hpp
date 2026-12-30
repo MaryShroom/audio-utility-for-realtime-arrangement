@@ -35,6 +35,10 @@ namespace aura::ui {
     void drawMetronomeIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                            bool swing, IconStyle style = {}) noexcept;
 
+    // Automation: a small zig-zag curve with a square node on each corner.
+    void drawAutomationIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                            IconStyle style = {}) noexcept;
+
     // Open "V"-shaped arrow. Down = the panel will tuck away downward, Up = it will come back.
     void drawChevronIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                          ChevronDir dir, IconStyle style = {}) noexcept;

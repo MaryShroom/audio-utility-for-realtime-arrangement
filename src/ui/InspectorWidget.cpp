@@ -1,4 +1,5 @@
 #include "ui/InspectorWidget.hpp"
+#include "SynthSettings.hpp"
 
 #include "ui/FxPanelWidget.hpp"
 #include "ui/PaintKit.hpp"
@@ -40,6 +41,7 @@ bool containsNoCase(const std::string& hay, const std::string& needle) noexcept 
 InspectorWidget::Mode InspectorWidget::modeOf(const InspectorState& s) noexcept {
     Mode m;
     m.hasTrack = s.view.hasTrack;
+    m.midi = s.view.hasTrack && s.view.midi;
     m.hasClip = s.view.hasTrack && s.view.hasClip;
     m.audioClip = m.hasClip && !s.view.clipMidi;
     m.sendSlots = std::clamp(s.view.sendSlots, 1, static_cast<int>(kSends));
@@ -102,6 +104,22 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
             g.mute = RectPx{boxX, y, 30.0f, kBtnH};
             g.solo = RectPx{boxX + 36.0f, y, 30.0f, kBtnH};
             y += kBtnH;
+            if (m.midi) {   // the track's own synth: waveform buttons, then attack / decay / sustain / release
+                y += 14.0f;
+                g.synthTitle = RectPx{x, y, w, 16.0f};
+                y += 16.0f + 4.0f;
+                const float gap = 3.0f;
+                const float bw = std::max(0.0f, (w - gap * 3.0f) / 4.0f);
+                for (std::size_t i = 0; i < 4; ++i) {
+                    g.synthWave[i] = RectPx{x + static_cast<float>(i) * (bw + gap), y, bw, kBtnH};
+                }
+                y += kBtnH + 8.0f;
+                for (std::size_t i = 0; i < 4; ++i) {
+                    g.synthAdsr[i] = RectPx{boxX, y, boxW, kBoxH};
+                    y += kBoxH + 6.0f;
+                }
+                y -= 6.0f;
+            }
         } else {
             g.noTrack = RectPx{x, y, w, 16.0f};
             y += 16.0f;
@@ -227,6 +245,42 @@ float InspectorWidget::maxScroll(RectPx body, const Mode& m) noexcept {
 namespace {
 constexpr float kGainMinDb = -60.0f;
 constexpr float kGainMaxDb = 12.0f;
+}
+
+namespace {
+constexpr float kSynthMax[3] = {SynthSettings::kMaxAttack, SynthSettings::kMaxDecay, SynthSettings::kMaxRelease};
+// index 0 attack, 1 decay, 2 sustain, 3 release -> which of the three log ranges (or -1 for sustain)
+int synthRange(int idx) noexcept { return idx == 2 ? -1 : idx == 3 ? 2 : idx; }
+}
+
+float InspectorWidget::synthPosToValue(int idx, float pos) noexcept {
+    pos = std::clamp(pos, 0.0f, 1.0f);
+    const int r = synthRange(std::clamp(idx, 0, 3));
+    if (r < 0) return pos;
+    const float lo = SynthSettings::kMinSeconds;
+    return lo * std::pow(kSynthMax[r] / lo, pos);
+}
+
+float InspectorWidget::synthValueToPos(int idx, float value) noexcept {
+    const int r = synthRange(std::clamp(idx, 0, 3));
+    if (r < 0) return std::clamp(value, 0.0f, 1.0f);
+    const float lo = SynthSettings::kMinSeconds;
+    if (!(value > lo)) return 0.0f;
+    return std::clamp(std::log(value / lo) / std::log(kSynthMax[r] / lo), 0.0f, 1.0f);
+}
+
+float InspectorWidget::synthDefault(int idx) noexcept {
+    const SynthSettings d;
+    return idx == 0 ? d.attack : idx == 1 ? d.decay : idx == 2 ? d.sustain : d.release;
+}
+
+std::string InspectorWidget::synthText(int idx, float value) {
+    char buf[24];
+    if (idx == 2) std::snprintf(buf, sizeof buf, "%d%%", static_cast<int>(std::lround(std::clamp(value, 0.0f, 1.0f) * 100.0f)));
+    else if (value < 0.01f) std::snprintf(buf, sizeof buf, "%.1f ms", static_cast<double>(value) * 1000.0);
+    else if (value < 1.0f) std::snprintf(buf, sizeof buf, "%d ms", static_cast<int>(std::lround(value * 1000.0f)));
+    else std::snprintf(buf, sizeof buf, "%.2f s", static_cast<double>(value));
+    return buf;
 }
 
 float InspectorWidget::gainToPos(float gain) noexcept {
@@ -396,6 +450,7 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             const bool gone = !v.hasTrack || v.track != s.dragTrack;
             const float now = s.drag == 1 ? v.gain : s.drag == 2 ? v.pan
                               : s.drag == 4 ? v.clipGain
+                              : s.drag >= 5 ? v.synth[static_cast<std::size_t>(s.drag - 5)]
                               : v.sends[static_cast<std::size_t>(s.dragSend)].level;
             if (!gone && now != s.dragFrom) {   // the finished drag is one undo step
                 s.commitReady = true;
@@ -408,9 +463,14 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             return;
         }
         const RectPx r = s.drag == 1 ? g.vol : s.drag == 2 ? g.pan : s.drag == 4 ? g.clipGain
+                       : s.drag >= 5 ? g.synthAdsr[static_cast<std::size_t>(s.drag - 5)]
                        : g.send[static_cast<std::size_t>(s.dragSend)].level;
         const float f = r.w > 0.0f ? std::clamp((rawMouse.x - r.x) / r.w, 0.0f, 1.0f) : 0.0f;
-        if (s.drag == 4) {
+        if (s.drag >= 5) {
+            s.synthAdsrReady = true;
+            s.synthIdx = s.drag - 5;
+            s.newSynthValue = synthPosToValue(s.synthIdx, f);
+        } else if (s.drag == 4) {
             s.clipGainReady = true;
             s.newClipGain = posToGain(f);
         } else if (s.drag == 3) {
@@ -576,6 +636,21 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
                 return;
             }
         }
+        for (int i = 0; i < 4; ++i) {   // a synth envelope slider back to its default, one undo step
+            if (!at(g.synthAdsr[static_cast<std::size_t>(i)])) continue;
+            const float from = v.synth[static_cast<std::size_t>(i)];
+            const float to = synthDefault(i);
+            s.synthAdsrReady = true;
+            s.synthIdx = i;
+            s.newSynthValue = to;
+            if (from != to) {
+                s.commitReady = true;
+                s.commitKind = 5 + i;
+                s.commitFrom = from;
+                s.commitTo = to;
+            }
+            return;
+        }
         if (at(g.vol) || at(g.pan)) {   // back to full volume / centre, one undo step
             const bool isVol = at(g.vol);
             const float from = isVol ? v.gain : v.pan;
@@ -618,6 +693,23 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
             s.newPan = p;
         }
         return;
+    }
+    for (int i = 0; i < 4; ++i) {
+        const auto k = static_cast<std::size_t>(i);
+        if (at(g.synthWave[k])) {
+            if (v.synthWave != i) { s.synthWaveReady = true; s.newSynthWave = i; }
+            return;
+        }
+        if (at(g.synthAdsr[k])) {
+            s.drag = 5 + i;
+            s.dragTrack = v.track;
+            s.dragFrom = v.synth[k];
+            const RectPx r = g.synthAdsr[k];
+            s.synthAdsrReady = true;
+            s.synthIdx = i;
+            s.newSynthValue = synthPosToValue(i, r.w > 0.0f ? (mouse.x - r.x) / r.w : 0.0f);
+            return;
+        }
     }
     if (at(g.addSend) && mode.addSendOk) { s.addSendReady = true; return; }
     if (at(g.addBus) && mode.addBusOk) { s.addBusReady = true; return; }
@@ -757,6 +849,21 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
 
             button(g.mute, "M", v.mute, true);
             button(g.solo, "S", v.solo, true);
+
+            if (v.midi) {   // the synth of this track
+                words.text("Synth", g.synthTitle.x, g.synthTitle.y, body, theme::kSoft);
+                const char* waves[4] = {"Sine", "Saw", "Sqr", "Tri"};
+                for (std::size_t i = 0; i < 4; ++i) button(g.synthWave[i], waves[i], v.synthWave == static_cast<int>(i), true);
+                const char* names[4] = {"Attack", "Decay", "Sustain", "Release"};
+                for (int i = 0; i < 4; ++i) {
+                    const RectPx r = g.synthAdsr[static_cast<std::size_t>(i)];
+                    const float value = v.synth[static_cast<std::size_t>(i)];
+                    label(r, names[i]);
+                    paint.outline(r, body, theme::kInk);
+                    paint.fill(RectPx{r.x + 1.0f, r.y + 1.0f, (r.w - 2.0f) * synthValueToPos(i, value), r.h - 2.0f}, body, theme::kGrid);
+                    words.centred(synthText(i, value).c_str(), r, body, theme::kInk);
+                }
+            }
             };
             const auto drawClip = [&](const Geo& g) {
             words.text(v.clipName.c_str(), g.clipName.x, g.clipName.y, RectPx{g.clipName.x, g.clipName.y, g.clipName.w, g.clipName.h}, theme::kInk);

@@ -70,6 +70,21 @@ void MidiTrack::renderBlock(
     const std::size_t n = std::min(numFrames, outMono.size());
     std::fill_n(outMono.begin(), n, 0.0f);
 
+    // A change of waveform or envelope made by the UI since the last block.
+    {
+        SynthSettings want;
+        want.wave = static_cast<SynthWaveform>(wantWave_.load(std::memory_order_relaxed));
+        want.attack = wantAttack_.load(std::memory_order_relaxed);
+        want.decay = wantDecay_.load(std::memory_order_relaxed);
+        want.sustain = wantSustain_.load(std::memory_order_relaxed);
+        want.release = wantRelease_.load(std::memory_order_relaxed);
+        if (want != appliedSynth_) {
+            synth_.setWaveform(want.wave);
+            synth_.setAdsr(want.attack, want.decay, want.sustain, want.release);
+            appliedSynth_ = want;
+        }
+    }
+
     const double bpm = transport.bpm();
     const bool tempoChanged = bpm != lastBpm_;
     const bool jumped = blockStartFrame != expectedNextFrame_ || tempoChanged;
@@ -94,6 +109,25 @@ void MidiTrack::renderBlock(
     silenceNext_ = sink.lostNoteOff();        // takes effect at the start of the next block
 
     synth_.renderBlock(outMono.first(n), n, sink.events());
+}
+
+void MidiTrack::setSynthSettings(const SynthSettings& in) noexcept {
+    const SynthSettings s = in.sanitized();
+    wantWave_.store(static_cast<std::uint8_t>(s.wave), std::memory_order_relaxed);
+    wantAttack_.store(s.attack, std::memory_order_relaxed);
+    wantDecay_.store(s.decay, std::memory_order_relaxed);
+    wantSustain_.store(s.sustain, std::memory_order_relaxed);
+    wantRelease_.store(s.release, std::memory_order_relaxed);
+}
+
+SynthSettings MidiTrack::synthSettings() const noexcept {
+    SynthSettings s;
+    s.wave = static_cast<SynthWaveform>(wantWave_.load(std::memory_order_relaxed));
+    s.attack = wantAttack_.load(std::memory_order_relaxed);
+    s.decay = wantDecay_.load(std::memory_order_relaxed);
+    s.sustain = wantSustain_.load(std::memory_order_relaxed);
+    s.release = wantRelease_.load(std::memory_order_relaxed);
+    return s;
 }
 
 MidiTrack::~MidiTrack() {

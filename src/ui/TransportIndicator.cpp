@@ -170,8 +170,9 @@ void TransportIndicator::render(
     drawMetronomeIcon(batch, buttons.metronome, viewportW, viewportH, metronomeEnabled,
                       drawButton(buttons.metronome, metronomeEnabled, theme::kPaper));
 
-    // AUTO: lit while on; UiRenderer draws the red dot (it owns the icon atlas).
-    (void)drawButton(buttons.autoRec, extras.autoRecord, theme::kPaper);
+    // AUTO: lit while on; a small automation curve.
+    drawAutomationIcon(batch, buttons.autoRec, viewportW, viewportH,
+                       drawButton(buttons.autoRec, extras.autoRecord, theme::kPaper));
 
     drawSettingsIcon(batch, buttons.settings, viewportW, viewportH,
                      drawButton(buttons.settings, settingsOpen, theme::kPaper));

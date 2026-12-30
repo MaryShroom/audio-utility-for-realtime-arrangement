@@ -27,6 +27,10 @@ struct InspectorView {
     bool mute{false};
     bool solo{false};
     int clipCount{0};
+    // MIDI track: its synth sound. `synthWave` is a SynthWaveform (0 sine, 1 saw, 2 square, 3 triangle);
+    // `synth` holds attack, decay (seconds), sustain (0..1) and release (seconds).
+    int synthWave{1};
+    std::array<float, 4> synth{0.01f, 0.1f, 0.7f, 0.2f};
 
     // The track's sends: on / off, which return bus, level 0..1, before or after the fader.
     // `sendSlots` of the 16 are shown; `buses` return buses exist.
@@ -107,7 +111,7 @@ struct InspectorState {
     std::size_t editCursor{0}, editAnchor{0};
 
     // A slider being dragged: 0 none, 1 volume, 2 pan, 3 a send's level (`dragSend`), 4 the clip's gain.
-    int drag{0};
+    int drag{0};   // (5..8: an envelope slider of a MIDI track's synth)
     int dragTrack{-1};
     int dragSend{0};
     float dragFrom{0.0f};   // the slider's value when the drag began (for undo)
@@ -118,6 +122,13 @@ struct InspectorState {
     float newPan{0.0f};
     bool muteReady{false};
     bool soloReady{false};
+    // MIDI track synth: a waveform button (one undo step), or an envelope slider held (drag kinds 5..8 = attack, decay,
+    // sustain, release; the new value is `newSynthValue`, real units; the undo step comes with `commitReady`, kind 5..8).
+    bool synthWaveReady{false};
+    int newSynthWave{1};
+    bool synthAdsrReady{false};
+    int synthIdx{0};
+    float newSynthValue{0.0f};
     // One finished slider drag (or a double-click reset): UiMain makes it one undo step.
     // `commitKind` 1 = volume, 2 = pan, 3 = send level (`commitSend`), 4 = clip gain (a multiplier); the value already is `commitTo` on the track.
     bool commitReady{false};
@@ -210,6 +221,7 @@ public:
     // What decides the layout: which sections are open and what the clip section holds.
     struct Mode {
         bool hasTrack{false};
+        bool midi{false};        // the selected track is a MIDI track: the TRACK tab also has its synth
         bool hasClip{false};
         bool audioClip{false};
         int sendSlots{4};
@@ -248,6 +260,9 @@ public:
         std::array<SendRow, 16> send{};
         RectPx addSend{}, addBus{};        // "+ Send" and "+ Bus" (both stay in place; one is greyed out at its limit)
         RectPx name{}, type{}, vol{}, pan{}, mute{}, solo{}, clipName{}, clipInfo{};
+        RectPx synthTitle{};                    // MIDI track: the "Synth" caption
+        std::array<RectPx, 4> synthWave{};      // sine, saw, square, triangle buttons
+        std::array<RectPx, 4> synthAdsr{};      // attack, decay, sustain, release sliders
         std::array<RectPx, 9> swatch{};
         RectPx clipGain{};                 // audio clip: the gain slider
         std::array<RectPx, 4> field{};     // start, length, fade in, fade out
@@ -269,6 +284,13 @@ public:
     [[nodiscard]] static float gainToPos(float gain) noexcept;
     [[nodiscard]] static float posToGain(float pos) noexcept;
     [[nodiscard]] static std::string gainText(float gain);
+
+    // The synth's envelope sliders (index 0 attack, 1 decay, 2 sustain, 3 release): slider position 0..1 <-> value.
+    // Attack, decay and release are logarithmic (0.5 ms .. 5 / 5 / 10 s), sustain is linear.
+    [[nodiscard]] static float synthPosToValue(int idx, float pos) noexcept;
+    [[nodiscard]] static float synthValueToPos(int idx, float value) noexcept;
+    [[nodiscard]] static float synthDefault(int idx) noexcept;
+    [[nodiscard]] static std::string synthText(int idx, float value);
 
     static void beginEdit(InspectorState& s, int field) noexcept;
 

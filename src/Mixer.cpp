@@ -565,6 +565,7 @@ MixerTrack& Mixer::duplicateTrack(std::size_t index, const std::string& nameSuff
     if (src.isMidi()) {
         copy->midi = std::make_unique<MidiTrack>(sampleRate_);
         copy->midi->setInstances(src.midi->instances());
+        copy->midi->setSynthSettings(src.midi->synthSettings());
     }
     copy->track->setClips(src.track->clips());
     copy->setGain(src.getGain());

@@ -181,6 +181,24 @@ namespace aura::ui {
         addRectPx(batch, RectPx{x, y, side, side}, viewportW, viewportH, style.r, style.g, style.b);
     }
 
+    void drawAutomationIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH, IconStyle style) noexcept {
+        if (!isValidSlot(slot, viewportW, viewportH)) return;
+
+        const float w = std::clamp(slot.w * 0.55f, 10.0f, 22.0f);
+        const float h = std::clamp(slot.h * 0.40f, 8.0f, 14.0f);
+        const float x0 = std::round(slot.x + (slot.w - w) * 0.5f) - 0.5f;
+        const float y0 = std::round(slot.y + (slot.h - h) * 0.5f) - 0.5f;
+
+        // Four nodes of a curve: low, high, middle, high-ish.
+        const Pt p[4] = {{x0, y0 + h}, {x0 + w * 0.33f, y0}, {x0 + w * 0.66f, y0 + h * 0.65f}, {x0 + w, y0 + h * 0.15f}};
+        const RectPx clip{slot.x + 1.0f, slot.y + 1.0f, slot.w - 2.0f, slot.h - 2.0f};
+        for (int i = 0; i < 3; ++i) strokePx(batch, p[i], p[i + 1], 1.6f, 0.5f, 0.5f, clip, viewportW, viewportH, style);
+        for (const Pt& n : p) {
+            addRectPx(batch, RectPx{std::round(n.x) - 1.0f, std::round(n.y) - 1.0f, 3.0f, 3.0f}, viewportW, viewportH,
+                      style.r, style.g, style.b);
+        }
+    }
+
     void drawMetronomeIcon(
         QuadBatch& batch, RectPx slot, int viewportW, int viewportH, bool swing, IconStyle style
     ) noexcept {

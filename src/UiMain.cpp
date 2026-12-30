@@ -1713,6 +1713,11 @@ int main(int argc, char** argv) {
                 iv.trackName = t.track->name();
                 iv.colour = t.colour;
                 iv.midi = t.isMidi();
+                if (t.isMidi()) {
+                    const SynthSettings ss = t.midi->synthSettings();
+                    iv.synthWave = static_cast<int>(ss.wave);
+                    iv.synth = {ss.attack, ss.decay, ss.sustain, ss.release};
+                }
                 iv.gain = t.getGain();
                 iv.pan = t.getPan();
                 iv.mute = t.isMuted();
@@ -1989,7 +1994,29 @@ int main(int argc, char** argv) {
                     undoStack.execute(std::make_unique<SetTrackMixCommand>(
                         t, SetTrackMixCommand::Kind::Solo, t.isSolo() ? 1.0f : 0.0f, t.isSolo() ? 0.0f : 1.0f));
                 }
-                if (is.commitReady && is.commitKind != 3 && is.commitKind != 4) {
+                if (t.isMidi()) {   // the track's synth: sliders follow the drag, a finished drag / reset / button is one undo step
+                    const auto setField = [](SynthSettings& s, int idx, float v) {
+                        (idx == 0 ? s.attack : idx == 1 ? s.decay : idx == 2 ? s.sustain : s.release) = v;
+                    };
+                    if (is.synthAdsrReady && is.synthIdx >= 0 && is.synthIdx < 4) {
+                        SynthSettings now = t.midi->synthSettings();
+                        setField(now, is.synthIdx, is.newSynthValue);
+                        t.midi->setSynthSettings(now);
+                    }
+                    if (is.commitReady && is.commitKind >= 5 && is.commitKind <= 8) {
+                        const SynthSettings after = t.midi->synthSettings();
+                        SynthSettings before = after;
+                        setField(before, is.commitKind - 5, is.commitFrom);
+                        undoStack.execute(std::make_unique<SetSynthCommand>(*t.midi, before, after, "Synth Envelope"));
+                    }
+                    if (is.synthWaveReady) {
+                        const SynthSettings before = t.midi->synthSettings();
+                        SynthSettings after = before;
+                        after.wave = static_cast<SynthWaveform>(std::clamp(is.newSynthWave, 0, 3));
+                        undoStack.execute(std::make_unique<SetSynthCommand>(*t.midi, before, after, "Synth Waveform"));
+                    }
+                }
+                if (is.commitReady && (is.commitKind == 1 || is.commitKind == 2)) {
                     undoStack.execute(std::make_unique<SetTrackMixCommand>(
                         t, is.commitKind == 1 ? SetTrackMixCommand::Kind::Volume : SetTrackMixCommand::Kind::Pan,
                         is.commitFrom, is.commitTo));
@@ -2093,6 +2120,7 @@ int main(int argc, char** argv) {
                 inspectorDuplicate = is.duplicateReady;
             }
             is.gainReady = is.panReady = is.muteReady = is.soloReady = is.commitReady = false;
+            is.synthWaveReady = is.synthAdsrReady = false;
             is.sendLevelReady = is.sendEditReady = is.addSendReady = is.addBusReady = is.clipGainReady = false;
             is.renameReady = is.colourReady = is.fieldReady = false;
             is.uniqueReady = is.duplicateReady = false;

@@ -185,6 +185,7 @@ ProjectSession captureProject(const Mixer& mixer, const MidiPatternStore& patter
         pt.automationOpen = mt.automationOpen;
         pt.laneHeight = mt.laneHeight;
         pt.isMidi = mt.isMidi();
+        if (mt.isMidi()) pt.synth = mt.midi->synthSettings();
 
         for (const AudioClip& c : mt.track->clips()) {
             const std::string* path = pool.pathOf(c.data);
@@ -312,6 +313,7 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
             mt.collapsed = pt.collapsed;
             mt.automationOpen = pt.automationOpen;
             mt.laneHeight = pt.laneHeight;
+            if (mt.isMidi()) mt.midi->setSynthSettings(pt.synth);
             applyFx(mt.fx, pt.fx);
             mt.automation.publish(pt.automationLanes);
 

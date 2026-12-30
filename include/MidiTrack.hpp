@@ -2,6 +2,7 @@
 
 #include "MidiClip.hpp"
 #include "PolySynth.hpp"
+#include "SynthSettings.hpp"
 #include "Transport.hpp"
 
 #include <array>
@@ -130,7 +131,12 @@ public:
     // Audio thread. Cuts every voice (the transport stopped).
     void silence() noexcept;
 
-    // Synth settings. Every track has the same ones for now. Not while rendering.
+    // This track's synth sound (waveform and ADSR). Control (UI) thread: set it any time, also while playing;
+    // the audio thread picks it up at the start of its next block.
+    void setSynthSettings(const SynthSettings& s) noexcept;
+    [[nodiscard]] SynthSettings synthSettings() const noexcept;
+
+    // The synth itself, for set-up. Not while rendering.
     [[nodiscard]] PolySynth<16>& synth() noexcept { return synth_; }
 
 private:
@@ -149,6 +155,14 @@ private:
     // Audio thread only
     static constexpr std::size_t kMaxBlockEvents = 2048;
     PolySynth<16> synth_;
+    SynthSettings appliedSynth_;             // what synth_ has now (it starts as PolySynth's defaults)
+    // The wanted settings: one atomic per field, so the UI thread can change them while the audio thread reads
+    // (a block may hear a slider move half way; each value is always whole).
+    std::atomic<std::uint8_t> wantWave_{static_cast<std::uint8_t>(SynthWaveform::Sawtooth)};
+    std::atomic<float> wantAttack_{0.01f};
+    std::atomic<float> wantDecay_{0.1f};
+    std::atomic<float> wantSustain_{0.7f};
+    std::atomic<float> wantRelease_{0.2f};
     std::vector<MidiEvent> events_;          // this block's events, allocated once in the constructor
     double sampleRate_{48000.0};
     std::uint32_t lastRevision_{0};

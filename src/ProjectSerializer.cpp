@@ -163,6 +163,26 @@ std::optional<bool> getBoolField(const JsonValue& obj, std::string_view key) noe
     return *v->asBool();
 }
 
+const char* waveformName(SynthWaveform w) noexcept {
+    switch (w) {
+        case SynthWaveform::Sine: return "sine";
+        case SynthWaveform::Sawtooth: return "saw";
+        case SynthWaveform::Square: return "square";
+        case SynthWaveform::Triangle: return "triangle";
+    }
+    return "saw";
+}
+
+JsonValue serializeSynth(const SynthSettings& s) {
+    JsonValue::Object obj;
+    obj.emplace("wave", JsonValue(std::string(waveformName(s.wave))));
+    obj.emplace("attack", JsonValue(static_cast<double>(s.attack)));
+    obj.emplace("decay", JsonValue(static_cast<double>(s.decay)));
+    obj.emplace("sustain", JsonValue(static_cast<double>(s.sustain)));
+    obj.emplace("release", JsonValue(static_cast<double>(s.release)));
+    return JsonValue(std::move(obj));
+}
+
 JsonValue serializeSends(const std::vector<ProjectSendSlot>& sends) {
     JsonValue::Array arr;
     arr.reserve(sends.size());
@@ -405,6 +425,7 @@ JsonValue serializeTracks(const std::vector<ProjectTrack>& tracks) {
         if (tr.laneHeight > 0.0f) obj.emplace("laneHeight", JsonValue(static_cast<double>(tr.laneHeight)));
         obj.emplace("clips", serializeClips(tr.clips));
         if (tr.isMidi) obj.emplace("midiInstances", serializeMidiInstances(tr.midiInstances));
+        if (tr.isMidi && tr.synth != SynthSettings{}) obj.emplace("synth", serializeSynth(tr.synth));
         obj.emplace("automationLanes", serializeAutomationLanes(tr.automationLanes));
         obj.emplace("sends", serializeSends(tr.sends));
         if (!tr.fx.empty()) obj.emplace("fx", serializeEffects(tr.fx));
@@ -673,6 +694,21 @@ ProjectLoadResult loadProjectFromFile(
             if (const auto fold = getBoolField(trVal, "collapsed")) track.collapsed = *fold;
             if (const auto open = getBoolField(trVal, "automationOpen")) track.automationOpen = *open;
             if (const auto lh = getNumberField(trVal, "laneHeight")) track.laneHeight = std::isfinite(*lh) ? static_cast<float>(std::clamp(*lh, 0.0, 1000.0)) : 0.0f;
+
+            if (const JsonValue* synth = getField(trVal, "synth"); synth && synth->isObject() && track.isMidi) {   // optional: older files have none
+                SynthSettings ss;
+                if (const auto w = getStringField(*synth, "wave")) {
+                    if (*w == "sine") ss.wave = SynthWaveform::Sine;
+                    else if (*w == "square") ss.wave = SynthWaveform::Square;
+                    else if (*w == "triangle") ss.wave = SynthWaveform::Triangle;
+                    else ss.wave = SynthWaveform::Sawtooth;
+                }
+                if (const auto v = getNumberField(*synth, "attack")) ss.attack = static_cast<float>(*v);
+                if (const auto v = getNumberField(*synth, "decay")) ss.decay = static_cast<float>(*v);
+                if (const auto v = getNumberField(*synth, "sustain")) ss.sustain = static_cast<float>(*v);
+                if (const auto v = getNumberField(*synth, "release")) ss.release = static_cast<float>(*v);
+                track.synth = ss.sanitized();
+            }
 
             if (const JsonValue* instArr = getField(trVal, "midiInstances"); instArr && instArr->isArray()) {
                 for (const JsonValue& iVal : *instArr->asArray()) {

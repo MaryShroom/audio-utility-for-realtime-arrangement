@@ -186,6 +186,24 @@ private:
     float after_;
 };
 
+// Changes a MIDI track's synth sound (waveform / envelope). A slider drag sets the sound live and makes one of these
+// when it ends, so executing it again is harmless.
+class SetSynthCommand final : public Command {
+public:
+    SetSynthCommand(MidiTrack& midi, SynthSettings before, SynthSettings after, std::string label)
+        : midi_(&midi), before_(before), after_(after), label_(std::move(label)) {}
+
+    [[nodiscard]] std::string label() const override { return label_; }
+    void execute() override { if (midi_) midi_->setSynthSettings(after_); }
+    void undo() override { if (midi_) midi_->setSynthSettings(before_); }
+
+private:
+    MidiTrack* midi_;
+    SynthSettings before_;
+    SynthSettings after_;
+    std::string label_;
+};
+
 // Replaces a track's automation lanes (adding, moving or deleting a point, changing a shape). The curve
 // may already be set when the command runs (a point drag publishes as it goes); executing again is harmless.
 // The track must outlive the command: clear the undo stack when tracks are removed.
