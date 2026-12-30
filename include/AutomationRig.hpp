@@ -41,6 +41,7 @@ public:
         auto next = std::make_unique<Bank>();
         next->entries.reserve(lanes.size());
         next->states = std::make_unique<State[]>(lanes.size());
+        next->handed = std::make_unique<std::atomic<bool>[]>(lanes.size());   // (all false)
         for (AutomationLane& lane : lanes) {
             AutomationTarget target = lane.target();
             next->entries.push_back(Entry{std::move(lane), std::move(target)});
@@ -81,7 +82,10 @@ public:
     void forEach(Fn&& fn) const noexcept {
         busy_.store(true, std::memory_order_seq_cst);
         if (const Bank* bank = live_.load(std::memory_order_seq_cst)) {
-            for (std::size_t i = 0; i < bank->entries.size(); ++i) fn(bank->entries[i], bank->states[i]);
+            for (std::size_t i = 0; i < bank->entries.size(); ++i) {
+                fn(bank->entries[i], bank->states[i]);
+                bank->handed[i].store(bank->states[i].overridden, std::memory_order_relaxed);   // (for handOverrides)
+            }
         }
         busy_.store(false, std::memory_order_seq_cst);
     }
@@ -90,15 +94,32 @@ public:
     void restart() const noexcept {
         busy_.store(true, std::memory_order_seq_cst);
         if (const Bank* bank = live_.load(std::memory_order_seq_cst)) {
-            for (std::size_t i = 0; i < bank->entries.size(); ++i) bank->states[i] = State{};
+            for (std::size_t i = 0; i < bank->entries.size(); ++i) {
+                bank->states[i] = State{};
+                bank->handed[i].store(false, std::memory_order_relaxed);
+            }
         }
         busy_.store(false, std::memory_order_seq_cst);
+    }
+
+    // UI thread. True when some lane that matches `pred(const Entry&)` has let go of its knob because a hand moved
+    // it (until the next play). A lane in W mode does not count: there the hand has the knob on purpose.
+    template <class Pred>
+    bool handOverrides(Pred&& pred) const {
+        if (!owner_) return false;
+        for (std::size_t i = 0; i < owner_->entries.size(); ++i) {
+            const Entry& e = owner_->entries[i];
+            if (e.lane.recordMode() == AutomationRecordMode::Write) continue;
+            if (owner_->handed[i].load(std::memory_order_relaxed) && pred(e)) return true;
+        }
+        return false;
     }
 
 private:
     struct Bank {
         std::vector<Entry> entries;
         std::unique_ptr<State[]> states;   // one per entry
+        std::unique_ptr<std::atomic<bool>[]> handed;   // a copy of states[i].overridden that the UI thread may read
     };
     std::atomic<const Bank*> live_{nullptr};   // what the audio thread reads (null = no lanes)
     std::unique_ptr<Bank> owner_;              // UI thread only

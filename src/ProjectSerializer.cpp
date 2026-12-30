@@ -451,6 +451,7 @@ std::string projectToJson(const ProjectSession& session) {
     root.emplace("tracks", serializeTracks(session.tracks));
     root.emplace("patterns", serializePatterns(session.patterns));
     root.emplace("loop", serializeLoop(session.loop));
+    if (session.autoRecord) root.emplace("autoRecord", JsonValue(true));
     root.emplace("midiClips", serializeMidiClips(session.midiClips));
     root.emplace("returnBuses", serializeReturnBuses(session.returnBuses));
     return stringifyJson(JsonValue(std::move(root)), 2);
@@ -789,6 +790,8 @@ ProjectLoadResult loadProjectFromFile(
             out.patterns.push_back(std::move(pat));
         }
     }
+
+    out.autoRecord = getBoolField(root, "autoRecord").value_or(false);
 
     if (const JsonValue* lObj = getField(root, "loop"); lObj && lObj->isObject()) {
         out.loop.has = getBoolField(*lObj, "has").value_or(false);

@@ -69,6 +69,7 @@ struct OpenProjectResult {
     std::string error;      // when !ok: a sentence for the user. The current project is untouched.
     std::string warning;    // when ok: something was dropped ("2 clips skipped ...")
     ProjectLoopData loop;   // the loop to give the timeline
+    bool autoRecord{false}; // the AUTO button
     std::string name;       // the project's name
 };
 

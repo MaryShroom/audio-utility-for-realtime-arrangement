@@ -30,6 +30,7 @@
 #include "effects/ClapEffect.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -643,13 +644,32 @@ std::vector<AutoCandidate> autoCandidates(const Mixer& mixer, std::size_t owner)
     return out;
 }
 
+// Keeps the candidates whose label holds every word of `filter` (case ignored). An empty filter keeps all.
+void filterCandidates(std::vector<AutoCandidate>& cands, const std::string& filter) {
+    std::vector<std::string> words;
+    std::string cur;
+    for (const char ch : filter + ' ') {
+        if (ch == ' ') { if (!cur.empty()) words.push_back(cur); cur.clear(); }
+        else cur += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    if (words.empty()) return;
+    std::erase_if(cands, [&](const AutoCandidate& c) {
+        std::string label = c.label;
+        for (char& ch : label) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        for (const std::string& w : words) if (label.find(w) == std::string::npos) return true;
+        return false;
+    });
+}
+
 // The "+ lane" list: where it is, for update() and render().
 constexpr int kAutoPickRows = 12;
 constexpr float kAutoPickRowH = 20.0f;
 constexpr float kAutoPickW = 230.0f;
-int autoPickVisible(std::size_t candidates) noexcept { return static_cast<int>(std::min<std::size_t>(candidates, kAutoPickRows)); }
+// (at least one row: "(no match)" shows there)
+int autoPickVisible(std::size_t candidates) noexcept { return static_cast<int>(std::clamp<std::size_t>(candidates, 1, kAutoPickRows)); }
+// The panel's first row is the search box; the lanes follow it.
 RectPx autoPickPanel(const TimelineState& s, RectPx bounds, int visible) noexcept {
-    const float h = static_cast<float>(visible) * kAutoPickRowH;
+    const float h = static_cast<float>(visible + 1) * kAutoPickRowH;
     const float x = std::clamp(s.autoPickX, bounds.x, std::max(bounds.x, bounds.x + bounds.w - kAutoPickW));
     const float y = std::clamp(s.autoPickY, bounds.y, std::max(bounds.y, bounds.y + bounds.h - h));
     return RectPx{x, y, kAutoPickW, h};
@@ -1060,19 +1080,23 @@ void TimelineWidget::update(
             s.autoPickTrack = -1;
         } else {
             AutomationRig& rig = rigAt(*mixer, pt);
-            const std::vector<AutoCandidate> cands = autoCandidates(*mixer, pt);
+            const std::vector<AutoCandidate> all = autoCandidates(*mixer, pt);
+            std::vector<AutoCandidate> cands = all;
+            filterCandidates(cands, s.autoPickFilter);
             const int visible = autoPickVisible(cands.size());
-            const int maxScroll = static_cast<int>(cands.size()) - visible;
+            const int maxScroll = static_cast<int>(cands.size()) - visible;   // (negative when the list is short: clamped below)
             // (a plugin can have hundreds of parameters: a longer list scrolls faster)
             const int wheelStep = cands.size() > static_cast<std::size_t>(4 * kAutoPickRows) ? 4 : 1;
             if (m.wheelY != 0.0f) s.autoPickScroll += m.wheelY > 0.0f ? -wheelStep : wheelStep;
             s.autoPickScroll = std::clamp(s.autoPickScroll, 0, std::max(0, maxScroll));
             const RectPx panel = autoPickPanel(s, bounds, visible);
-            if (pointInRect(panel, m.x, m.y)) {
-                const int row = static_cast<int>((m.y - panel.y) / kAutoPickRowH) + s.autoPickScroll;
+            const bool inSearchRow = pointInRect(RectPx{panel.x, panel.y, panel.w, kAutoPickRowH}, m.x, m.y);
+            if (pointInRect(panel, m.x, m.y) && !inSearchRow) {
+                const int row = static_cast<int>((m.y - panel.y) / kAutoPickRowH) - 1 + s.autoPickScroll;
                 if (row >= 0 && static_cast<std::size_t>(row) < cands.size()) s.autoPickHot = row;
             }
-            if (cands.empty() || m.leftPressed || m.rightPressed) {
+            if (inSearchRow && (m.leftPressed || m.rightPressed)) return;   // a click in the search box keeps the list open
+            if (all.empty() || m.leftPressed || m.rightPressed) {
                 if (m.leftPressed && s.autoPickHot >= 0) {
                     const AutoCandidate& c = cands[static_cast<std::size_t>(s.autoPickHot)];
                     const std::vector<AutomationLane> before = rig.lanesCopy();
@@ -1287,6 +1311,7 @@ void TimelineWidget::update(
             s.autoPickX = add.x;
             s.autoPickY = add.y + add.h;
             s.autoPickScroll = 0;
+            s.autoPickFilter.clear();
             return true;
         }
         return false;
@@ -2845,16 +2870,27 @@ void TimelineWidget::render(
 
             // 6b. The "+ lane" list
             if (state.autoPickTrack >= 0 && mixer != nullptr && static_cast<std::size_t>(state.autoPickTrack) < owners) {
-                const std::vector<AutoCandidate> cands = autoCandidates(*mixer, static_cast<std::size_t>(state.autoPickTrack));
+                std::vector<AutoCandidate> cands = autoCandidates(*mixer, static_cast<std::size_t>(state.autoPickTrack));
+                filterCandidates(cands, state.autoPickFilter);
                 const int visible = autoPickVisible(cands.size());
                 const RectPx panel = autoPickPanel(state, bounds, visible);
-                if (visible > 0) {
+                {
                     paint.fill(RectPx{panel.x + 3.0f, panel.y + 3.0f, panel.w, panel.h}, bounds, theme::kSoft);   // offset shadow
                     paint.fill(panel, bounds, theme::kPaper);
+                    // The search row: what is typed (and a caret), or a hint.
+                    const RectPx sr{panel.x, panel.y, panel.w, kAutoPickRowH};
+                    if (state.autoPickFilter.empty()) {
+                        smallWords.text("type to search", sr.x + 8.0f, sr.y + 4.0f, bounds, theme::kSoft);
+                    } else {
+                        const std::string shown = fitTextCached(smallFont, state.autoPickFilter + "_", panel.w - 16.0f, EllipsisMode::End);
+                        smallWords.text(shown.c_str(), sr.x + 8.0f, sr.y + 4.0f, bounds, theme::kInk);
+                    }
+                    paint.fill(RectPx{sr.x, sr.y + sr.h - 1.0f, sr.w, 1.0f}, bounds, theme::kGrid);
+                    if (cands.empty()) smallWords.text("(no match)", sr.x + 8.0f, sr.y + kAutoPickRowH + 4.0f, bounds, theme::kSoft);
                     for (int r = 0; r < visible; ++r) {
                         const int ci = r + state.autoPickScroll;
                         if (ci < 0 || static_cast<std::size_t>(ci) >= cands.size()) break;
-                        const RectPx rr{panel.x, panel.y + static_cast<float>(r) * kAutoPickRowH, panel.w, kAutoPickRowH};
+                        const RectPx rr{panel.x, panel.y + static_cast<float>(r + 1) * kAutoPickRowH, panel.w, kAutoPickRowH};
                         if (ci == state.autoPickHot) paint.fill(rr, bounds, theme::kGrid);
                         const std::string fitted = fitTextCached(smallFont, cands[static_cast<std::size_t>(ci)].label, panel.w - 20.0f, EllipsisMode::End);
                         smallWords.text(fitted.c_str(), rr.x + 8.0f, rr.y + 4.0f, bounds, theme::kInk);
@@ -2862,7 +2898,8 @@ void TimelineWidget::render(
                     if (static_cast<int>(cands.size()) > visible) {   // a thin bar: there is more, use the wheel
                         const float frac = static_cast<float>(visible) / static_cast<float>(cands.size());
                         const float start = static_cast<float>(state.autoPickScroll) / static_cast<float>(cands.size());
-                        paint.fill(RectPx{panel.x + panel.w - 4.0f, panel.y + panel.h * start, 3.0f, panel.h * frac}, bounds, theme::kSoft);
+                        const float listH = panel.h - kAutoPickRowH;
+                        paint.fill(RectPx{panel.x + panel.w - 4.0f, panel.y + kAutoPickRowH + listH * start, 3.0f, listH * frac}, bounds, theme::kSoft);
                     }
                     paint.outline(panel, bounds, theme::kInk);
                 }

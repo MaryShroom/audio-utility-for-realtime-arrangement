@@ -195,7 +195,11 @@ void FxPanelWidget::render(QuadBatch& batch, const InspectorState& s, const Font
                 const float ty = r.y + (r.h - lineH) * 0.5f;
                 words.text(fp.name, r.x + 4.0f, ty, r, ink);
                 words.text(fp.text, r.x + r.w - 4.0f - font.measureTextWidth(fp.text), ty, r, ink);
-                if (fp.driven) paint.fill(RectPx{r.x + r.w - 6.0f, r.y + 1.0f, 5.0f, 5.0f}, content, theme::kLoud);   // a lane drives it
+                if (fp.driven) {   // a lane drives it: a red square, hollow when a hand move took it
+                    const RectPx sq{r.x + r.w - 6.0f, r.y + 1.0f, 5.0f, 5.0f};
+                    if (!fp.handed) { paint.fill(sq, content, theme::kLoud); }
+                    else { paint.outline(sq, content, theme::kLoud); }
+                }
             }
         });
 }

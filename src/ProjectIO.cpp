@@ -380,6 +380,7 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
 
     res.ok = true;
     res.loop = session.loop;
+    res.autoRecord = session.autoRecord;
     res.name = session.projectName;
     if (droppedClips > 0) res.warning += std::to_string(droppedClips) + " clip(s) skipped. ";
     if (shortenedClips > 0) res.warning += std::to_string(shortenedClips) + " clip(s) shortened (the WAV is shorter now). ";

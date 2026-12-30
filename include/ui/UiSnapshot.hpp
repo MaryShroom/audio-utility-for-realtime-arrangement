@@ -26,6 +26,10 @@ struct TrackSnapshot {
     bool gainDriven{false};
     bool panDriven{false};
     bool muteDriven{false};
+    // ... and a hand move has taken the knob from it (until the next play): the square is drawn hollow.
+    bool gainHand{false};
+    bool panHand{false};
+    bool muteHand{false};
     char name[32]{};
 };
 

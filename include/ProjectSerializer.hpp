@@ -136,6 +136,7 @@ struct ProjectSession {
     std::vector<ProjectMidiClip> midiClips;       // format 1 only; format 2 uses patterns + track instances
     std::vector<ProjectMidiPattern> patterns;     // format 2
     ProjectLoopData loop;                         // format 2
+    bool autoRecord{false};                       // the AUTO button was on (written only when on)
     std::vector<ProjectReturnBus> returnBuses;
 
     [[nodiscard]] std::shared_ptr<const AudioClipData> findAudioSource(const std::string& sourceId) const noexcept {

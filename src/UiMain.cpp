@@ -66,6 +66,9 @@ bool laneDrives(const AutomationRig& rig, AutomationTarget::Kind kind) noexcept 
     }
     return false;
 }
+bool laneHanded(const AutomationRig& rig, AutomationTarget::Kind kind) noexcept {
+    return rig.handOverrides([kind](const AutomationRig::Entry& e) { return e.target.kind == kind && !e.lane.empty(); });
+}
 
 void populateSnapshot(
     aura::ui::UiSnapshot& snap,
@@ -94,6 +97,9 @@ void populateSnapshot(
         dstTrack.gainDriven = laneDrives(srcTrack.automation, AutomationTarget::Kind::Gain);
         dstTrack.panDriven = laneDrives(srcTrack.automation, AutomationTarget::Kind::Pan);
         dstTrack.muteDriven = laneDrives(srcTrack.automation, AutomationTarget::Kind::Mute);
+        dstTrack.gainHand = laneHanded(srcTrack.automation, AutomationTarget::Kind::Gain);
+        dstTrack.panHand = laneHanded(srcTrack.automation, AutomationTarget::Kind::Pan);
+        dstTrack.muteHand = laneHanded(srcTrack.automation, AutomationTarget::Kind::Mute);
 
         if (srcTrack.track != nullptr) {
             aura::ui::copyTrackName(dstTrack, srcTrack.track->name().c_str());
@@ -118,6 +124,9 @@ void populateSnapshot(
         dst.gainDriven = laneDrives(src.automation, AutomationTarget::Kind::Gain);
         dst.panDriven = laneDrives(src.automation, AutomationTarget::Kind::Pan);
         dst.muteDriven = laneDrives(src.automation, AutomationTarget::Kind::Mute);
+        dst.gainHand = laneHanded(src.automation, AutomationTarget::Kind::Gain);
+        dst.panHand = laneHanded(src.automation, AutomationTarget::Kind::Pan);
+        dst.muteHand = laneHanded(src.automation, AutomationTarget::Kind::Mute);
         aura::ui::copyTrackName(dst, mixer.busName(b).c_str());
     }
 }
@@ -510,6 +519,7 @@ int main(int argc, char** argv) {
     // The inspector (right panel): the selected track and clip.
     aura::ui::InspectorState inspectorState;
     static_assert(aura::ui::InspectorWidget::kSends == kMaxSendsPerTrack && aura::ui::InspectorWidget::kBuses == static_cast<int>(kMaxReturnBuses));
+    bool pickTyping = false;      // the "+ lane" list's search row has the keyboard (text input is on)
     bool inspectorTyping = false;   // one of its boxes has the keyboard (text input is on)
     // A mixer strip name being edited: strip numbers past the last track are return buses. The number of
     // tracks when the edit started: a track added or removed meanwhile would shift the strips, so it ends the edit.
@@ -539,8 +549,10 @@ int main(int argc, char** argv) {
     const auto captureNow = [&](std::size_t* skipped = nullptr) {
         const ProjectLoopData loop{timelineState.hasLoop, timelineState.loopOn,
                                    timelineState.loopStartBeat, timelineState.loopEndBeat};
-        return captureProject(mixer, patternStore, transport, audioPool, engine.sampleRate(), loop,
-                              projectName, projectDir(), skipped);
+        ProjectSession session = captureProject(mixer, patternStore, transport, audioPool, engine.sampleRate(), loop,
+                                                projectName, projectDir(), skipped);
+        session.autoRecord = timelineState.autoRecord;
+        return session;
     };
     // ---- Render... (bounce the project to a WAV file) ----
     // The audio engine is stopped while it runs: the job drives the live mixer a slice per frame on
@@ -898,7 +910,7 @@ int main(int argc, char** argv) {
         {
             using PD = aura::ui::ProjectDialog;
             using PDMode = aura::ui::ProjectDialogState::Mode;
-            const bool typingElsewhere = timelineState.renameTrack >= 0 || browserState.editCard >= 0 ||
+            const bool typingElsewhere = timelineState.renameTrack >= 0 || browserState.editCard >= 0 || timelineState.autoPickTrack >= 0 ||
                                          inspectorState.editField != aura::ui::InspectorState::None;
             if (projectDialog.mode == PDMode::None) {
                 if (renderJob == nullptr && !settingsState.open && !typingElsewhere) {
@@ -1513,6 +1525,12 @@ int main(int argc, char** argv) {
             mouse.selectAllPressed = mouse.deselectPressed = false;
             mouse.undoPressed = mouse.redoPressed = mouse.savePressed = false;
             mouse.toggleLeftPressed = mouse.toggleBottomPressed = mouse.toggleRightPressed = false;
+        } else if (timelineState.autoPickTrack >= 0) {   // the "+ lane" search row: the same, but Esc still closes the list
+            mouse.deletePressed = mouse.splitPressed = mouse.duplicatePressed = false;
+            mouse.copyPressed = mouse.cutPressed = mouse.pastePressed = false;
+            mouse.selectAllPressed = false;
+            mouse.undoPressed = mouse.redoPressed = mouse.savePressed = false;
+            mouse.toggleLeftPressed = mouse.toggleBottomPressed = mouse.toggleRightPressed = false;
         }
 
         // The mixer window has no editing keys, but they must not reach the main window either: its
@@ -1689,6 +1707,10 @@ int main(int argc, char** argv) {
                         fp.norm = effectParamToNorm(info, fp.value);
                         fp.choice = info.kind == EffectParamInfo::Kind::Choice;
                         if (const AutomationRig* rig = fxRigNow()) {
+                            fp.handed = rig->handOverrides([&](const AutomationRig::Entry& en) {
+                                return en.target.kind == AutomationTarget::Kind::EffectParam && en.target.index == static_cast<int>(i) &&
+                                       en.target.effectType == e->typeKey() && en.target.paramName == info.name && !en.lane.empty();
+                            });
                             for (const AutomationRig::Entry& en : rig->entries()) {
                                 if (en.target.kind == AutomationTarget::Kind::EffectParam && en.target.index == static_cast<int>(i) &&
                                     en.target.effectType == e->typeKey() && en.target.paramName == info.name && !en.lane.empty()) {
@@ -2209,6 +2231,25 @@ int main(int argc, char** argv) {
             }
         }
 
+        // The "+ lane" list's search row: typed text, Backspace and paste edit the filter; the text box is on while the list is open.
+        if (timelineState.autoPickTrack >= 0) {
+            std::string& f = timelineState.autoPickFilter;
+            const auto popChar = [&f] {   // one whole UTF-8 character
+                while (!f.empty() && (static_cast<unsigned char>(f.back()) & 0xC0) == 0x80) f.pop_back();
+                if (!f.empty()) f.pop_back();
+            };
+            if (rawMouse.pastePressed) {
+                for (const char ch : window.clipboardText()) if (static_cast<unsigned char>(ch) >= 32) f += ch;
+            }
+            if (rawMouse.text[0] != '\0') f += rawMouse.text;
+            if (rawMouse.backspaceKey) popChar();
+            while (f.size() > 40) popChar();   // (the box is a search word, not a document)
+        }
+        if ((timelineState.autoPickTrack >= 0) != pickTyping) {
+            pickTyping = timelineState.autoPickTrack >= 0;
+            if (pickTyping || (timelineState.renameTrack < 0 && browserState.editCard < 0 && !inspectorTyping)) window.setTextInput(pickTyping);
+        }
+
         if (leftPanelState.floating) {
             SidePanel::updateFloating(leftPanelState, SidePanel::Side::Left,
                                       floatOwner == FloatOwner::Left ? floatMouse : mouse, viewW, viewH);
@@ -2503,6 +2544,7 @@ int main(int argc, char** argv) {
                     timelineState.hasSel = false;
                     timelineState.hasLoop = opened.loop.has;
                     timelineState.loopOn = opened.loop.on;
+                    timelineState.autoRecord = opened.autoRecord;
                     timelineState.loopStartBeat = opened.loop.startBeat;
                     timelineState.loopEndBeat = opened.loop.endBeat;
                     rollTarget = RollTarget{};

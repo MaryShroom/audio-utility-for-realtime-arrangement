@@ -60,6 +60,7 @@ struct InspectorView {
         float norm{0.0f};
         bool choice{false};  // a button that steps to the next choice instead of a slider
         bool driven{false};  // an automation lane with points moves it (drawn with a small red square)
+        bool handed{false};  // ... and a hand move has taken it from the lane until the next play (the square is hollow)
     };
     struct FxSlot {
         bool used{false};

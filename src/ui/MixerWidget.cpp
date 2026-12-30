@@ -301,10 +301,18 @@ void drawClippedFader(
 }
 
 // A small red square: an automation lane drives this control.
-void drawDrivenMark(QuadBatch& batch, float x, float y, RectPx clip, int vw, int vh) noexcept {
-    if (const RectPx box = clipRectToBox(RectPx{x, y, 5.0f, 5.0f}, clip); box.w > 0.0f && box.h > 0.0f) {
-        addRectPxSafe(batch, box, vw, vh, theme::kLoud.r, theme::kLoud.g, theme::kLoud.b, 3);
-    }
+// Hollow when a hand move has taken the knob from the lane (until the next play).
+void drawDrivenMark(QuadBatch& batch, float x, float y, bool hollow, RectPx clip, int vw, int vh) noexcept {
+    const auto fillBox = [&](RectPx r) {
+        if (const RectPx box = clipRectToBox(r, clip); box.w > 0.0f && box.h > 0.0f) {
+            addRectPxSafe(batch, box, vw, vh, theme::kLoud.r, theme::kLoud.g, theme::kLoud.b, 3);
+        }
+    };
+    if (!hollow) { fillBox(RectPx{x, y, 5.0f, 5.0f}); return; }
+    fillBox(RectPx{x, y, 5.0f, 1.0f});
+    fillBox(RectPx{x, y + 4.0f, 5.0f, 1.0f});
+    fillBox(RectPx{x, y + 1.0f, 1.0f, 3.0f});
+    fillBox(RectPx{x + 4.0f, y + 1.0f, 1.0f, 3.0f});
 }
 
 void drawClippedToggle(
@@ -586,10 +594,10 @@ void drawClippedStrip(
     // Marks on the controls that a lane drives.
     if (tr.gainDriven && bottom - top > 14.0f) {
         const float faderH = bottom - top - 12.0f;
-        drawDrivenMark(batch, stripRect.x + stripRect.w - 18.0f, top + 6.0f + (1.0f - sanitize01(tr.gain)) * faderH - 2.5f, tracksClip, vw, vh);
+        drawDrivenMark(batch, stripRect.x + stripRect.w - 18.0f, top + 6.0f + (1.0f - sanitize01(tr.gain)) * faderH - 2.5f, tr.gainHand, tracksClip, vw, vh);
     }
-    if (tr.panDriven) drawDrivenMark(batch, stripRect.x + 50.0f + 8.0f, stripRect.y + 42.0f - 14.0f, tracksClip, vw, vh);
-    if (tr.muteDriven) drawDrivenMark(batch, stripRect.x + 41.0f + 12.0f, ctrlBottom - 40.0f + 1.0f, tracksClip, vw, vh);
+    if (tr.panDriven) drawDrivenMark(batch, stripRect.x + 50.0f + 8.0f, stripRect.y + 42.0f - 14.0f, tr.panHand, tracksClip, vw, vh);
+    if (tr.muteDriven) drawDrivenMark(batch, stripRect.x + 41.0f + 12.0f, ctrlBottom - 40.0f + 1.0f, tr.muteHand, tracksClip, vw, vh);
 
     const float sepX = stripRect.x + stripRect.w;
     if (const RectPx sepRect = clipRectToBox(RectPx{sepX, stripRect.y, 1.0f, stripRect.h}, tracksClip);

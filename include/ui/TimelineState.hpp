@@ -68,6 +68,7 @@ namespace aura::ui {
         float autoPickX{0.0f};
         float autoPickY{0.0f};
         int autoPickScroll{0};
+        std::string autoPickFilter;   // what is typed in the list's search row (UiMain edits it; words, case ignored)
         int autoPickHot{-1};
         // The point under the mouse (for the highlight); -1 = none.
         int autoHoverTrack{-1};
