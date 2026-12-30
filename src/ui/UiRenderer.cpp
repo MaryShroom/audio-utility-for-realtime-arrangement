@@ -277,6 +277,9 @@ void UiRenderer::render(
 
     const float rowY = layout.transport.y + 9.0f;
     constexpr float kSlotH = 30.0f;
+    if (buttons.record.w > 0.0f) {
+        iconAtlas_.drawInSlot(quadBatch_, IconId::Record, buttons.record, w, h, theme::kLoud);
+    }
     if (buttons.autoRec.w > 0.0f) {
         iconAtlas_.drawInSlot(quadBatch_, IconId::Record, buttons.autoRec, w, h, theme::kLoud);
     }

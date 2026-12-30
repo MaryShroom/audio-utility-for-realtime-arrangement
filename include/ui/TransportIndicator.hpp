@@ -11,6 +11,8 @@ struct TransportButtonRects {
     RectPx play{};
     RectPx pause{};
     RectPx stop{};
+    // RECORD: starts an audio take on the armed track (a red dot, lit while recording). Right after Stop.
+    RectPx record{};
     RectPx metronome{};
     // AUTO: record knobs that no lane drives into new lanes (a red dot). Next to the metronome, so it stays
     // as long as the transport buttons do.
@@ -48,6 +50,7 @@ struct TransportExtras {
     bool canRedo{false};
     float renderProgress{-1.0f};   // 0..1 while a render runs, < 0 when none
     bool autoRecord{false};        // the AUTO button is on
+    bool recording{false};         // an audio take is being recorded
 };
 
 class TransportIndicator {

@@ -59,6 +59,7 @@ public:
     unsigned int sampleRate() const noexcept { return output_.sampleRate(); }
     unsigned int channels() const noexcept { return output_.channels(); }
     snd_pcm_uframes_t periodFrames() const noexcept { return periodFrames_; }
+    snd_pcm_uframes_t bufferFrames() const noexcept { return output_.bufferFrames(); }   // frames queued to the device at most
     [[nodiscard]] AlsaRtStats rtStats() const noexcept { return output_.rtStats(); }
 
     // Returns and resets the timing numbers (UI thread). The audio thread only does relaxed atomic updates.

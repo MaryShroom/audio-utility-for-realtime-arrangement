@@ -812,11 +812,12 @@ void drawHeaderButton(const Painter& paint, const TextPainter& words, RectPx r, 
     if (label != nullptr) words.centred(label, r, clip, on ? theme::kPaper : theme::kInk);
 }
 
-// Record-arm button: a round dot from the icon atlas. Not clickable yet.
-void drawRecordDot(const Painter& paint, const IconAtlas& icons, RectPx r, const RectPx& clip) noexcept {
+// Record-arm button: a round dot from the icon atlas. Grey when off, red in an ink frame when the track is armed
+// (a MIDI track cannot record audio: its dot stays grey).
+void drawRecordDot(const Painter& paint, const IconAtlas& icons, RectPx r, const RectPx& clip, bool armed) noexcept {
     paint.fill(r, clip, theme::kPaper);
-    paint.outline(r, clip, theme::kSoft);   // soft outline = "inactive / coming later"
-    icons.drawInSlot(paint.batch, IconId::Record, r, paint.vw, paint.vh, theme::kLoud);
+    paint.outline(r, clip, armed ? theme::kInk : theme::kSoft);
+    icons.drawInSlot(paint.batch, IconId::Record, r, paint.vw, paint.vh, armed ? theme::kLoud : theme::kSoft);
 }
 
 // Track header button geometry, shared by render() and update() so clicks match the drawing.
@@ -1353,6 +1354,11 @@ void TimelineWidget::update(
                 }
                 if (tr.collapsed) continue;   // no buttons on a folded header
 
+                if (pointInRect(headButtonRect(g.heads.x, top, laneHeight(mixer, i), 0), m.x, m.y)) {
+                    s.armRequest = static_cast<int>(i);   // the record dot: UiMain arms or disarms it
+                    onButton = true;
+                    break;
+                }
                 if (pointInRect(headButtonRect(g.heads.x, top, laneHeight(mixer, i), 1), m.x, m.y)) {
                     toggleMix(tr, SetTrackMixCommand::Kind::Mute);
                     onButton = true;
@@ -2613,6 +2619,45 @@ void TimelineWidget::render(
                     }
                 }
 
+                // The audio take being recorded: a red clip that grows with the playhead, with the wave so far.
+                if (state.recTrack >= 0 && static_cast<std::size_t>(state.recTrack) < tracks && state.recPeakBeats > 0.0) {
+                    const std::size_t rt = static_cast<std::size_t>(state.recTrack);
+                    const float laneH = laneHeight(mixer, rt);
+                    const float top = originY + laneOffset(mixer, rt);
+                    const float x1 = originX + static_cast<float>(state.recStartBeat * static_cast<double>(beatPx));
+                    const float x2 = std::max(x1 + 3.0f, originX + playheadPx);
+                    const RectPx box{x1, top + kClipInsetY, x2 - x1, laneH - 2.0f * kClipInsetY};
+                    const bool foldedLane = mixer->trackAt(rt).collapsed;
+                    const float headerH = foldedLane ? box.h : kClipHeaderH;
+                    paint.fill(box, view, theme::kPaper);
+                    paint.fill(RectPx{box.x, box.y, box.w, headerH}, view, theme::kLoud);
+                    paint.outline(box, view, theme::kLoud);
+                    RectPx textArea{};
+                    if (intersect(RectPx{box.x + 1.0f, box.y, box.w - 2.0f, headerH}, view, textArea)) {
+                        smallWords.text("REC", std::floor(std::max(box.x, view.x) + kClipTextPad), std::floor(box.y + 1.0f), textArea, theme::kPaper);
+                    }
+                    if (!foldedLane) {
+                        const float areaTop = box.y + headerH;
+                        const float middle = (areaTop + box.y + box.h) * 0.5f;
+                        const float half = (box.y + box.h - areaTop) * 0.5f - 4.0f;
+                        constexpr float kColStepPx = 3.0f;
+                        const float pxPerPeak = static_cast<float>(state.recPeakBeats * static_cast<double>(beatPx));
+                        const float firstX = x1 + 2.0f;
+                        const float lastX = std::min(x2 - 2.0f, view.x + view.w);
+                        int k = static_cast<int>(std::max(0.0f, std::floor((view.x - firstX) / kColStepPx)));
+                        for (float x = firstX + kColStepPx * static_cast<float>(k); x < lastX; x += kColStepPx) {
+                            const std::size_t idx = static_cast<std::size_t>(std::max(0.0f, (x - x1) / std::max(pxPerPeak, 1.0e-3f)));
+                            if (idx >= state.recPeaks.size()) break;
+                            // (a column is wider than one value when zoomed out: take the loudest of the values under it)
+                            const std::size_t idx2 = std::min(state.recPeaks.size(), static_cast<std::size_t>((x + kColStepPx - x1) / std::max(pxPerPeak, 1.0e-3f)) + 1);
+                            float peak = 0.0f;
+                            for (std::size_t q = idx; q < idx2; ++q) peak = std::max(peak, state.recPeaks[q]);
+                            const float h = std::pow(std::min(peak, 1.0f), 0.85f) * std::max(0.0f, half - 1.0f) + 0.5f;
+                            fillHairlineV(paint, x, middle - h, 2.0f * h, view, theme::kShade);
+                        }
+                    }
+                }
+
                 // A file being dragged in from the browser: a bar where it would start, on its lane.
                 if (state.dropTrack >= 0 && static_cast<std::size_t>(state.dropTrack) < tracks) {
                     const float ly = originY + laneOffset(mixer, static_cast<std::size_t>(state.dropTrack));
@@ -2791,7 +2836,7 @@ void TimelineWidget::render(
                 const RectPx soloRect = headButtonRect(g.heads.x, top, laneH, 2);
                 const float rowY = recRect.y;
                 float bx = recRect.x;
-                drawRecordDot(paint, icons, recRect, g.heads);
+                drawRecordDot(paint, icons, recRect, g.heads, mixer->trackAt(i).recArm);
                 bx += kBtnS + kBtnGap;
                 const bool muted = (i < snapshot.tracks.size()) && snapshot.tracks[i].muted;
                 const bool solo  = (i < snapshot.tracks.size()) && snapshot.tracks[i].solo;

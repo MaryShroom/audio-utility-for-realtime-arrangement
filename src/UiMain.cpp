@@ -1,5 +1,6 @@
 #include "AudioEngine.hpp"
 #include "AudioLoader.hpp"
+#include "RecordSession.hpp"
 #include "Mixer.hpp"
 #include "Transport.hpp"
 #include "AudioClip.hpp"
@@ -278,6 +279,12 @@ int main(int argc, char** argv) {
         const AudioTrack* trackPtr{nullptr};   // the track as it was (compared, never used)
         double beat{0.0};
         std::string name;
+        // A take just recorded (not a dropped file): where it starts on the timeline, how much of the file's
+        // start to leave out, and how many frames the input lost.
+        bool recorded{false};
+        std::size_t startFrame{0};
+        std::size_t skipFrames{0};
+        std::uint64_t lostFrames{0};
     };
     std::vector<PendingDrop> pendingDrops;
     // Bumped when tracks may have moved or gone (remove, open): a file that finishes loading after
@@ -751,6 +758,99 @@ int main(int argc, char** argv) {
     std::uint64_t seenXruns = 0;
     int reportedAudioError = 0;
 
+    // ---- Audio recording: the armed track's red dot, the Record button, one take at a time ----
+    RecordSession recSession;
+    struct ActiveTake {
+        bool active{false};
+        std::string path;
+        std::size_t track{0};
+        const AudioTrack* trackPtr{nullptr};
+        std::uint64_t generation{0};
+        std::size_t startFrame{0};        // the timeline frame where the take began
+        std::size_t skipFrames{0};        // frames of the file left out at its start (before Play, and the round trip)
+        std::size_t lastPos{0};           // the playhead last frame: a jump back (loop, seek) ends the take
+    } take;
+    const auto armedAudioTrack = [&]() -> int {
+        for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
+            const MixerTrack& t = mixer.trackAt(i);
+            if (t.recArm && !t.isRemoved() && !t.isMidi()) return static_cast<int>(i);
+        }
+        return -1;
+    };
+    const auto startRecording = [&]() {
+        if (take.active || renderJob != nullptr) return;
+        const int ti = armedAudioTrack();
+        if (ti < 0) {
+            toastState.push("Arm an audio track first: click the dot in its header.", aura::ui::ToastLevel::Warning);
+            return;
+        }
+        namespace fs = std::filesystem;
+        const std::string dirText = projectDir();
+        const fs::path dir = dirText.empty() ? fs::path(".") : fs::path(dirText);
+        std::error_code ec;
+        fs::path target;
+        for (int n = 1; n < 1000; ++n) {   // never over an earlier take
+            target = fs::absolute(dir / (projectName + " take " + std::to_string(n) + ".wav"));
+            if (!fs::exists(target, ec)) break;
+        }
+        RecordConfig cfg;
+        cfg.device = settings.captureDevice;
+        cfg.sampleRate = engine.sampleRate();
+        cfg.input = static_cast<RecordInput>(std::clamp(settings.recordInput, 0, 2));
+        std::string err;
+        if (!recSession.start(target.string(), cfg, err)) {
+            toastState.push(err, aura::ui::ToastLevel::Error);
+            return;
+        }
+        const double sr = static_cast<double>(engine.sampleRate());
+        take = ActiveTake{};
+        take.active = true;
+        take.path = target.string();
+        take.track = static_cast<std::size_t>(ti);
+        take.trackPtr = mixer.trackAt(take.track).track.get();
+        take.generation = projectGeneration;
+        take.startFrame = transport.positionFrames();
+        take.lastPos = take.startFrame;
+        if (!transport.isPlaying()) transport.play();
+        // The sound the input hears now was played about one output buffer ago and read about one period late:
+        // the take is cut that much later at its start (record_offset_ms= in settings.conf sets it by hand).
+        const std::size_t roundTrip = settings.recordOffsetMs >= 0
+            ? static_cast<std::size_t>(static_cast<double>(settings.recordOffsetMs) * 0.001 * sr)
+            : static_cast<std::size_t>(engine.bufferFrames()) + 256;
+        take.skipFrames = static_cast<std::size_t>(recSession.frames()) + roundTrip;   // (frames read before Play started)
+        timelineState.recTrack = ti;
+        timelineState.recStartBeat = transport.framesToBeats(take.startFrame, sr);
+        timelineState.recPeakBeats = transport.framesToBeats(RecordSession::kPeakFrames, sr);
+        timelineState.recPeaks.clear();
+    };
+    const auto finishRecording = [&]() {
+        if (!take.active) return;
+        take.active = false;
+        recSession.stop();
+        timelineState.recTrack = -1;
+        timelineState.recPeaks.clear();
+        namespace fs = std::filesystem;
+        const std::uint64_t inFile = recSession.framesInFile();
+        if (inFile <= take.skipFrames + 64) {
+            std::error_code ec;
+            fs::remove(take.path, ec);
+            toastState.push("Nothing was recorded.", aura::ui::ToastLevel::Warning);
+            return;
+        }
+        PendingDrop d;
+        d.id = audioLoader.request(audioPool.normalise(take.path), engine.sampleRate());
+        d.generation = take.generation;
+        d.track = take.track;
+        d.trackPtr = take.trackPtr;
+        d.name = fs::path(take.path).filename().string();
+        d.recorded = true;
+        d.startFrame = take.startFrame;
+        d.skipFrames = take.skipFrames;
+        d.lostFrames = recSession.lostFrames();
+        pendingDrops.push_back(std::move(d));
+        toastState.push("Loading the take...");
+    };
+
     while (window.isValid()) {
         if (!window.pollEvents(pollTimeoutMs)) {
             // Closing the window with unsaved changes: the first request only warns; closing again
@@ -799,6 +899,42 @@ int main(int argc, char** argv) {
             latencySeen = lg;
             mixer.updateAllLatencies();   // a plugin changed its latency: add the chains up again
         }
+        // The red dot in a track header: arm that track (one at a time) or disarm it.
+        if (timelineState.armRequest >= 0) {
+            const std::size_t ai = static_cast<std::size_t>(timelineState.armRequest);
+            timelineState.armRequest = -1;
+            if (ai < mixer.trackCount() && !mixer.trackAt(ai).isRemoved()) {
+                MixerTrack& t = mixer.trackAt(ai);
+                if (take.active) {
+                    toastState.push("Stop recording first.", aura::ui::ToastLevel::Warning);
+                } else if (t.isMidi()) {
+                    toastState.push("This is a MIDI track: only audio tracks record from the input.", aura::ui::ToastLevel::Warning);
+                } else {
+                    const bool on = !t.recArm;
+                    for (std::size_t k = 0; k < mixer.trackCount(); ++k) mixer.trackAt(k).recArm = false;
+                    t.recArm = on;
+                }
+            }
+        }
+        // An audio take: the waveform so far for the timeline, and when to end it.
+        if (take.active) {
+            recSession.copyPeaksFrom(timelineState.recPeaks.size(), timelineState.recPeaks);
+            const std::size_t pos = transport.positionFrames();
+            if (recSession.failed()) {
+                toastState.push("The input stopped. What was recorded is kept.", aura::ui::ToastLevel::Error);
+                finishRecording();
+            } else if (take.generation != projectGeneration || renderJob != nullptr) {
+                finishRecording();   // (tracks moved or another project opened: the take is saved as a file, the clip may not fit)
+            } else if (!transport.isPlaying()) {
+                finishRecording();   // Stop or Pause
+            } else if (pos + 2048 < take.lastPos) {
+                toastState.push("Recording stopped: the playhead jumped back (loop or seek).", aura::ui::ToastLevel::Info);
+                finishRecording();
+            } else {
+                take.lastPos = pos;
+            }
+        }
+
         // Knob moves recorded into armed lanes: collect them while playing, put them into the lanes when playback stops.
         autoRecorder.drain(mixer);
         {
@@ -1437,6 +1573,9 @@ int main(int argc, char** argv) {
                 transport.pause();
             } else if (aura::ui::pointInRect(transportButtons.stop, mouse.x, mouse.y)) {
                 transport.stop();
+            } else if (aura::ui::pointInRect(transportButtons.record, mouse.x, mouse.y)) {
+                if (take.active) { transport.stop(); finishRecording(); }
+                else startRecording();
             } else if (aura::ui::pointInRect(transportButtons.metronome, mouse.x, mouse.y)) {
                 metronome.setEnabled(!metronome.isEnabled());
             } else if (aura::ui::pointInRect(transportButtons.autoRec, mouse.x, mouse.y)) {
@@ -2419,6 +2558,27 @@ int main(int argc, char** argv) {
                            mixer.trackAt(d.track).isRemoved() || mixer.trackAt(d.track).isMidi() ||
                            mixer.trackAt(d.track).track.get() != d.trackPtr) {
                     toastState.push(d.name + " was loaded, but its track is gone.", aura::ui::ToastLevel::Warning);
+                } else if (d.recorded) {
+                    const AudioClipData* data = loaded.get();
+                    AudioTrack& tr = *mixer.trackAt(d.track).track;
+                    if (data->frameCount() <= d.skipFrames) {
+                        toastState.push("Nothing was recorded.", aura::ui::ToastLevel::Warning);
+                    } else {
+                        std::vector<AudioClip> before = tr.clips();
+                        std::vector<AudioClip> after = before;
+                        after.push_back(AudioClip{
+                            .data = data,
+                            .timelineStartFrame = d.startFrame,
+                            .sourceOffsetFrame = d.skipFrames,
+                            .lengthFrames = data->frameCount() - d.skipFrames});
+                        undoStack.execute(std::make_unique<SetTrackClipsCommand>(tr, std::move(before), std::move(after), "Record"));
+                        timelineState.selTrack = static_cast<int>(d.track);
+                        timelineState.selClip = static_cast<int>(tr.clips().size()) - 1;
+                        toastState.push(d.lostFrames > 0
+                                            ? "Recorded " + d.name + ", but the input lost some sound (" + std::to_string(d.lostFrames) + " frames)."
+                                            : "Recorded " + d.name,
+                                        d.lostFrames > 0 ? aura::ui::ToastLevel::Warning : aura::ui::ToastLevel::Info);
+                    }
                 } else {
                     addDroppedClip(d.track, d.beat, loaded, d.name);
                 }
@@ -2883,7 +3043,7 @@ int main(int argc, char** argv) {
                         trackMenuInOs ? nullptr : &trackMenuState, trackMenuItems, &browserState, &toastState,
                         aura::ui::TransportExtras{undoStack.canUndo(), undoStack.canRedo(),
                                                   renderJob ? renderJob->fraction() : -1.0f,
-                                                  timelineState.autoRecord},
+                                                  timelineState.autoRecord, take.active},
                         &inspectorState, &projectDialog);
         window.endFrame();
         if (rollWindow.isOpen()) {

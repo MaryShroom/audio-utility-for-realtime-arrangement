@@ -92,6 +92,13 @@ namespace aura::ui {
 
         // Title-row toolbar. snapIndex: 0 = off, 1 = bar, 2 = 1/4, 3 = 1/8, 4 = 1/16 (see snapStepBeats).
         int snapIndex{4};
+        // Audio recording. The header's red dot asks (UiMain arms the track, one at a time, and says why when it cannot).
+        int armRequest{-1};
+        // The take being recorded, drawn on its track as a clip that grows (UiMain fills these while recording).
+        int recTrack{-1};
+        double recStartBeat{0.0};
+        double recPeakBeats{0.0};          // how many beats one value of recPeaks covers
+        std::vector<float> recPeaks;       // 0..1, one value per RecordSession::kPeakFrames frames
         bool autoRecord{false};    // the AUTO button (in the transport bar): knobs without a lane are recorded into new lanes (not saved)
         bool follow{false};        // scroll along with the playhead while playing
         bool snapOpen{false};      // the SNAP list under its button is showing

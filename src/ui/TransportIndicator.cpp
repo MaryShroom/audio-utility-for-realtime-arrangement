@@ -67,7 +67,7 @@ TransportButtonRects TransportIndicator::computeButtonRects(
         if (zoneLeft > 0.0f) {
             const float viewY = bounds.y + (bounds.h - kRowH) * 0.5f;
             const float btnW0 = std::clamp(innerH, 20.0f, 32.0f);
-            const float leftEnd = innerX + 4.0f + 5.0f * (btnW0 + 5.0f) + 12.0f + 304.0f + kMeterRoom;
+            const float leftEnd = innerX + 4.0f + 6.0f * (btnW0 + 5.0f) + 12.0f + 304.0f + kMeterRoom;
             float x = zoneLeft - kSettingsGap;
             const float pairW = 2.0f * kUndoW + kViewGap;
             const bool withRender = x - (kRenderW + kGroupGap + pairW) >= leftEnd;
@@ -100,6 +100,7 @@ TransportButtonRects TransportIndicator::computeButtonRects(
     out.play = takeSlot(cursorX);
     out.pause = takeSlot(cursorX);
     out.stop = takeSlot(cursorX);
+    out.record = takeSlot(cursorX);
     out.metronome = takeSlot(cursorX);
     out.autoRec = takeSlot(cursorX);
 
@@ -162,6 +163,9 @@ void TransportIndicator::render(
     const bool stopped = !snapshot.playing && !snapshot.paused;
     drawStopIcon(batch, buttons.stop, viewportW, viewportH,
                  drawButton(buttons.stop, false, stopped ? theme::kGrid : theme::kPaper));
+
+    // RECORD: lit while a take runs; UiRenderer draws the red dot (it owns the icon atlas).
+    (void)drawButton(buttons.record, extras.recording, theme::kPaper);
 
     drawMetronomeIcon(batch, buttons.metronome, viewportW, viewportH, metronomeEnabled,
                       drawButton(buttons.metronome, metronomeEnabled, theme::kPaper));

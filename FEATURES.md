@@ -41,6 +41,8 @@ Piano roll: draw, move, resize, delete, velocity lane, zoom, snap. It edits the 
 
 Mixer: faders, pan, M/S, master fader, names, meters. Strip fader, pan, and M/S edits undo, including header M/S. Return-bus strips (name, meter, fader, pan, mute) are in the code and not yet tried; their meters fall like the tracks'. The master fader does not undo. There are no send knobs on the strips.
 
+Audio recording (in progress): the red dot in an audio track's header arms that track (one at a time; a MIDI track says it cannot). The Record button in the transport bar (right after Stop) opens the input, starts playback from the playhead if it is not playing, and records until you press Stop, Pause or Record again, or the playhead jumps back (loop or seek). A red "REC" clip grows on the armed track with the wave so far; at stop the take becomes a clip on that track (one undo step, "Record"). The take is a stereo 32-bit float WAV named `<project> take N.wav`, in the project's folder (the browser's folder before the first save), never over an earlier take. The input is the ALSA device `capture_device=` in `settings.conf` (default `default`); the settings box has a button for both channels, left only or right only (a one-channel choice is copied to both sides, a mono device is made stereo). The device must run at the project's sample rate. The start of the take is cut by the sound's round trip (about the output buffer plus one capture period, or `record_offset_ms=` in `settings.conf`) so the take lines up with what you heard; this is an estimate, not a measurement. A gap from an input overrun is reported when the take ends. Existing clips on the track play while you record.
+
 ## Browser, inspector, files
 
 FILES lists the start folder, expands folders, and scrolls. Drag a `.wav` onto an audio lane (undoable). Wrong sample rate, MIDI lanes, and files over 256 MB are refused. A dropped WAV is read on a worker thread. Double-click a `.aura` file to open it. `aura project.aura` and a file-manager association work, including `file://` URLs.
@@ -64,8 +66,7 @@ Not done: browser and inspector as OS windows, document shortcuts while an extra
 - LV2 and VST3 hosting
 - Per-track synth settings (waveform, ADSR) in the UI and the project file
 - A CLAP or built-in effect slot on each MIDI track
-- Automation lanes in the UI
-- Record arm and the record transport button
+- Audio recording: monitoring while recording, an input level meter, count-in, punch in/out, a choice of input per track, recording MIDI with the record button, several armed tracks at once
 - Markers (the strip above the ruler is empty)
 - Resampling clips to the project sample rate
 - Freeing unused audio buffers and unused pattern slots

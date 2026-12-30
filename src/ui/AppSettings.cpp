@@ -39,6 +39,11 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
             if (!folder.empty() && out.clapFolders.size() < 32) out.clapFolders.push_back(folder);
             continue;
         }
+        if (key == "capture_device") {   // text too: an ALSA device name
+            const std::string dev = line.substr(eq + 1);
+            if (!dev.empty() && dev.size() < 128) out.captureDevice = dev;
+            continue;
+        }
         int value = 0;
         const char* first = line.data() + eq + 1;
         const char* last = line.data() + line.size();
@@ -58,6 +63,8 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         take("timeline_zoom", 4, 160, out.timelineZoom);
         take("timeline_snap", 0, 4, out.timelineSnap);
         take("theme", 0, 2, out.theme);
+        take("record_input", 0, 2, out.recordInput);
+        take("record_offset_ms", -1, 500, out.recordOffsetMs);
         const auto takeFlag = [&](const char* name, bool& dst) {
             if (key == name && (value == 0 || value == 1)) dst = (value == 1);
         };
@@ -104,6 +111,9 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "timeline_follow=" << (timelineFollow ? 1 : 0) << '\n'
         << "menus_own_window=" << (menusOwnWindow ? 1 : 0) << '\n'
         << "click_follows_sound=" << (clickFollowsSound ? 1 : 0) << '\n'
+        << "record_input=" << recordInput << '\n'
+        << "record_offset_ms=" << recordOffsetMs << '\n'
+        << "capture_device=" << captureDevice << '\n'
         << "theme=" << theme << '\n';
     for (const std::string& folder : clapFolders) out << "clap_path=" << folder << '\n';
     for (int i = 0; i < kFloatSlots; ++i) {

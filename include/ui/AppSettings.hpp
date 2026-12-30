@@ -27,6 +27,9 @@ struct AppSettings {
     bool menusOwnWindow{false};   // right-click menus open as their own borderless window
     int theme{0};                 // 0 = Paper, 1 = Dark, 2 = Blueprint
     std::vector<std::string> clapFolders;   // extra folders to look for .clap plugins in (clap_path= lines)
+    int recordInput{0};           // audio recording: 0 = both input channels, 1 = left only, 2 = right only
+    std::string captureDevice{"default"};   // ALSA input device for recording (capture_device= line)
+    int recordOffsetMs{-1};       // how much earlier a take is placed to cancel the sound's round trip; -1 = estimate from the buffers
 
     // Floating panels: whether each one is out of its dock, and where it sits (pixels, w == 0: not
     // placed yet). The window keeps a restored panel inside the window.

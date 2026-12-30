@@ -1,0 +1,84 @@
+#pragma once
+
+#include "AudioCapture.hpp"
+#include "AudioRecorder.hpp"
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <thread>
+#include <vector>
+
+// Which input channels the take uses. The file is always stereo: "left" and "right" copy that one channel to both sides.
+enum class RecordInput { Stereo = 0, Left = 1, Right = 2 };
+
+struct RecordConfig {
+    std::string device{"default"};   // ALSA capture device (`capture_device=` in settings.conf)
+    unsigned int sampleRate{48000};  // the project's rate: a device that gives another rate is refused
+    RecordInput input{RecordInput::Stereo};
+};
+
+// One audio take: reads the input device on a thread of its own and writes a stereo float WAV through WavRecorder
+// (a ring buffer and a writer thread, so disk speed never stalls the capture). Nothing here runs on the audio
+// callback thread; the UI thread starts, stops and reads the numbers below.
+class RecordSession {
+public:
+    static constexpr std::size_t kPeakFrames = 512;   // one waveform value per this many frames
+
+    RecordSession() = default;
+    ~RecordSession() { stop(); }
+    RecordSession(const RecordSession&) = delete;
+    RecordSession& operator=(const RecordSession&) = delete;
+
+    // Opens the device and the file and starts reading. On failure returns false with a sentence in `error`.
+    [[nodiscard]] bool start(const std::string& wavPath, const RecordConfig& config, std::string& error);
+
+    // Ends the take: waits for the thread, writes the rest of the ring to the file and fixes the WAV header.
+    void stop() noexcept;
+
+    [[nodiscard]] bool running() const noexcept { return running_.load(std::memory_order_acquire); }
+    // The input stopped giving sound (the device went away): the take so far is in the file.
+    [[nodiscard]] bool failed() const noexcept { return failed_.load(std::memory_order_acquire); }
+    [[nodiscard]] unsigned int sampleRate() const noexcept { return sampleRate_; }
+    // Frames read from the device so far (while running), or frames written to the file (after stop()).
+    [[nodiscard]] std::uint64_t frames() const noexcept { return frames_.load(std::memory_order_acquire); }
+    // Frames the file really holds, after stop().
+    [[nodiscard]] std::uint64_t framesInFile() const noexcept { return wav_.recordedFrames(); }
+    // Frames lost: the device overran before we read it, or the writer fell behind.
+    [[nodiscard]] std::uint64_t lostFrames() const noexcept;
+    [[nodiscard]] float peakLeft() const noexcept { return peakL_.load(std::memory_order_relaxed); }
+    [[nodiscard]] float peakRight() const noexcept { return peakR_.load(std::memory_order_relaxed); }
+
+    // Appends the waveform values from index `from` on to `out` (one per kPeakFrames frames, 0..1).
+    void copyPeaksFrom(std::size_t from, std::vector<float>& out) const;
+
+    // The part the thread repeats, public so a test can drive it without a sound card: opens the file only.
+    [[nodiscard]] bool beginFileOnly(const std::string& wavPath, unsigned int sampleRate, RecordInput input);
+    // `in` holds `frames` frames of `deviceChannels` interleaved channels.
+    void feed(std::span<const float> in, std::size_t frames, unsigned int deviceChannels) noexcept;
+
+private:
+    void threadLoop(std::stop_token st) noexcept;
+
+    std::unique_ptr<AudioCapture> capture_;
+    WavRecorder wav_;
+    std::jthread thread_;
+    RecordInput input_{RecordInput::Stereo};
+    unsigned int sampleRate_{48000};
+
+    std::atomic<bool> running_{false};
+    std::atomic<bool> failed_{false};
+    std::atomic<std::uint64_t> frames_{0};
+    std::atomic<std::uint64_t> overrunFrames_{0};
+    std::atomic<float> peakL_{0.0f};
+    std::atomic<float> peakR_{0.0f};
+
+    mutable std::mutex peakMutex_;
+    std::vector<float> peaks_;   // (the capture thread appends, the UI thread copies; held for a moment only)
+    float peakAcc_{0.0f};        // capture thread only
+    std::size_t peakAccFrames_{0};
+};

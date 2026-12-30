@@ -1,0 +1,143 @@
+#include "RecordSession.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cerrno>
+
+bool RecordSession::beginFileOnly(const std::string& wavPath, unsigned int sampleRate, RecordInput input) {
+    stop();
+    input_ = input;
+    sampleRate_ = sampleRate;
+    frames_.store(0, std::memory_order_release);
+    overrunFrames_.store(0, std::memory_order_relaxed);
+    failed_.store(false, std::memory_order_release);
+    peakL_.store(0.0f, std::memory_order_relaxed);
+    peakR_.store(0.0f, std::memory_order_relaxed);
+    {
+        const std::lock_guard<std::mutex> lock(peakMutex_);
+        peaks_.clear();
+        peaks_.reserve(8192);   // about 90 s at 48 kHz before it grows (the thread may allocate; the audio thread never sees this)
+    }
+    peakAcc_ = 0.0f;
+    peakAccFrames_ = 0;
+    if (!wav_.start(wavPath, sampleRate, 2)) return false;
+    running_.store(true, std::memory_order_release);
+    return true;
+}
+
+bool RecordSession::start(const std::string& wavPath, const RecordConfig& config, std::string& error) {
+    stop();
+    CaptureConfig cc;
+    cc.deviceName = config.device.empty() ? std::string("default") : config.device;
+    cc.sampleRate = config.sampleRate;
+    cc.channels = 2;
+    auto cap = std::make_unique<AudioCapture>(cc, 256);
+    if (!cap->open()) {
+        // A mono-only microphone: take one channel and make it stereo ourselves.
+        cc.channels = 1;
+        cap = std::make_unique<AudioCapture>(cc, 256);
+        if (!cap->open()) {
+            error = "Cannot open the input \"" + cc.deviceName + "\": " + snd_strerror(cap->lastError());
+            return false;
+        }
+    }
+    if (cap->sampleRate() != config.sampleRate) {
+        error = "The input runs at " + std::to_string(cap->sampleRate()) + " Hz, the project at " +
+                std::to_string(config.sampleRate) + " Hz.";
+        return false;
+    }
+    if (!beginFileOnly(wavPath, config.sampleRate, config.input)) {
+        error = "Cannot write " + wavPath;
+        return false;
+    }
+    capture_ = std::move(cap);
+    thread_ = std::jthread([this](std::stop_token st) { threadLoop(st); });
+    return true;
+}
+
+void RecordSession::stop() noexcept {
+    if (thread_.joinable()) {
+        thread_.request_stop();
+        thread_.join();
+    }
+    if (capture_) {
+        capture_->close();
+        capture_.reset();
+    }
+    wav_.stop();   // (a no-op when nothing was started)
+    running_.store(false, std::memory_order_release);
+}
+
+std::uint64_t RecordSession::lostFrames() const noexcept {
+    return overrunFrames_.load(std::memory_order_relaxed) + wav_.droppedSamples() / 2;
+}
+
+void RecordSession::copyPeaksFrom(std::size_t from, std::vector<float>& out) const {
+    const std::lock_guard<std::mutex> lock(peakMutex_);
+    if (from < peaks_.size()) out.insert(out.end(), peaks_.begin() + static_cast<std::ptrdiff_t>(from), peaks_.end());
+}
+
+void RecordSession::feed(std::span<const float> in, std::size_t frames, unsigned int deviceChannels) noexcept {
+    if (deviceChannels == 0 || frames == 0 || in.size() < frames * deviceChannels) return;
+    std::array<float, 2 * 2048> out{};
+    float blockL = 0.0f;
+    float blockR = 0.0f;
+    for (std::size_t done = 0; done < frames;) {
+        const std::size_t n = std::min<std::size_t>(frames - done, 2048);
+        for (std::size_t i = 0; i < n; ++i) {
+            const float* f = in.data() + (done + i) * deviceChannels;
+            const float left = f[0];
+            const float right = deviceChannels >= 2 ? f[1] : f[0];
+            float l = left;
+            float r = right;
+            if (input_ == RecordInput::Left) r = left;
+            else if (input_ == RecordInput::Right) l = right;
+            out[2 * i] = l;
+            out[2 * i + 1] = r;
+            const float al = std::fabs(l);
+            const float ar = std::fabs(r);
+            blockL = std::max(blockL, al);
+            blockR = std::max(blockR, ar);
+            peakAcc_ = std::max(peakAcc_, std::max(al, ar));
+            if (++peakAccFrames_ >= kPeakFrames) {
+                {
+                    const std::lock_guard<std::mutex> lock(peakMutex_);
+                    peaks_.push_back(std::min(peakAcc_, 1.0f));
+                }
+                peakAcc_ = 0.0f;
+                peakAccFrames_ = 0;
+            }
+        }
+        wav_.pushSamples(std::span<const float>(out.data(), 2 * n));
+        done += n;
+    }
+    peakL_.store(blockL, std::memory_order_relaxed);
+    peakR_.store(blockR, std::memory_order_relaxed);
+    frames_.fetch_add(frames, std::memory_order_release);
+}
+
+void RecordSession::threadLoop(std::stop_token st) noexcept {
+    const unsigned int ch = capture_->channels();
+    const std::size_t period = static_cast<std::size_t>(capture_->periodFrames());
+    std::vector<float> buf(period * ch);
+    int quiet = 0;   // reads in a row that gave nothing
+    while (!st.stop_requested()) {
+        const std::size_t got = capture_->readFrames(buf, static_cast<snd_pcm_uframes_t>(period));
+        if (got > 0) {
+            quiet = 0;
+            feed(std::span<const float>(buf.data(), got * ch), got, ch);
+            continue;
+        }
+        if (capture_->lastError() == -EPIPE) {   // the device overran: a gap of about one buffer
+            overrunFrames_.fetch_add(period * 2, std::memory_order_relaxed);
+            continue;
+        }
+        if (++quiet > 400) {   // about two seconds of errors: the device is gone
+            failed_.store(true, std::memory_order_release);
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
