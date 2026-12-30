@@ -71,7 +71,7 @@ public:
     [[nodiscard]] static DropTarget dropTargetAt(const TimelineState& state, RectPx bounds, std::size_t trackCount,
                                                  const Mixer* mixer, float x, float y) noexcept;
 
-    // The toolbar in the title row, right of the zoom slider: the SNAP dropdown, FOLLOW, LOOP, AUTO, the zoom readout.
+    // The toolbar in the title row, right of the zoom slider: the SNAP dropdown, FOLLOW, LOOP, the zoom readout.
     // A group that does not fit the width is left out (its rects are empty), right to left.
     static constexpr int kSnapChoices = 5;
     struct TitleBar {
@@ -80,7 +80,6 @@ public:
         RectPx snapList[kSnapChoices]{};  // the list's rows, under the button
         RectPx follow{};
         RectPx loop{};
-        RectPx autoRec{};                 // AUTO: record knobs that no lane drives
         RectPx readout{};
     };
     [[nodiscard]] static TitleBar titleBar(RectPx bounds) noexcept;

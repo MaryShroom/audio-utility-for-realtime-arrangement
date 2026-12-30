@@ -895,6 +895,7 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                             const float ty = r.y + (r.h - lineH) * 0.5f;
                             words.text(fp.name, r.x + 4.0f, ty, r, ink);
                             words.text(fp.text, r.x + r.w - 4.0f - font.measureTextWidth(fp.text), ty, r, ink);
+                            if (fp.driven) paint.fill(RectPx{r.x + r.w - 6.0f, r.y + 1.0f, 5.0f, 5.0f}, body, theme::kLoud);   // a lane drives it
                         }
                     }
                     // (the order is FxType: Delay = 0, Filter = 1)

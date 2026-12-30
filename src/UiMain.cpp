@@ -59,6 +59,14 @@
 
 namespace {
 
+// True when the rig holds a lane with points aimed at `kind` (Gain, Pan or Mute). UI thread; allocates nothing.
+bool laneDrives(const AutomationRig& rig, AutomationTarget::Kind kind) noexcept {
+    for (const AutomationRig::Entry& e : rig.entries()) {
+        if (e.target.kind == kind && !e.lane.empty()) return true;
+    }
+    return false;
+}
+
 void populateSnapshot(
     aura::ui::UiSnapshot& snap,
     const AudioEngine& engine,
@@ -83,6 +91,9 @@ void populateSnapshot(
         dstTrack.muted = srcTrack.isMuted();
         dstTrack.solo = srcTrack.isSolo();
         dstTrack.colour = srcTrack.colour;
+        dstTrack.gainDriven = laneDrives(srcTrack.automation, AutomationTarget::Kind::Gain);
+        dstTrack.panDriven = laneDrives(srcTrack.automation, AutomationTarget::Kind::Pan);
+        dstTrack.muteDriven = laneDrives(srcTrack.automation, AutomationTarget::Kind::Mute);
 
         if (srcTrack.track != nullptr) {
             aura::ui::copyTrackName(dstTrack, srcTrack.track->name().c_str());
@@ -104,6 +115,9 @@ void populateSnapshot(
         dst.muted = src.isMuted();
         dst.solo = false;
         dst.colour = 0;
+        dst.gainDriven = laneDrives(src.automation, AutomationTarget::Kind::Gain);
+        dst.panDriven = laneDrives(src.automation, AutomationTarget::Kind::Pan);
+        dst.muteDriven = laneDrives(src.automation, AutomationTarget::Kind::Mute);
         aura::ui::copyTrackName(dst, mixer.busName(b).c_str());
     }
 }
@@ -1413,6 +1427,8 @@ int main(int argc, char** argv) {
                 transport.stop();
             } else if (aura::ui::pointInRect(transportButtons.metronome, mouse.x, mouse.y)) {
                 metronome.setEnabled(!metronome.isEnabled());
+            } else if (aura::ui::pointInRect(transportButtons.autoRec, mouse.x, mouse.y)) {
+                timelineState.autoRecord = !timelineState.autoRecord;
             } else if (aura::ui::pointInRect(transportButtons.undo, mouse.x, mouse.y)) {
                 timelineState.undoRequested = true;   // done below, with the keyboard's Ctrl+Z
             } else if (aura::ui::pointInRect(transportButtons.redo, mouse.x, mouse.y)) {
@@ -1672,6 +1688,14 @@ int main(int argc, char** argv) {
                         fp.value = e->param(pi);
                         fp.norm = effectParamToNorm(info, fp.value);
                         fp.choice = info.kind == EffectParamInfo::Kind::Choice;
+                        if (const AutomationRig* rig = fxRigNow()) {
+                            for (const AutomationRig::Entry& en : rig->entries()) {
+                                if (en.target.kind == AutomationTarget::Kind::EffectParam && en.target.index == static_cast<int>(i) &&
+                                    en.target.effectType == e->typeKey() && en.target.paramName == info.name && !en.lane.empty()) {
+                                    fp.driven = true;
+                                }
+                            }
+                        }
                         formatEffectParam(info, fp.value, fp.text, sizeof fp.text);
                     }
                 }
@@ -1725,7 +1749,7 @@ int main(int argc, char** argv) {
                         *chain, slot, FxSettingCommand::kBypass, e->isBypassed() ? 1.0f : 0.0f, e->isBypassed() ? 0.0f : 1.0f));
                 }
                 if (is.fxRemoveReady && e != nullptr) {
-                    undoStack.execute(std::make_unique<FxSlotCommand>(*chain, slot, FxSlotCommand::Mode::Remove, nullptr));
+                    undoStack.execute(std::make_unique<FxSlotCommand>(*chain, slot, FxSlotCommand::Mode::Remove, nullptr, fxRigNow()));
                 }
                 if (is.fxMoveReady && e != nullptr && (is.fxMoveDir == -1 || is.fxMoveDir == 1)) {   // swap with the next effect up / down
                     std::size_t other = slot;
@@ -2816,7 +2840,8 @@ int main(int argc, char** argv) {
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
                         trackMenuInOs ? nullptr : &trackMenuState, trackMenuItems, &browserState, &toastState,
                         aura::ui::TransportExtras{undoStack.canUndo(), undoStack.canRedo(),
-                                                  renderJob ? renderJob->fraction() : -1.0f},
+                                                  renderJob ? renderJob->fraction() : -1.0f,
+                                                  timelineState.autoRecord},
                         &inspectorState, &projectDialog);
         window.endFrame();
         if (rollWindow.isOpen()) {

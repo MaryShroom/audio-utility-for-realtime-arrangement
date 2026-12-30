@@ -341,21 +341,46 @@ public:
     enum class Mode { Add, Remove };
 
     // Mode::Add: `effect` goes into `slot` on execute. Mode::Remove: pass null; execute takes it out.
-    FxSlotCommand(FxChain& chain, std::size_t slot, Mode mode, std::unique_ptr<AudioEffect> effect)
-        : chain_(&chain), slot_(slot), mode_(mode), effect_(std::move(effect)) {}
+    // `rig`: the automation lanes of the track or bus the chain belongs to (may be null). Removing an effect takes
+    // the lanes that moved its knobs along (they would only show "(unavailable)"); undo brings them back.
+    FxSlotCommand(FxChain& chain, std::size_t slot, Mode mode, std::unique_ptr<AudioEffect> effect, AutomationRig* rig = nullptr)
+        : chain_(&chain), slot_(slot), mode_(mode), effect_(std::move(effect)), rig_(rig) {}
 
     [[nodiscard]] std::string label() const override { return mode_ == Mode::Add ? "Add Effect" : "Remove Effect"; }
     void execute() override { mode_ == Mode::Add ? putIn() : takeOut(); }
     void undo() override { mode_ == Mode::Add ? takeOut() : putIn(); }
 
 private:
-    void putIn() { if (effect_) chain_->insert(slot_, std::move(effect_)); }
-    void takeOut() { if (!effect_) effect_ = chain_->remove(slot_); }
+    void putIn() {
+        if (!effect_) return;
+        chain_->insert(slot_, std::move(effect_));
+        if (lanesDropped_ && rig_ != nullptr) rig_->publish(lanesBefore_);   // (nothing else can have changed them since: undo is in order)
+        lanesDropped_ = false;
+    }
+    void takeOut() {
+        if (effect_) return;
+        effect_ = chain_->remove(slot_);
+        if (!effect_ || mode_ != Mode::Remove || rig_ == nullptr || rig_->empty()) return;
+        lanesBefore_ = rig_->lanesCopy();
+        std::vector<AutomationLane> kept;
+        for (const AutomationLane& lane : lanesBefore_) {
+            const AutomationTarget t = lane.target();
+            const bool theirs = (t.kind == AutomationTarget::Kind::EffectParam || t.kind == AutomationTarget::Kind::ClapParam) &&
+                                t.index == static_cast<int>(slot_);
+            if (!theirs) kept.push_back(lane);
+        }
+        if (kept.size() == lanesBefore_.size()) return;
+        rig_->publish(std::move(kept));
+        lanesDropped_ = true;
+    }
 
     FxChain* chain_;
     std::size_t slot_;
     Mode mode_;
     std::unique_ptr<AudioEffect> effect_;   // set while the effect is out of the chain
+    AutomationRig* rig_;
+    std::vector<AutomationLane> lanesBefore_;   // all the lanes before the removal
+    bool lanesDropped_{false};
 };
 
 // An effect moved to another place in the chain (the two slots swap).

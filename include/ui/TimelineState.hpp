@@ -50,6 +50,11 @@ namespace aura::ui {
         double autoPatLen{0.0};
         bool autoTension{false};   // the drag bends the segment that starts at autoPoint (instead of moving the point)
         bool autoMoved{false};     // the mouse has left its press spot (a click without a move changes nothing)
+        // The value of the point being dragged, as the knob shows it ("-6.0 dB", "30% L"), drawn beside the mouse.
+        bool autoReadShown{false};
+        char autoReadText[40]{};
+        float autoReadX{0.0f};
+        float autoReadY{0.0f};
         float autoPressX{0.0f};
         float autoPressY{0.0f};
         std::vector<AutomationLane> autoBefore;
@@ -86,7 +91,7 @@ namespace aura::ui {
 
         // Title-row toolbar. snapIndex: 0 = off, 1 = bar, 2 = 1/4, 3 = 1/8, 4 = 1/16 (see snapStepBeats).
         int snapIndex{4};
-        bool autoRecord{false};    // the AUTO button: knobs without a lane are recorded into new lanes (not saved)
+        bool autoRecord{false};    // the AUTO button (in the transport bar): knobs without a lane are recorded into new lanes (not saved)
         bool follow{false};        // scroll along with the playhead while playing
         bool snapOpen{false};      // the SNAP list under its button is showing
         int snapHot{-1};           // the row of that list under the mouse

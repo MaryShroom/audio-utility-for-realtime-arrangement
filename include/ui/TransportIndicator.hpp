@@ -12,6 +12,9 @@ struct TransportButtonRects {
     RectPx pause{};
     RectPx stop{};
     RectPx metronome{};
+    // AUTO: record knobs that no lane drives into new lanes (a red dot). Next to the metronome, so it stays
+    // as long as the transport buttons do.
+    RectPx autoRec{};
 
     // Opens the settings dropdown; sits just left of the view toggles.
     RectPx settings{};
@@ -44,6 +47,7 @@ struct TransportExtras {
     bool canUndo{false};
     bool canRedo{false};
     float renderProgress{-1.0f};   // 0..1 while a render runs, < 0 when none
+    bool autoRecord{false};        // the AUTO button is on
 };
 
 class TransportIndicator {

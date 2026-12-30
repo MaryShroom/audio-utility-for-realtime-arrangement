@@ -128,6 +128,26 @@ std::uint16_t recorderOwnerAt(const Mixer& mixer, std::size_t o) noexcept {
                                 : static_cast<std::uint16_t>(o);
 }
 
+// A lane value as the knob shows it, for the readout beside a dragged point.
+void autoValueText(const AutomationTarget& t, float v, char* out, std::size_t cap) noexcept {
+    using Kind = AutomationTarget::Kind;
+    switch (t.kind) {
+        case Kind::Gain:
+        case Kind::SendLevel:
+            if (v < 0.0001f) std::snprintf(out, cap, "-inf dB");
+            else std::snprintf(out, cap, "%.1f dB", static_cast<double>(20.0f * std::log10(v)));
+            break;
+        case Kind::Pan: {
+            const int pct = static_cast<int>(std::lround(std::fabs(v) * 100.0f));
+            if (pct == 0) std::snprintf(out, cap, "Centre");
+            else std::snprintf(out, cap, "%d%% %s", pct, v < 0.0f ? "L" : "R");
+            break;
+        }
+        case Kind::Mute: std::snprintf(out, cap, v >= 0.5f ? "Muted" : "On"); break;
+        default: std::snprintf(out, cap, "%.2f", static_cast<double>(v)); break;
+    }
+}
+
 float laneHeight(const Mixer* mixer, std::size_t i) noexcept {
     if (mixer != nullptr && i >= mixer->trackCount() && i < ownerCountOf(mixer)) return TimelineWidget::kBusRowH;
     if (mixer == nullptr || i >= mixer->trackCount()) return TimelineWidget::kLaneH;
@@ -951,7 +971,6 @@ void TimelineWidget::update(
             s.follow = !s.follow;
             s.followPaused = false;
         }
-        if (tb.autoRec.w > 0.0f && pointInRect(tb.autoRec, m.x, m.y)) s.autoRecord = !s.autoRecord;
         if (tb.loop.w > 0.0f && pointInRect(tb.loop, m.x, m.y)) {
             if (s.hasLoop) {
                 s.loopOn = !s.loopOn;
@@ -1934,6 +1953,7 @@ void TimelineWidget::update(
         }
     }
     if (s.drag == Drag::AutoPoint) {
+        s.autoReadShown = false;   // (set again below while a point is being moved)
         const std::size_t at = static_cast<std::size_t>(std::max(s.autoTrack, 0));
         const std::size_t al = static_cast<std::size_t>(std::max(s.autoLane, 0));
         const bool ok = m.leftDown && mixer != nullptr && s.autoTrack >= 0 && !ownerGone(*mixer, at) && al < s.autoWork.size() &&
@@ -1978,6 +1998,10 @@ void TimelineWidget::update(
                 const float value = autoValueAtY(plot, info, m.y);
                 lane.movePoint(pn, beat, value);
                 const AutomationPoint now = lane.points()[pn];
+                autoValueText(baseLane.target(), now.value, s.autoReadText, sizeof s.autoReadText);
+                s.autoReadShown = true;
+                s.autoReadX = m.x;
+                s.autoReadY = m.y;
                 if (now.beat != old.beat || now.value != old.value) {
                     if (s.autoPattern != 0) baseLane.setPatternPoints(s.autoPattern, patCurve.points());
                     s.autoChanged = true;
@@ -2348,11 +2372,6 @@ void TimelineWidget::render(
                     paint.outline(tb.follow, bounds, theme::kInk);
                     smallWords.centred("FOLLOW", tb.follow, bounds, state.follow ? theme::kPaper : theme::kInk);
                 }
-                if (tb.autoRec.w > 0.0f) {   // AUTO: a knob that no lane drives is recorded into a new lane when moved while playing
-                    if (state.autoRecord) paint.fill(tb.autoRec, bounds, theme::kLoud);
-                    paint.outline(tb.autoRec, bounds, theme::kInk);
-                    smallWords.centred("AUTO", tb.autoRec, bounds, state.autoRecord ? theme::kPaper : theme::kInk);
-                }
                 if (tb.loop.w > 0.0f) {
                     const bool on = state.hasLoop && state.loopOn;
                     if (on) paint.fill(tb.loop, bounds, theme::kInk);
@@ -2596,6 +2615,18 @@ void TimelineWidget::render(
                     paint.fill(RectPx{h.start + 1.0f, g.hbar.y + 2.0f, h.len - 2.0f, g.hbar.h - 4.0f}, g.hbar,
                                state.drag == Drag::HScroll ? kScrollGrabActive : kScrollGrab);
                 }
+            }
+
+            // The value of the automation point being dragged, beside the mouse.
+            if (state.autoReadShown && state.autoReadText[0] != '\0') {
+                const float tw = font.measureTextWidth(state.autoReadText);
+                const float lineH = font.ascent() - font.descent();
+                RectPx box{state.autoReadX + 14.0f, state.autoReadY - lineH - 10.0f, tw + 10.0f, lineH + 4.0f};
+                if (box.x + box.w > g.lanes.x + g.lanes.w) box.x = state.autoReadX - 14.0f - box.w;   // no room on the right
+                if (box.y < g.lanes.y) box.y = state.autoReadY + 14.0f;                               // none above
+                paint.fill(box, g.lanes, theme::kPaper);
+                paint.outline(box, g.lanes, theme::kInk);
+                words.text(state.autoReadText, box.x + 5.0f, box.y + 2.0f, box, theme::kInk);
             }
 
             // 4. Ruler: bar lines, bar numbers, playhead marker
@@ -2910,7 +2941,7 @@ double TimelineWidget::snapStepBeats(int index, double beatsPerBar) noexcept {
 TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
     TitleBar t;
     if (bounds.w < kHeadW + 8.0f || bounds.h < kLanesTop + 8.0f) return t;
-    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSnapW = 64.0f, kRowH = 20.0f, kGap = 12.0f, kFollowW = 62.0f, kLoopW = 68.0f, kAutoW = 54.0f, kReadoutW = 84.0f;
+    constexpr float kPad = 8.0f, kLabelW = 34.0f, kSnapW = 64.0f, kRowH = 20.0f, kGap = 12.0f, kFollowW = 62.0f, kLoopW = 68.0f, kReadoutW = 84.0f;
     const float y = bounds.y + 3.0f, h = kTitleH - 6.0f;
     const float right = bounds.x + bounds.w - kPad;   // nothing past here
     float x = bounds.x + kHeadW + kPad;
@@ -2929,9 +2960,6 @@ TimelineWidget::TitleBar TimelineWidget::titleBar(RectPx bounds) noexcept {
     if (x + kLoopW > right) return t;
     t.loop = RectPx{x, y, kLoopW, h};
     x += kLoopW + kGap;
-    if (x + kAutoW > right) return t;
-    t.autoRec = RectPx{x, y, kAutoW, h};
-    x += kAutoW + kGap;
     if (x + kReadoutW > right) return t;
     t.readout = RectPx{x, y, kReadoutW, h};
     return t;

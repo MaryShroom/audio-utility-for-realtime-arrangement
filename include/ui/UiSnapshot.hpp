@@ -22,6 +22,10 @@ struct TrackSnapshot {
     bool solo{false};
     std::uint8_t colour{0};   // palette index, see TrackColours.hpp (0 = none)
     bool isBus{false};        // a return bus strip: no solo, drawn with a dark band
+    // An automation lane with points drives this control (the strip marks it with a small red square).
+    bool gainDriven{false};
+    bool panDriven{false};
+    bool muteDriven{false};
     char name[32]{};
 };
 
