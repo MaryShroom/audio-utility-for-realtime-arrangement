@@ -280,10 +280,10 @@ void UiRenderer::render(
     if (buttons.record.w > 0.0f) {
         iconAtlas_.drawInSlot(quadBatch_, IconId::Record, buttons.record, w, h, theme::kLoud);
     }
-    const float buttonsEndX = (buttons.autoRec.w > 0.0f)
-                            ? (buttons.autoRec.x + buttons.autoRec.w)
-                            : (buttons.metronome.w > 0.0f)
+    const float buttonsEndX = (buttons.metronome.w > 0.0f)
                             ? (buttons.metronome.x + buttons.metronome.w)
+                            : (buttons.autoRec.w > 0.0f)
+                            ? (buttons.autoRec.x + buttons.autoRec.w)
                             : (buttons.stop.w > 0.0f
                             ? (buttons.stop.x + buttons.stop.w)
                             : (layout.transport.x + 10.0f + 36.0f + 36.0f + 32.0f));

@@ -101,8 +101,8 @@ TransportButtonRects TransportIndicator::computeButtonRects(
     out.pause = takeSlot(cursorX);
     out.stop = takeSlot(cursorX);
     out.record = takeSlot(cursorX);
+    out.autoRec = takeSlot(cursorX);    // right next to RECORD: both record
     out.metronome = takeSlot(cursorX);
-    out.autoRec = takeSlot(cursorX);
 
     return out;
 }
@@ -167,12 +167,12 @@ void TransportIndicator::render(
     // RECORD: lit while a take runs; UiRenderer draws the red dot (it owns the icon atlas).
     (void)drawButton(buttons.record, extras.recording, theme::kPaper);
 
+    // AUTO: lit while on; a small automation curve, red like the RECORD dot.
+    (void)drawButton(buttons.autoRec, extras.autoRecord, theme::kPaper);
+    drawAutomationIcon(batch, buttons.autoRec, viewportW, viewportH, IconStyle{theme::kLoud});
+
     drawMetronomeIcon(batch, buttons.metronome, viewportW, viewportH, metronomeEnabled,
                       drawButton(buttons.metronome, metronomeEnabled, theme::kPaper));
-
-    // AUTO: lit while on; a small automation curve.
-    drawAutomationIcon(batch, buttons.autoRec, viewportW, viewportH,
-                       drawButton(buttons.autoRec, extras.autoRecord, theme::kPaper));
 
     drawSettingsIcon(batch, buttons.settings, viewportW, viewportH,
                      drawButton(buttons.settings, settingsOpen, theme::kPaper));
