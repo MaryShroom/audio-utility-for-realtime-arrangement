@@ -54,6 +54,7 @@
 #include <vector>
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <span>
@@ -620,7 +621,7 @@ int main(int argc, char** argv) {
     // idle timeout.
     MidiInput midiIn;
     MidiPorts midiPorts;
-    std::array<bool, 128> midiHeld{};            // pitch -> a controller holds this note
+    std::array<std::uint8_t, 128> midiHeld{};    // pitch -> the ALSA client (controller) that holds this note, 0 = none
     std::vector<MidiSource> midiSources;         // what was found at the last scan
     std::vector<std::string> midiPrevChosen = settings.midiControllers;
     std::uint64_t midiScanMs = 0;
@@ -640,10 +641,13 @@ int main(int argc, char** argv) {
             std::cerr << "No MIDI sequencer: controllers cannot be used.\n";
         }
     }
+    // Ends the notes a vanished controller still holds (defined below, once the piano helpers exist).
+    std::function<void(int)> releaseMidiHeldBy;
     // Looks for controllers (fills the settings box's list) and connects the chosen ones that are not connected yet.
     const auto scanMidi = [&]() {
         if (!midiPorts.isOpen()) return;
         midiSources = midiPorts.list();
+        if (releaseMidiHeldBy) releaseMidiHeldBy(0);   // one that was unplugged since the last scan (not set yet at the first scan)
         std::vector<std::string> names;
         for (const MidiSource& s : midiSources) {
             names.push_back(s.name);
@@ -975,7 +979,25 @@ int main(int argc, char** argv) {
         midiTakeCloseAll();
         if (MixerTrack* t = pianoMidiTrack(pianoTrack)) t->midi->liveAllNotesOff();
         pianoPressed.fill(-1);
-        midiHeld.fill(false);
+        midiHeld.fill(0);
+    };
+    // A controller that is gone (unplugged, or switched off) can no longer send its note-offs: its held notes end here.
+    // (`client` = 0: every note held by a controller that is not in `midiSources` any more.)
+    releaseMidiHeldBy = [&](int client) {
+        for (std::size_t p = 0; p < midiHeld.size(); ++p) {
+            if (midiHeld[p] == 0) continue;
+            bool gone = false;
+            if (client != 0) {
+                gone = midiHeld[p] == client;
+            } else {
+                gone = true;
+                for (const MidiSource& s : midiSources) if (s.client == midiHeld[p]) gone = false;
+            }
+            if (!gone) continue;
+            midiHeld[p] = 0;
+            if (MixerTrack* t = pianoMidiTrack(pianoTrack)) t->midi->liveNoteOff(static_cast<std::uint8_t>(p));
+            midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), static_cast<int>(p));
+        }
     };
     const auto finishMidiRecording = [&]() {
         if (!mtake.active) return;
@@ -1317,14 +1339,14 @@ int main(int argc, char** argv) {
                 MixerTrack* t = pianoMidiTrack(pianoTrack);
                 const std::size_t pitch = me.data1 & 0x7Fu;
                 if (me.type == MidiEventType::NoteOn) {
-                    if (t != nullptr && !midiHeld[pitch]) {
-                        midiHeld[pitch] = true;
+                    if (t != nullptr && midiHeld[pitch] == 0) {
+                        midiHeld[pitch] = me.sourceClient != 0 ? me.sourceClient : 255;
                         t->midi->liveNoteOn(static_cast<std::uint8_t>(pitch), me.data2);
                         midiTakeNoteOn(static_cast<std::size_t>(pianoTrack), static_cast<int>(pitch), me.data2);
                     }
                 } else if (me.type == MidiEventType::NoteOff) {
-                    if (midiHeld[pitch]) {
-                        midiHeld[pitch] = false;
+                    if (midiHeld[pitch] != 0) {
+                        midiHeld[pitch] = 0;
                         if (t != nullptr) t->midi->liveNoteOff(static_cast<std::uint8_t>(pitch));
                         midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), static_cast<int>(pitch));
                     }
@@ -1393,7 +1415,10 @@ int main(int argc, char** argv) {
             for (const std::string& old : midiPrevChosen) {
                 if (std::find(settings.midiControllers.begin(), settings.midiControllers.end(), old) != settings.midiControllers.end()) continue;
                 for (const MidiSource& s : midiSources) {
-                    if (s.name == old) (void)midiPorts.disconnect(s);
+                    if (s.name == old) {
+                        (void)midiPorts.disconnect(s);
+                        releaseMidiHeldBy(s.client);
+                    }
                 }
             }
             midiPrevChosen = settings.midiControllers;

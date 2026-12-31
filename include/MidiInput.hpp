@@ -24,6 +24,7 @@ struct MidiEvent {
     std::uint8_t data1{0};        // note pitch (0..127) or CC number (0..127)
     std::uint8_t data2{0};        // velocity (0..127) or CC value (0..127)
     std::size_t sampleOffset{0};  // offset within current audio block
+    std::uint8_t sourceClient{0}; // ALSA client the event came from (which controller), 0 when not known
 };
 
 [[nodiscard]] inline std::optional<MidiEvent> parseMidiBytes(
