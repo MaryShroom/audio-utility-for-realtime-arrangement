@@ -103,7 +103,7 @@ void MidiInput::handleSeqEvent(const snd_seq_event_t* ev) noexcept {
                 .data1 = note,
                 .data2 = vel,
                 .sampleOffset = 0,
-                .sourceClient = static_cast<std::uint8_t>(ev->source.client)
+                .source = static_cast<std::uint16_t>((ev->source.client << 8) | ev->source.port)
             });
             break;
         }
@@ -117,7 +117,7 @@ void MidiInput::handleSeqEvent(const snd_seq_event_t* ev) noexcept {
                 .data1 = note,
                 .data2 = vel,
                 .sampleOffset = 0,
-                .sourceClient = static_cast<std::uint8_t>(ev->source.client)
+                .source = static_cast<std::uint16_t>((ev->source.client << 8) | ev->source.port)
             });
             break;
         }
@@ -131,7 +131,7 @@ void MidiInput::handleSeqEvent(const snd_seq_event_t* ev) noexcept {
                 .data1 = cc,
                 .data2 = val,
                 .sampleOffset = 0,
-                .sourceClient = static_cast<std::uint8_t>(ev->source.client)
+                .source = static_cast<std::uint16_t>((ev->source.client << 8) | ev->source.port)
             });
             break;
         }
