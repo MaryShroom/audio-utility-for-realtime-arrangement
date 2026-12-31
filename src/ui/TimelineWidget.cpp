@@ -2619,12 +2619,12 @@ void TimelineWidget::render(
                     }
                 }
 
-                // The audio take being recorded: a red clip that grows with the playhead, with the wave so far.
-                if (state.recTrack >= 0 && static_cast<std::size_t>(state.recTrack) < tracks && state.recPeakBeats > 0.0) {
-                    const std::size_t rt = static_cast<std::size_t>(state.recTrack);
+                // The take being recorded: a red clip that grows with the playhead, with the wave (audio) or the notes
+                // (MIDI) so far.
+                const auto drawRecBox = [&](std::size_t rt, double startBeat, RectPx& boxOut, bool& foldedOut) {
                     const float laneH = laneHeight(mixer, rt);
                     const float top = originY + laneOffset(mixer, rt);
-                    const float x1 = originX + static_cast<float>(state.recStartBeat * static_cast<double>(beatPx));
+                    const float x1 = originX + static_cast<float>(startBeat * static_cast<double>(beatPx));
                     const float x2 = std::max(x1 + 3.0f, originX + playheadPx);
                     const RectPx box{x1, top + kClipInsetY, x2 - x1, laneH - 2.0f * kClipInsetY};
                     const bool foldedLane = mixer->trackAt(rt).collapsed;
@@ -2636,8 +2636,17 @@ void TimelineWidget::render(
                     if (intersect(RectPx{box.x + 1.0f, box.y, box.w - 2.0f, headerH}, view, textArea)) {
                         smallWords.text("REC", std::floor(std::max(box.x, view.x) + kClipTextPad), std::floor(box.y + 1.0f), textArea, theme::kPaper);
                     }
+                    boxOut = box;
+                    foldedOut = foldedLane;
+                };
+                if (state.recTrack >= 0 && static_cast<std::size_t>(state.recTrack) < tracks && state.recPeakBeats > 0.0) {
+                    RectPx box{};
+                    bool foldedLane = false;
+                    drawRecBox(static_cast<std::size_t>(state.recTrack), state.recStartBeat, box, foldedLane);
+                    const float x1 = box.x;
+                    const float x2 = box.x + box.w;
                     if (!foldedLane) {
-                        const float areaTop = box.y + headerH;
+                        const float areaTop = box.y + kClipHeaderH;
                         const float middle = (areaTop + box.y + box.h) * 0.5f;
                         const float half = (box.y + box.h - areaTop) * 0.5f - 4.0f;
                         constexpr float kColStepPx = 3.0f;
@@ -2654,6 +2663,37 @@ void TimelineWidget::render(
                             for (std::size_t q = idx; q < idx2; ++q) peak = std::max(peak, state.recPeaks[q]);
                             const float h = std::pow(std::min(peak, 1.0f), 0.85f) * std::max(0.0f, half - 1.0f) + 0.5f;
                             fillHairlineV(paint, x, middle - h, 2.0f * h, view, theme::kShade);
+                        }
+                    }
+                }
+                if (state.midiRecTrack >= 0 && static_cast<std::size_t>(state.midiRecTrack) < tracks) {
+                    RectPx box{};
+                    bool foldedLane = false;
+                    drawRecBox(static_cast<std::size_t>(state.midiRecTrack), state.midiRecStartBeat, box, foldedLane);
+                    if (!foldedLane && !state.midiRecNotes.empty()) {
+                        const RectPx area{box.x, box.y + kClipHeaderH, box.w, box.h - kClipHeaderH};
+                        const double nowBeats = static_cast<double>(box.w) / std::max(1.0e-3, static_cast<double>(beatPx));
+                        int lowest = 127;
+                        int highest = 0;
+                        for (const MidiNote& n : state.midiRecNotes) {
+                            lowest = std::min(lowest, static_cast<int>(n.pitch));
+                            highest = std::max(highest, static_cast<int>(n.pitch));
+                        }
+                        int span = highest - lowest + 1;
+                        constexpr int kMinSpan = 12;
+                        if (span < kMinSpan) {
+                            lowest = std::max(0, lowest - (kMinSpan - span) / 2);
+                            span = kMinSpan;
+                        }
+                        const float usableH = std::max(1.0f, area.h - 4.0f);
+                        const float rowH = std::clamp(std::floor(usableH / static_cast<float>(span)), 1.0f, 4.0f);
+                        const float bottom = area.y + area.h - 2.0f;
+                        for (const MidiNote& n : state.midiRecNotes) {
+                            const double end = n.durationBeats < 0.0 ? std::max(nowBeats, n.startBeat) : n.startBeat + n.durationBeats;
+                            const float nx = box.x + static_cast<float>(n.startBeat) * beatPx;
+                            const float nw = std::max(1.0f, static_cast<float>(end - n.startBeat) * beatPx - 1.0f);
+                            const float ny = bottom - static_cast<float>(static_cast<int>(n.pitch) - lowest + 1) * rowH;
+                            paint.fill(RectPx{nx, ny, nw, std::max(1.0f, rowH - (rowH > 2.0f ? 1.0f : 0.0f))}, area, theme::kShade);
                         }
                     }
                 }

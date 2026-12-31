@@ -1099,6 +1099,16 @@ int main(int argc, char** argv) {
             }
         }
 
+        // The MIDI take as a growing clip on its track.
+        if (mtake.active) {
+            timelineState.midiRecTrack = static_cast<int>(mtake.track);
+            timelineState.midiRecStartBeat = mtake.startBeat;
+            timelineState.midiRecNotes = mtake.notes;
+        } else if (timelineState.midiRecTrack >= 0) {
+            timelineState.midiRecTrack = -1;
+            timelineState.midiRecNotes.clear();
+        }
+
         // Knob moves recorded into armed lanes: collect them while playing, put them into the lanes when playback stops.
         autoRecorder.drain(mixer);
         {

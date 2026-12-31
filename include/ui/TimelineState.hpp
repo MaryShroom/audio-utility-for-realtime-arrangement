@@ -99,6 +99,11 @@ namespace aura::ui {
         double recStartBeat{0.0};
         double recPeakBeats{0.0};          // how many beats one value of recPeaks covers
         std::vector<float> recPeaks;       // 0..1, one value per RecordSession::kPeakFrames frames
+        // The MIDI take being recorded: a red clip that grows with the playhead, with the notes so far
+        // (start beats relative to midiRecStartBeat; durationBeats < 0 = the key is still held).
+        int midiRecTrack{-1};
+        double midiRecStartBeat{0.0};
+        std::vector<MidiNote> midiRecNotes;
         bool autoRecord{false};    // the AUTO button (in the transport bar): knobs without a lane are recorded into new lanes (not saved)
         bool follow{false};        // scroll along with the playhead while playing
         bool snapOpen{false};      // the SNAP list under its button is showing
