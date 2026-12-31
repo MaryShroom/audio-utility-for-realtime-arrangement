@@ -8,6 +8,7 @@
 #include "MidiClip.hpp"
 #include "MidiTrack.hpp"
 #include "Metronome.hpp"
+#include "MidiPorts.hpp"
 #include "MonitorRing.hpp"
 #include "UndoStack.hpp"
 #include "AutomationRecorder.hpp"
@@ -612,6 +613,47 @@ int main(int argc, char** argv) {
     int pianoTrack = -1;                // the track the held notes went to
     std::array<int, aura::ui::kPianoKeyCount> pianoPressed{};   // key index -> the note it started, -1 = up
     pianoPressed.fill(-1);
+
+    // MIDI controllers: one ALSA input port ("AURA: MIDI In"); the controllers chosen in the settings box are connected
+    // to it, any number at once. Their notes play the same track as the computer keyboard (armed MIDI track, else the
+    // selected one). A thread reads the port; it wakes the UI (an SDL event) so a note is not left waiting for the
+    // idle timeout.
+    MidiInput midiIn;
+    MidiPorts midiPorts;
+    std::array<bool, 128> midiHeld{};            // pitch -> a controller holds this note
+    std::vector<MidiSource> midiSources;         // what was found at the last scan
+    std::vector<std::string> midiPrevChosen = settings.midiControllers;
+    std::uint64_t midiScanMs = 0;
+    {
+        const std::uint32_t wakeType = SDL_RegisterEvents(1);
+        if (wakeType != static_cast<std::uint32_t>(-1)) {
+            midiIn.setWakeCallback([wakeType]() {
+                SDL_Event e{};
+                e.type = wakeType;
+                SDL_PushEvent(&e);
+            });
+        }
+        if (midiIn.open("AURA", "MIDI In") && midiPorts.open(midiIn.clientId(), midiIn.portId())) {
+            settings.midiAvailable = true;
+        } else {
+            settings.midiAvailable = false;
+            std::cerr << "No MIDI sequencer: controllers cannot be used.\n";
+        }
+    }
+    // Looks for controllers (fills the settings box's list) and connects the chosen ones that are not connected yet.
+    const auto scanMidi = [&]() {
+        if (!midiPorts.isOpen()) return;
+        midiSources = midiPorts.list();
+        std::vector<std::string> names;
+        for (const MidiSource& s : midiSources) {
+            names.push_back(s.name);
+            const bool chosen = std::find(settings.midiControllers.begin(), settings.midiControllers.end(), s.name) !=
+                                settings.midiControllers.end();
+            if (chosen && !midiPorts.isConnected(s)) (void)midiPorts.connect(s);
+        }
+        if (names != settings.midiFound.names) settings.midiFound.names = std::move(names);
+    };
+    scanMidi();
     const auto pianoMidiTrack = [&](int index) -> MixerTrack* {
         if (index < 0 || static_cast<std::size_t>(index) >= mixer.trackCount()) return nullptr;
         MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(index));
@@ -933,6 +975,7 @@ int main(int argc, char** argv) {
         midiTakeCloseAll();
         if (MixerTrack* t = pianoMidiTrack(pianoTrack)) t->midi->liveAllNotesOff();
         pianoPressed.fill(-1);
+        midiHeld.fill(false);
     };
     const auto finishMidiRecording = [&]() {
         if (!mtake.active) return;
@@ -1114,6 +1157,10 @@ int main(int argc, char** argv) {
             }
         }
         const std::uint64_t frameStartMs = SDL_GetTicks64();
+        if (frameStartMs - midiScanMs >= 2000) {   // a controller plugged in or out shows up within a moment
+            midiScanMs = frameStartMs;
+            scanMidi();
+        }
         if (frameStartMs - audioCheckMs >= 1000) {
             audioCheckMs = frameStartMs;
             if (engine.isRunning()) {
@@ -1238,14 +1285,14 @@ int main(int argc, char** argv) {
         window.setPianoKeys(pianoKeysOn);
         {
             if (pianoKeysOn && window.textInputActive()) pianoReleaseAll();   // typing in a text box: no notes
-            if (pianoKeysOn) {
+            {
                 const int sel = timelineState.selTrack;
-                // An armed MIDI track gets the keys, otherwise the selected one.
+                // An armed MIDI track gets the notes (keys and controllers), otherwise the selected one.
                 const int armed = armedMidiTrack();
                 const int want = armed >= 0 ? armed : (pianoMidiTrack(sel) != nullptr ? sel : -1);
                 if (want != pianoTrack) { pianoReleaseAll(); pianoTrack = want; }   // another track: the old one lets go
-                pianoBase = std::clamp(pianoBase + 12 * mouse.pianoOctave, 12, 96);
             }
+            if (pianoKeysOn) pianoBase = std::clamp(pianoBase + 12 * mouse.pianoOctave, 12, 96);
             for (int e = 0; e < mouse.pianoKeyCount; ++e) {
                 const int v = mouse.pianoKeys[e];
                 const std::size_t idx = static_cast<std::size_t>(std::abs(v) - 1);
@@ -1262,6 +1309,27 @@ int main(int argc, char** argv) {
                     if (t != nullptr) t->midi->liveNoteOff(static_cast<std::uint8_t>(pianoPressed[idx]));
                     midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), pianoPressed[idx]);
                     pianoPressed[idx] = -1;
+                }
+            }
+            // Controllers (any number): notes with their own velocity; "all notes off" lets go of everything.
+            MidiEvent me;
+            while (midiIn.popEvent(me)) {
+                MixerTrack* t = pianoMidiTrack(pianoTrack);
+                const std::size_t pitch = me.data1 & 0x7Fu;
+                if (me.type == MidiEventType::NoteOn) {
+                    if (t != nullptr && !midiHeld[pitch]) {
+                        midiHeld[pitch] = true;
+                        t->midi->liveNoteOn(static_cast<std::uint8_t>(pitch), me.data2);
+                        midiTakeNoteOn(static_cast<std::size_t>(pianoTrack), static_cast<int>(pitch), me.data2);
+                    }
+                } else if (me.type == MidiEventType::NoteOff) {
+                    if (midiHeld[pitch]) {
+                        midiHeld[pitch] = false;
+                        if (t != nullptr) t->midi->liveNoteOff(static_cast<std::uint8_t>(pitch));
+                        midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), static_cast<int>(pitch));
+                    }
+                } else if (me.type == MidiEventType::ControlChange && (me.data1 == 123 || me.data1 == 120)) {
+                    pianoReleaseAll();
                 }
             }
         }
@@ -1321,6 +1389,15 @@ int main(int argc, char** argv) {
                                                std::max(1, window.drawableWidth()), settings)) {
             window.setTargetFps(static_cast<std::uint32_t>(settings.maxFps));
             aura::ui::theme::setTheme(static_cast<aura::ui::theme::ThemeId>(settings.theme));
+            // A controller switched off in the box is disconnected; one switched on is connected by the scan.
+            for (const std::string& old : midiPrevChosen) {
+                if (std::find(settings.midiControllers.begin(), settings.midiControllers.end(), old) != settings.midiControllers.end()) continue;
+                for (const MidiSource& s : midiSources) {
+                    if (s.name == old) (void)midiPorts.disconnect(s);
+                }
+            }
+            midiPrevChosen = settings.midiControllers;
+            scanMidi();
             if (!settings.save(settingsPath)) {
                 std::cerr << "Could not save settings to " << settingsPath << '\n';
                 toastState.push("Could not save the settings.", aura::ui::ToastLevel::Warning);

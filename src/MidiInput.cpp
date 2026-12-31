@@ -76,13 +76,16 @@ void MidiInput::pollLoop() {
         const int ready = ::poll(pfds.data(), static_cast<unsigned int>(count), 25);
         if (ready <= 0) continue;
 
+        bool any = false;
         while (running_.load(std::memory_order_acquire)) {
             snd_seq_event_t* ev = nullptr;
             const int err = snd_seq_event_input(seq_, &ev);
             if (err < 0 || ev == nullptr) break; // -EAGAIN when no more events currently queued
 
             handleSeqEvent(ev);
+            any = true;
         }
+        if (any && wake_) wake_();
     }
 }
 

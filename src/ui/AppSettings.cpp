@@ -39,6 +39,11 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
             if (!folder.empty() && out.clapFolders.size() < 32) out.clapFolders.push_back(folder);
             continue;
         }
+        if (key == "midi_controller") {   // text too: one controller per line
+            const std::string name = line.substr(eq + 1);
+            if (!name.empty() && out.midiControllers.size() < 32) out.midiControllers.push_back(name);
+            continue;
+        }
         if (key == "capture_device") {   // text too: an ALSA device name
             const std::string dev = line.substr(eq + 1);
             if (!dev.empty() && dev.size() < 128) out.captureDevice = dev;
@@ -120,6 +125,7 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "capture_device=" << captureDevice << '\n'
         << "theme=" << theme << '\n';
     for (const std::string& folder : clapFolders) out << "clap_path=" << folder << '\n';
+    for (const std::string& name : midiControllers) out << "midi_controller=" << name << '\n';
     for (int i = 0; i < kFloatSlots; ++i) {
         const std::string base = std::string("float_") + kFloatNames[i];
         const FloatPlace& f = floats[i];

@@ -36,9 +36,13 @@ public:
         RectPx recordButton{}; // "Record input: both / left / right"
         RectPx monitorButton{}; // "Monitor input: off / on"
         RectPx countInButton{}; // "Count-in: off / 1 bar / 2 bars"
+        RectPx midiLabel{};     // "MIDI controllers" (and the line "none found" under it)
+        static constexpr std::size_t kMaxMidiRows = 6;
+        std::array<RectPx, kMaxMidiRows> midi{};   // one toggle per controller found
+        std::size_t midiRows{0};
         RectPx note{};
     };
-    [[nodiscard]] static Geometry computeGeometry(RectPx button, int viewportW) noexcept;
+    [[nodiscard]] static Geometry computeGeometry(RectPx button, int viewportW, std::size_t midiFound = 0) noexcept;
 
     // Opens/closes the box and applies clicks. Returns true when a setting changed.
     static bool update(SettingsDropdownState& state, const MouseInputState& mouse,

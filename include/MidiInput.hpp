@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -120,6 +121,12 @@ public:
     void close() noexcept;
 
     [[nodiscard]] bool isOpen() const noexcept { return running_.load(std::memory_order_acquire); }
+    // Our sequencer client and port: what a controller is connected to (see MidiPorts).
+    [[nodiscard]] int clientId() const noexcept { return seq_ != nullptr ? snd_seq_client_id(seq_) : -1; }
+    [[nodiscard]] int portId() const noexcept { return portId_; }
+    // Called from the reading thread after a batch of events was queued (not from the audio thread): the UI uses it to
+    // wake up at once instead of at its next idle timeout. Set before open(); it must be quick and thread-safe.
+    void setWakeCallback(std::function<void()> wake) { wake_ = std::move(wake); }
     [[nodiscard]] bool popEvent(MidiEvent& out) noexcept { return queue_.pop(out); }
 
 private:
@@ -131,4 +138,5 @@ private:
     std::atomic<bool> running_{false};
     std::thread pollThread_;
     MidiEventQueue<256> queue_;
+    std::function<void()> wake_;
 };

@@ -31,6 +31,15 @@ struct AppSettings {
     bool monitorInput{false};     // hear the input while recording (use headphones: a microphone and speakers howl)
     int countInBars{0};           // Record from a stopped transport: bars of clicks first (0 = none, 1, 2)
     std::string captureDevice{"default"};   // ALSA input device for recording (capture_device= line)
+    // MIDI controllers to connect (midi_controller= lines): "<client name>: <port name>", as MidiSource::name.
+    std::vector<std::string> midiControllers;
+    // The controllers found right now (filled by the app every moment, shown in the settings box). Not saved, and
+    // ignored when two settings are compared.
+    struct Found {
+        std::vector<std::string> names;
+        bool operator==(const Found&) const { return true; }
+    } midiFound;
+    bool midiAvailable{true};     // not saved: false when the system has no MIDI sequencer
     int recordOffsetMs{-1};       // how much earlier a take is placed to cancel the sound's round trip; -1 = estimate from the buffers
 
     // Floating panels: whether each one is out of its dock, and where it sits (pixels, w == 0: not

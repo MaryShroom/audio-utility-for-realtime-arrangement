@@ -6,7 +6,7 @@
 
 namespace aura::ui {
 
-SettingsDropdown::Geometry SettingsDropdown::computeGeometry(RectPx button, int viewportW) noexcept {
+SettingsDropdown::Geometry SettingsDropdown::computeGeometry(RectPx button, int viewportW, std::size_t midiFound) noexcept {
     constexpr float kW = 232.0f;
     constexpr float kPadX = 10.0f;
     constexpr float kLabelH = 20.0f;
@@ -53,7 +53,16 @@ SettingsDropdown::Geometry SettingsDropdown::computeGeometry(RectPx button, int 
     g.monitorButton = RectPx{innerX, y, innerW, kBtnH};
     y += kBtnH + kBtnGap;
     g.countInButton = RectPx{innerX, y, innerW, kBtnH};
-    y += kBtnH + 6.0f;
+    y += kBtnH + 8.0f;
+    g.midiLabel = RectPx{innerX, y, innerW, kLabelH};
+    y += kLabelH;
+    g.midiRows = std::min(midiFound, Geometry::kMaxMidiRows);
+    for (std::size_t i = 0; i < g.midiRows; ++i) {
+        g.midi[i] = RectPx{innerX, y, innerW, kBtnH};
+        y += kBtnH + kBtnGap;
+    }
+    if (g.midiRows == 0) y += kLabelH;   // (the "none found" line)
+    y += 6.0f;
     g.note = RectPx{innerX, y, innerW, 14.0f};
     y += 14.0f + 6.0f;
 
@@ -81,7 +90,7 @@ bool SettingsDropdown::update(SettingsDropdownState& state, const MouseInputStat
     }
     if (!state.open) return false;
 
-    const Geometry g = computeGeometry(button, viewportW);
+    const Geometry g = computeGeometry(button, viewportW, settings.midiFound.names.size());
     if (!pointInRect(g.panel, mouse.x, mouse.y)) {
         state.open = false;
         return false;
@@ -126,6 +135,14 @@ bool SettingsDropdown::update(SettingsDropdownState& state, const MouseInputStat
         settings.countInBars = (settings.countInBars + 1) % 3;
         changed = true;
     }
+    for (std::size_t i = 0; i < g.midiRows; ++i) {   // a controller: on = connected (and again after a restart)
+        if (!pointInRect(g.midi[i], mouse.x, mouse.y)) continue;
+        const std::string& name = settings.midiFound.names[i];
+        const auto it = std::find(settings.midiControllers.begin(), settings.midiControllers.end(), name);
+        if (it != settings.midiControllers.end()) settings.midiControllers.erase(it);
+        else if (settings.midiControllers.size() < 32) settings.midiControllers.push_back(name);
+        changed = true;
+    }
     return changed;
 }
 
@@ -133,7 +150,7 @@ void SettingsDropdown::render(QuadBatch& batch, const AppSettings& settings, con
                               const FontAtlas& font, const FontAtlas& smallFont,
                               std::vector<GlyphQuadPx>& scratch,
                               RectPx button, int viewportW, int viewportH) noexcept {
-    const Geometry g = computeGeometry(button, viewportW);
+    const Geometry g = computeGeometry(button, viewportW, settings.midiFound.names.size());
     if (g.panel.w <= 0.0f) return;
 
     const paintkit::Painter paint{batch, viewportW, viewportH};
@@ -215,6 +232,24 @@ void SettingsDropdown::render(QuadBatch& batch, const AppSettings& settings, con
         paint.outline(g.countInButton, screen, theme::kInk);
         const char* names[3] = {"Count-in: off", "Count-in: 1 bar", "Count-in: 2 bars"};
         text.centred(names[std::clamp(settings.countInBars, 0, 2)], g.countInButton, screen, theme::kInk);
+    }
+
+    text.text("MIDI controllers", g.midiLabel.x, g.midiLabel.y, screen, theme::kInk);
+    if (g.midiRows == 0) {
+        small.text(settings.midiAvailable ? "None found. Plug one in: it shows up here." : "No MIDI sequencer on this system.",
+                   g.midiLabel.x, g.midiLabel.y + 22.0f, screen, theme::kShade);
+    }
+    for (std::size_t i = 0; i < g.midiRows; ++i) {
+        const std::string& name = settings.midiFound.names[i];
+        const bool on = std::find(settings.midiControllers.begin(), settings.midiControllers.end(), name) != settings.midiControllers.end();
+        ColorRgb fill = on ? theme::kInk : theme::kPaper;
+        if (!on && pointInRect(g.midi[i], mouse.x, mouse.y)) fill = theme::kGrid;
+        paint.fill(g.midi[i], screen, fill);
+        paint.outline(g.midi[i], screen, theme::kInk);
+        // (cut a long name to fit: about 7 pixels a letter)
+        const std::size_t maxChars = static_cast<std::size_t>(std::max(8.0f, g.midi[i].w / 7.5f));
+        std::string shown = name.size() > maxChars ? name.substr(0, maxChars - 3) + "..." : name;
+        text.centred(shown.c_str(), g.midi[i], screen, on ? theme::kPaper : theme::kInk);
     }
 
     small.text("VSync caps FPS at the screen refresh rate.", g.note.x, g.note.y, screen, theme::kShade);
