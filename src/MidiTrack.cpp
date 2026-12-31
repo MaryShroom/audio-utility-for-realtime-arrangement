@@ -168,16 +168,11 @@ void MidiTrack::renderLive(std::size_t numFrames, bool audible, std::span<float>
     const std::size_t n = std::min(numFrames, outMono.size());
     std::fill_n(outMono.begin(), n, 0.0f);
     applySynthWanted();
-    if (!audible) {
-        if (lastAudible_) synth_.reset();
-        lastAudible_ = false;
-        applyLive(false);
-        sounding_.store(false, std::memory_order_relaxed);
-        return;
-    }
-    lastAudible_ = true;
+    // A muted track keeps playing its live notes, only silently: unmuting while a key is held brings the note back.
+    lastAudible_ = audible;
     applyLive(true);
     synth_.renderBlock(outMono.first(n), n);
+    if (!audible) std::fill_n(outMono.begin(), n, 0.0f);
     sounding_.store(synth_.anyActive(), std::memory_order_relaxed);
 }
 

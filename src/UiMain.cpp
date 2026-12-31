@@ -548,10 +548,7 @@ int main(int argc, char** argv) {
         MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(index));
         return (!t.isRemoved() && t.isMidi()) ? &t : nullptr;
     };
-    const auto pianoReleaseAll = [&]() {
-        if (MixerTrack* t = pianoMidiTrack(pianoTrack)) t->midi->liveAllNotesOff();
-        pianoPressed.fill(-1);
-    };
+
 
     // The inspector (right panel): the selected track and clip.
     aura::ui::InspectorState inspectorState;
@@ -807,13 +804,111 @@ int main(int argc, char** argv) {
         }
         return -1;
     };
-    const auto startRecording = [&]() {
-        if (take.active || renderJob != nullptr) return;
-        const int ti = armedAudioTrack();
-        if (ti < 0) {
-            toastState.push("Arm an audio track first: click the dot in its header.", aura::ui::ToastLevel::Warning);
+    // ---- MIDI recording: notes played on the armed MIDI track (computer keyboard) while Record runs ----
+    struct MidiTake {
+        bool active{false};
+        std::size_t track{0};
+        std::uint64_t generation{0};
+        double startBeat{0.0};          // timeline beat where the take began = where its clip starts
+        std::size_t startFrame{0};
+        std::size_t lastPos{0};
+        std::vector<MidiNote> notes;    // start beats relative to the clip start
+        std::array<int, 128> open{};    // pitch -> index in `notes` of the note still held, -1 = none
+    } mtake;
+    mtake.open.fill(-1);
+    const auto armedMidiTrack = [&]() -> int {
+        for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
+            const MixerTrack& t = mixer.trackAt(i);
+            if (t.recArm && !t.isRemoved() && t.isMidi()) return static_cast<int>(i);
+        }
+        return -1;
+    };
+    // Where the playhead is, in beats, for a note the player hears now: the song is heard about one output buffer
+    // late, so the player is that much behind the playhead.
+    const auto midiTakeBeatNow = [&]() {
+        const double sr = static_cast<double>(engine.sampleRate());
+        const std::size_t pos = transport.positionFrames();
+        const std::size_t lat = static_cast<std::size_t>(engine.bufferFrames());
+        return transport.framesToBeats(pos > lat ? pos - lat : 0, sr);
+    };
+    const auto midiTakeNoteOn = [&](std::size_t track, int pitch, int velocity) {
+        if (!mtake.active || track != mtake.track || pitch < 0 || pitch > 127) return;
+        if (mtake.open[static_cast<std::size_t>(pitch)] >= 0) return;
+        MidiNote n;
+        n.pitch = static_cast<std::uint8_t>(pitch);
+        n.velocity = static_cast<std::uint8_t>(std::clamp(velocity, 1, 127));
+        n.startBeat = std::max(0.0, midiTakeBeatNow() - mtake.startBeat);
+        n.durationBeats = -1.0;   // still held
+        mtake.open[static_cast<std::size_t>(pitch)] = static_cast<int>(mtake.notes.size());
+        mtake.notes.push_back(n);
+    };
+    const auto midiTakeNoteOff = [&](std::size_t track, int pitch) {
+        if (!mtake.active || track != mtake.track || pitch < 0 || pitch > 127) return;
+        int& slot = mtake.open[static_cast<std::size_t>(pitch)];
+        if (slot < 0) return;
+        MidiNote& n = mtake.notes[static_cast<std::size_t>(slot)];
+        n.durationBeats = std::max(0.03125, std::max(0.0, midiTakeBeatNow() - mtake.startBeat) - n.startBeat);
+        slot = -1;
+    };
+    const auto midiTakeCloseAll = [&]() {
+        for (int p = 0; p < 128; ++p) midiTakeNoteOff(mtake.track, p);
+    };
+    // Every held piano key lets go (another track, piano off, typing): the notes end here, also in a MIDI take.
+    const auto pianoReleaseAll = [&]() {
+        midiTakeCloseAll();
+        if (MixerTrack* t = pianoMidiTrack(pianoTrack)) t->midi->liveAllNotesOff();
+        pianoPressed.fill(-1);
+    };
+    const auto finishMidiRecording = [&]() {
+        if (!mtake.active) return;
+        midiTakeCloseAll();
+        mtake.active = false;
+        std::vector<MidiNote> notes = std::move(mtake.notes);
+        mtake.notes.clear();
+        mtake.open.fill(-1);
+        if (notes.empty()) {
+            toastState.push("No notes were played.", aura::ui::ToastLevel::Warning);
             return;
         }
+        if (mtake.generation != projectGeneration || mtake.track >= mixer.trackCount() ||
+            !mixer.trackAt(mtake.track).isMidi() || mixer.trackAt(mtake.track).isRemoved()) {
+            toastState.push("The tracks changed during the take: the notes were thrown away.", aura::ui::ToastLevel::Warning);
+            return;
+        }
+        double end = 0.0;
+        for (const MidiNote& n : notes) end = std::max(end, n.startBeat + n.durationBeats);
+        const double stopBeat = std::max(0.0, midiTakeBeatNow() - mtake.startBeat);
+        const double wantLen = std::max(1.0, std::ceil(std::max(end, stopBeat) - 1e-9));
+        const std::uint32_t pid = patternStore.add(mixer.trackAt(mtake.track).track->name() + " take " + std::to_string(patternStore.count() + 1));
+        if (pid == kNoPattern) {
+            toastState.push("No room for more patterns: the notes were thrown away.", aura::ui::ToastLevel::Error);
+            return;
+        }
+        patternStore.pattern(pid).notesMutable() = std::move(notes);
+        patternStore.publish(pid);
+        browserState.sinceCards = 1000.0f;
+        MidiTrack& mt = *mixer.trackAt(mtake.track).midi;
+        const std::vector<MidiClipInstance> before = mt.instances();
+        double room = std::numeric_limits<double>::max();   // up to the next clip
+        bool inside = false;
+        for (const MidiClipInstance& c : before) {
+            if (mtake.startBeat >= c.startBeat && mtake.startBeat < c.endBeat()) inside = true;
+            else if (c.startBeat > mtake.startBeat) room = std::min(room, c.startBeat - mtake.startBeat);
+        }
+        if (inside || room < 0.25) {
+            toastState.push("A clip is in the way: the notes are saved as " + patternStore.name(pid) + " in the CLIPS list. Drag it onto a track.",
+                            aura::ui::ToastLevel::Warning, 6.0f);
+            return;
+        }
+        std::vector<MidiClipInstance> after = before;
+        after.push_back(MidiClipInstance{pid, mtake.startBeat, std::min(wantLen, room), 0.0});
+        undoStack.execute(std::make_unique<SetMidiInstancesCommand>(mt, before, std::move(after), "Record MIDI"));
+        timelineState.selTrack = static_cast<int>(mtake.track);
+        timelineState.selClip = static_cast<int>(before.size());
+        toastState.push("Recorded " + patternStore.name(pid));
+    };
+
+    const auto startAudioTake = [&](int ti) -> bool {
         namespace fs = std::filesystem;
         const std::string dirText = projectDir();
         const fs::path dir = dirText.empty() ? fs::path(".") : fs::path(dirText);
@@ -830,7 +925,7 @@ int main(int argc, char** argv) {
         std::string err;
         if (!recSession.start(target.string(), cfg, err)) {
             toastState.push(err, aura::ui::ToastLevel::Error);
-            return;
+            return false;
         }
         const double sr = static_cast<double>(engine.sampleRate());
         take = ActiveTake{};
@@ -852,6 +947,30 @@ int main(int argc, char** argv) {
         timelineState.recStartBeat = transport.framesToBeats(take.startFrame, sr);
         timelineState.recPeakBeats = transport.framesToBeats(RecordSession::kPeakFrames, sr);
         timelineState.recPeaks.clear();
+        return true;
+    };
+    // The Record button: an audio take on the armed audio track and / or a MIDI take on the armed MIDI track.
+    const auto startRecording = [&]() {
+        if (take.active || mtake.active || renderJob != nullptr) return;
+        const int ai = armedAudioTrack();
+        const int mi = armedMidiTrack();
+        if (ai < 0 && mi < 0) {
+            toastState.push("Arm a track first: click the red dot in its header.", aura::ui::ToastLevel::Warning);
+            return;
+        }
+        if (ai >= 0 && !startAudioTake(ai)) return;
+        if (mi >= 0) {
+            mtake = MidiTake{};
+            mtake.open.fill(-1);
+            mtake.active = true;
+            mtake.track = static_cast<std::size_t>(mi);
+            mtake.generation = projectGeneration;
+            mtake.startFrame = transport.positionFrames();
+            mtake.lastPos = mtake.startFrame;
+            mtake.startBeat = transport.framesToBeats(mtake.startFrame, static_cast<double>(engine.sampleRate()));
+            pianoKeysOn = true;   // the keys are how the notes get in
+            if (!transport.isPlaying()) transport.play();
+        }
     };
     const auto finishRecording = [&]() {
         if (!take.active) return;
@@ -935,14 +1054,16 @@ int main(int argc, char** argv) {
             timelineState.armRequest = -1;
             if (ai < mixer.trackCount() && !mixer.trackAt(ai).isRemoved()) {
                 MixerTrack& t = mixer.trackAt(ai);
-                if (take.active) {
+                if (take.active || mtake.active) {
                     toastState.push("Stop recording first.", aura::ui::ToastLevel::Warning);
-                } else if (t.isMidi()) {
-                    toastState.push("This is a MIDI track: only audio tracks record from the input.", aura::ui::ToastLevel::Warning);
                 } else {
+                    // One audio track and one MIDI track can be armed at the same time.
                     const bool on = !t.recArm;
-                    for (std::size_t k = 0; k < mixer.trackCount(); ++k) mixer.trackAt(k).recArm = false;
+                    for (std::size_t k = 0; k < mixer.trackCount(); ++k) {
+                        if (mixer.trackAt(k).isMidi() == t.isMidi()) mixer.trackAt(k).recArm = false;
+                    }
                     t.recArm = on;
+                    if (on && t.isMidi()) pianoKeysOn = true;   // (the keys play the armed MIDI track)
                 }
             }
         }
@@ -965,6 +1086,19 @@ int main(int argc, char** argv) {
             }
         }
 
+        // A MIDI take ends with the playback, like an audio take.
+        if (mtake.active) {
+            const std::size_t pos = transport.positionFrames();
+            if (mtake.generation != projectGeneration || renderJob != nullptr || !transport.isPlaying()) {
+                finishMidiRecording();
+            } else if (pos + 2048 < mtake.lastPos) {
+                toastState.push("Recording stopped: the playhead jumped back (loop or seek).", aura::ui::ToastLevel::Info);
+                finishMidiRecording();
+            } else {
+                mtake.lastPos = pos;
+            }
+        }
+
         // Knob moves recorded into armed lanes: collect them while playing, put them into the lanes when playback stops.
         autoRecorder.drain(mixer);
         {
@@ -983,7 +1117,9 @@ int main(int argc, char** argv) {
             if (pianoKeysOn && window.textInputActive()) pianoReleaseAll();   // typing in a text box: no notes
             if (pianoKeysOn) {
                 const int sel = timelineState.selTrack;
-                const int want = pianoMidiTrack(sel) != nullptr ? sel : -1;
+                // An armed MIDI track gets the keys, otherwise the selected one.
+                const int armed = armedMidiTrack();
+                const int want = armed >= 0 ? armed : (pianoMidiTrack(sel) != nullptr ? sel : -1);
                 if (want != pianoTrack) { pianoReleaseAll(); pianoTrack = want; }   // another track: the old one lets go
                 pianoBase = std::clamp(pianoBase + 12 * mouse.pianoOctave, 12, 96);
             }
@@ -997,9 +1133,11 @@ int main(int argc, char** argv) {
                     if (pianoKeysOn && t != nullptr && pianoPressed[idx] < 0 && note <= 127) {
                         pianoPressed[idx] = note;
                         t->midi->liveNoteOn(static_cast<std::uint8_t>(note), 100);
+                        midiTakeNoteOn(static_cast<std::size_t>(pianoTrack), note, 100);
                     }
                 } else if (pianoPressed[idx] >= 0) {
                     if (t != nullptr) t->midi->liveNoteOff(static_cast<std::uint8_t>(pianoPressed[idx]));
+                    midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), pianoPressed[idx]);
                     pianoPressed[idx] = -1;
                 }
             }
@@ -1632,7 +1770,7 @@ int main(int argc, char** argv) {
             } else if (aura::ui::pointInRect(transportButtons.stop, mouse.x, mouse.y)) {
                 transport.stop();
             } else if (aura::ui::pointInRect(transportButtons.record, mouse.x, mouse.y)) {
-                if (take.active) { transport.stop(); finishRecording(); }
+                if (take.active || mtake.active) { transport.stop(); finishRecording(); finishMidiRecording(); }
                 else startRecording();
             } else if (aura::ui::pointInRect(transportButtons.metronome, mouse.x, mouse.y)) {
                 metronome.setEnabled(!metronome.isEnabled());
@@ -3131,7 +3269,7 @@ int main(int argc, char** argv) {
 
         aura::ui::TransportExtras transportExtras{undoStack.canUndo(), undoStack.canRedo(),
                                                   renderJob ? renderJob->fraction() : -1.0f,
-                                                  timelineState.autoRecord, take.active, pianoKeysOn};
+                                                  timelineState.autoRecord, take.active || mtake.active, pianoKeysOn};
         {   // the lowest key's note name, for the piano button
             static constexpr const char* kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
             const std::string label = std::string(kNames[pianoBase % 12]) + std::to_string(pianoBase / 12 - 1);
