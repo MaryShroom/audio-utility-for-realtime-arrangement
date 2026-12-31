@@ -99,6 +99,7 @@ namespace aura::ui {
         double recStartBeat{0.0};
         double recPeakBeats{0.0};          // how many beats one value of recPeaks covers
         std::vector<float> recPeaks;       // 0..1, one value per RecordSession::kPeakFrames frames
+        std::size_t recPeakSkip{0};        // values at the start of recPeaks that were heard before the song started (count-in)
         // The MIDI take being recorded: a red clip that grows with the playhead, with the notes so far
         // (start beats relative to midiRecStartBeat; durationBeats < 0 = the key is still held).
         int midiRecTrack{-1};

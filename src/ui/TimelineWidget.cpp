@@ -2655,10 +2655,10 @@ void TimelineWidget::render(
                         const float lastX = std::min(x2 - 2.0f, view.x + view.w);
                         int k = static_cast<int>(std::max(0.0f, std::floor((view.x - firstX) / kColStepPx)));
                         for (float x = firstX + kColStepPx * static_cast<float>(k); x < lastX; x += kColStepPx) {
-                            const std::size_t idx = static_cast<std::size_t>(std::max(0.0f, (x - x1) / std::max(pxPerPeak, 1.0e-3f)));
+                            const std::size_t idx = state.recPeakSkip + static_cast<std::size_t>(std::max(0.0f, (x - x1) / std::max(pxPerPeak, 1.0e-3f)));
                             if (idx >= state.recPeaks.size()) break;
                             // (a column is wider than one value when zoomed out: take the loudest of the values under it)
-                            const std::size_t idx2 = std::min(state.recPeaks.size(), static_cast<std::size_t>((x + kColStepPx - x1) / std::max(pxPerPeak, 1.0e-3f)) + 1);
+                            const std::size_t idx2 = std::min(state.recPeaks.size(), state.recPeakSkip + static_cast<std::size_t>((x + kColStepPx - x1) / std::max(pxPerPeak, 1.0e-3f)) + 1);
                             float peak = 0.0f;
                             for (std::size_t q = idx; q < idx2; ++q) peak = std::max(peak, state.recPeaks[q]);
                             const float h = std::pow(std::min(peak, 1.0f), 0.85f) * std::max(0.0f, half - 1.0f) + 0.5f;

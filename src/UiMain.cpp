@@ -1028,6 +1028,8 @@ int main(int argc, char** argv) {
         timelineState.recStartBeat = transport.framesToBeats(take.startFrame, sr);
         timelineState.recPeakBeats = transport.framesToBeats(RecordSession::kPeakFrames, sr);
         timelineState.recPeaks.clear();
+        if (!countIn) timelineState.recPeakSkip = take.skipFrames / RecordSession::kPeakFrames;
+        else timelineState.recPeakSkip = 0;
         return true;
     };
     // The Record button: an audio take on the armed audio track and / or a MIDI take on the armed MIDI track.
@@ -1170,6 +1172,7 @@ int main(int argc, char** argv) {
         if (take.active && take.waitingPlay && !countingIn) {
             take.skipFrames = static_cast<std::size_t>(rtAudioCtx.captureFramesAtPlay.load(std::memory_order_relaxed)) + take.roundTrip;
             take.waitingPlay = false;
+            timelineState.recPeakSkip = take.skipFrames / RecordSession::kPeakFrames;   // (the count-in is not part of the clip)
         }
         // An audio take: the waveform so far for the timeline, and when to end it.
         if (take.active) {
