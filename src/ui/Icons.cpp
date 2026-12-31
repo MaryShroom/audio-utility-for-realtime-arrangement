@@ -199,6 +199,28 @@ namespace aura::ui {
         }
     }
 
+    void drawPianoIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH, IconStyle style) noexcept {
+        if (!isValidSlot(slot, viewportW, viewportH)) return;
+
+        const float w = 2.0f * std::round(std::clamp(slot.w * 0.30f, 6.0f, 11.0f)) + 1.0f;   // odd: a divider in the middle of each key
+        const float h = std::round(std::clamp(slot.h * 0.42f, 9.0f, 14.0f));
+        const float x0 = std::round(slot.x + (slot.w - w) * 0.5f);
+        const float y0 = std::round(slot.y + (slot.h - h) * 0.5f);
+        const auto rect = [&](float x, float y, float rw, float rh) {
+            addRectPx(batch, RectPx{x, y, rw, rh}, viewportW, viewportH, style.r, style.g, style.b);
+        };
+        rect(x0, y0, w, 1.0f);                 // outline
+        rect(x0, y0 + h - 1.0f, w, 1.0f);
+        rect(x0, y0, 1.0f, h);
+        rect(x0 + w - 1.0f, y0, 1.0f, h);
+        const float third = (w - 1.0f) / 3.0f;
+        for (int i = 1; i <= 2; ++i) {         // white-key dividers, with a black key on top
+            const float dx = std::round(x0 + third * static_cast<float>(i));
+            rect(dx, y0 + h * 0.55f, 1.0f, h * 0.45f);
+            rect(dx - 1.0f, y0, 3.0f, std::round(h * 0.55f));
+        }
+    }
+
     void drawMetronomeIcon(
         QuadBatch& batch, RectPx slot, int viewportW, int viewportH, bool swing, IconStyle style
     ) noexcept {

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <array>
 #include <utility>
+#include <cstdint>
 
 namespace aura::ui {
 
@@ -841,6 +842,12 @@ struct MouseInputState {
     bool zoomInPressed{false};           // Ctrl+= / Ctrl+Plus: timeline zoom in (repeats while held)
     bool zoomOutPressed{false};          // Ctrl+-: timeline zoom out (repeats while held)
     bool zoomResetPressed{false};        // Ctrl+0: timeline zoom back to the default
+
+    // The computer keyboard as a piano (UiWindow::setPianoKeys): the keys that went down (+index+1) or up (-index-1)
+    // this frame, in order, and the octave change asked for with the Left / Right arrow.
+    std::int8_t pianoKeys[16]{};
+    int pianoKeyCount{0};
+    int pianoOctave{0};
 
     // Typing, for text boxes. Only filled while text input is on (UiWindow::setTextInput).
     char text[32]{};               // characters typed this frame, UTF-8, NUL-terminated

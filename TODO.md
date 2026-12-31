@@ -158,7 +158,7 @@
   - [x] Render each track's synth into that track's buffer inside `Mixer`, so fader, pan, mute, solo and meter work on MIDI tracks
   - [ ] Per-track effect slots: built-in effects done (see the FX chain item); CLAP instruments / effects on a track still to do
   - [x] Separate voices per track: no voice stealing, and a NoteOff on one track can't cut a note on another
-  - [ ] Per-track synth settings (waveform, ADSR) stored with the track and in the project file (built, not yet tried: TRACK tab of a MIDI track, undo, save/open, duplicate)
+  - [x] Per-track synth settings (waveform, ADSR) stored with the track and in the project file; TRACK tab of a MIDI track, undo, save/open and duplicate tried and working
   - [x] Release a track's own notes on stop or mute without touching other tracks
 - [ ] **Pattern store limits**
   - [x] Replace the per-pattern 3 x 4096-note reserve in `MidiPatternBridge` (384 KB each) with snapshots sized to the pattern's real note count, built on the UI thread and swapped in the way `MidiTrack` swaps its clip list
@@ -306,6 +306,8 @@
   - [ ] The pattern store only grows: opening several projects in one run fills the 256 slots (free unused patterns)
   - [ ] Not saved yet: automation lanes, CLAP plugin settings (the chain's plugin path and id are saved), zoom / scroll, playhead
 - [ ] **Recording**
+  - [ ] Computer keyboard as a MIDI keyboard (built, not yet tried): piano button after the metronome; Z and Q rows = white keys, S/D/G/H/J and number row = black keys, two octaves and a few more; Left / Right arrow shifts the octave; plays the selected MIDI track live, also while stopped; S and U shortcuts are off while it is on
+  - [ ] Not done for it: velocity (fixed 100), sustain / pitch bend, a MIDI input device (ALSA sequencer), recording the played notes into a clip
   - [ ] Audio recording, first version (built, not yet tried by hand; the file writing and the channel choice were tested with a test program, the timeline click with simulated mouse frames, the sound card part was not tried at all): `RecordSession` (ALSA capture on its own thread, `WavRecorder` writes the WAV), the red dot in an audio track's header arms it (one track at a time), a Record button after Stop, a "REC" clip that grows on the track, the take is added as a clip at stop (one undo step), a settings button for both / left / right input, `capture_device=` and `record_offset_ms=` in `settings.conf`. Not done: input level meter, monitoring while recording, count-in, punch in / out or recording inside the loop (a jump back ends the take), a device picker in the app, a per-track input in the inspector, measuring the latency (the offset is an estimate), recording on several tracks at once, MIDI recording from the record button (the MIDI input exists but is not tied to it), a take is stopped when a track is removed or another project is opened (the file stays on disk), a take that is longer than the disk can write fast enough drops frames (reported)
 - [ ] **Export**
   - [x] Render... button in the transport bar: bounces the project to `<name> render.wav` next to the project (never over a file), a slice per frame on the UI thread with a percentage on the button; the engine is stopped meanwhile and restarts after; click again to cancel (no half file left). Checked in the app (spectrum looks right, engine restarts, cancel leaves no file)

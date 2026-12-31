@@ -280,7 +280,13 @@ void UiRenderer::render(
     if (buttons.record.w > 0.0f) {
         iconAtlas_.drawInSlot(quadBatch_, IconId::Record, buttons.record, w, h, theme::kLoud);
     }
-    const float buttonsEndX = (buttons.metronome.w > 0.0f)
+    if (transportExtras.pianoKeys && buttons.pianoKeys.w > 0.0f) {
+        drawCenteredTextInBox(quadBatch_, fontAtlas_, transportExtras.pianoLabel, buttons.pianoKeys, w, h,
+                              theme::kPaper, glyphScratch_);
+    }
+    const float buttonsEndX = (buttons.pianoKeys.w > 0.0f)
+                            ? (buttons.pianoKeys.x + buttons.pianoKeys.w)
+                            : (buttons.metronome.w > 0.0f)
                             ? (buttons.metronome.x + buttons.metronome.w)
                             : (buttons.autoRec.w > 0.0f)
                             ? (buttons.autoRec.x + buttons.autoRec.w)

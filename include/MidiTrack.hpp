@@ -131,6 +131,20 @@ public:
     // Audio thread. Cuts every voice (the transport stopped).
     void silence() noexcept;
 
+    // Live notes (the computer keyboard): the control (UI) thread calls these, one thread only; the audio thread plays
+    // them at the start of its next block, while the song plays (renderBlock) or stopped (renderLive). Lock-free.
+    // Pitch 0..127, velocity 1..127. If the queue is ever full the track cuts its voices instead of hanging a note.
+    void liveNoteOn(std::uint8_t pitch, std::uint8_t velocity) noexcept;
+    void liveNoteOff(std::uint8_t pitch) noexcept;
+    void liveAllNotesOff() noexcept;
+
+    // Audio thread, transport stopped: plays only the live notes into `outMono` (overwritten, `numFrames` long).
+    void renderLive(std::size_t numFrames, bool audible, std::span<float> outMono) noexcept;
+
+    // Audio thread: live notes are waiting, or the synth is still sounding (a note's release): the stopped
+    // transport has to keep rendering this track.
+    [[nodiscard]] bool liveBusy() const noexcept;
+
     // This track's synth sound (waveform and ADSR). Control (UI) thread: set it any time, also while playing;
     // the audio thread picks it up at the start of its next block.
     void setSynthSettings(const SynthSettings& s) noexcept;
@@ -168,6 +182,16 @@ private:
     std::uint32_t lastRevision_{0};
     std::size_t expectedNextFrame_{static_cast<std::size_t>(-1)};
     double lastBpm_{0.0};
+    // Live notes: UI thread pushes, audio thread pops (single producer, single consumer).
+    static constexpr std::uint32_t kLiveCap = 64;   // a power of two
+    bool pushLive(std::uint32_t packed) noexcept;
+    void applyLive(bool play) noexcept;
+    void applySynthWanted() noexcept;
+    std::array<std::uint32_t, kLiveCap> liveBuf_{};
+    std::atomic<std::uint32_t> liveHead_{0};
+    std::atomic<std::uint32_t> liveTail_{0};
+    std::atomic<bool> liveLost_{false};          // a push did not fit: cut the voices
+    std::atomic<bool> sounding_{false};          // audio thread: a voice is active
     bool lastAudible_{false};
     bool silenceNext_{false};                // a NoteOff was lost last block
 };

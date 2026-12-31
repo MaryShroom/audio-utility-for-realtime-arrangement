@@ -238,6 +238,14 @@ public:
         }
     }
 
+    // Any voice still making sound (held, or ringing out its release).
+    [[nodiscard]] bool anyActive() const noexcept {
+        for (const auto& voice : voices_) {
+            if (voice.active) return true;
+        }
+        return false;
+    }
+
     void allNotesOff() noexcept {
         for (auto& voice : voices_) {
             if (voice.active && voice.env.stage() != AdsrEnvelope::Stage::Release) {

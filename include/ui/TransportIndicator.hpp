@@ -14,6 +14,8 @@ struct TransportButtonRects {
     // RECORD: starts an audio take on the armed track (a red dot, lit while recording). Right after Stop.
     RectPx record{};
     RectPx metronome{};
+    // PIANO: the computer keyboard plays the selected MIDI track. After the metronome.
+    RectPx pianoKeys{};
     // AUTO: record knobs that no lane drives into new lanes (a red dot). Next to the metronome, so it stays
     // as long as the transport buttons do.
     RectPx autoRec{};
@@ -51,6 +53,8 @@ struct TransportExtras {
     float renderProgress{-1.0f};   // 0..1 while a render runs, < 0 when none
     bool autoRecord{false};        // the AUTO button is on
     bool recording{false};         // an audio take is being recorded
+    bool pianoKeys{false};         // the computer keyboard is a piano
+    char pianoLabel[8]{};          // while it is: the lowest key's note ("C3"), shown on the button
 };
 
 class TransportIndicator {

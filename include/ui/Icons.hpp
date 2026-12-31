@@ -39,6 +39,10 @@ namespace aura::ui {
     void drawAutomationIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                             IconStyle style = {}) noexcept;
 
+    // A few piano keys: an outline with white-key dividers and black keys.
+    void drawPianoIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
+                       IconStyle style = {}) noexcept;
+
     // Open "V"-shaped arrow. Down = the panel will tuck away downward, Up = it will come back.
     void drawChevronIcon(QuadBatch& batch, RectPx slot, int viewportW, int viewportH,
                          ChevronDir dir, IconStyle style = {}) noexcept;

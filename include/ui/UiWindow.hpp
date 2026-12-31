@@ -2,6 +2,7 @@
 
 #include "ui/Layout2D.hpp"
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -52,6 +53,11 @@ public:
     // Turn typing on while a text box is being edited. Off by default: key presses and SDL
     // text events only reach MouseInputState::text and the edit keys while it is on.
     void setTextInput(bool on) noexcept;
+    [[nodiscard]] bool textInputActive() const noexcept { return textInputOn_; }
+
+    // The computer keyboard plays notes (MouseInputState::pianoKeys): the letter and number keys of the piano
+    // (ui/PianoKeys.hpp) are no longer shortcuts (S, U). Ctrl / Alt combinations stay shortcuts.
+    void setPianoKeys(bool on) noexcept;
 
     // The system clipboard (text only).
     [[nodiscard]] std::string clipboardText() const;
@@ -84,6 +90,8 @@ private:
     std::uint32_t targetFps_{30};
     bool shouldClose_{false};
     bool textInputOn_{false};
+    bool pianoKeysOn_{false};
+    std::array<bool, 29> pianoDown_{};   // piano keys that went down and have not come up (kPianoKeyCount)
 
     MouseInputState mouse_{};
     ExtraEventFn extraEvent_{nullptr};

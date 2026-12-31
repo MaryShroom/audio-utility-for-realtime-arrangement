@@ -1,4 +1,5 @@
 #include "ui/UiWindow.hpp"
+#include "ui/PianoKeys.hpp"
 #include "ui/AuraTheme.hpp"
 
 #include <SDL2/SDL.h>
@@ -87,6 +88,10 @@ void UiWindow::shutdown() noexcept {
     }
 }
 
+void UiWindow::setPianoKeys(bool on) noexcept {
+    pianoKeysOn_ = on;
+}
+
 void UiWindow::setTextInput(bool on) noexcept {
     textInputOn_ = on;
     if (on) SDL_StartTextInput();
@@ -145,6 +150,8 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.zoomInPressed = false;
     mouse_.zoomOutPressed = false;
     mouse_.zoomResetPressed = false;
+    mouse_.pianoKeyCount = 0;
+    mouse_.pianoOctave = 0;
     mouse_.text[0] = '\0';
     mouse_.backspaceKey = false;
     mouse_.deleteKey = false;
@@ -217,7 +224,27 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                         }
                     }
                     break;
+                case SDL_KEYUP: {
+                    const int idx = pianoKeyIndex(static_cast<int>(ev.key.keysym.scancode));
+                    if (idx >= 0 && pianoDown_[static_cast<std::size_t>(idx)]) {
+                        pianoDown_[static_cast<std::size_t>(idx)] = false;
+                        if (mouse_.pianoKeyCount < 16) mouse_.pianoKeys[mouse_.pianoKeyCount++] = static_cast<std::int8_t>(-(idx + 1));
+                    }
+                    break;
+                }
                 case SDL_KEYDOWN:
+                    // The computer keyboard as a piano: only keys of this window, never with Ctrl / Alt / the logo key,
+                    // never while a text box is being typed in.
+                    if (pianoKeysOn_ && !textInputOn_ && ev.key.repeat == 0 && ev.key.windowID == SDL_GetWindowID(window_) &&
+                        (ev.key.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) == 0) {
+                        const int idx = pianoKeyIndex(static_cast<int>(ev.key.keysym.scancode));
+                        if (idx >= 0 && !pianoDown_[static_cast<std::size_t>(idx)]) {
+                            pianoDown_[static_cast<std::size_t>(idx)] = true;
+                            if (mouse_.pianoKeyCount < 16) mouse_.pianoKeys[mouse_.pianoKeyCount++] = static_cast<std::int8_t>(idx + 1);
+                        }
+                        if (ev.key.keysym.sym == SDLK_LEFT) --mouse_.pianoOctave;
+                        if (ev.key.keysym.sym == SDLK_RIGHT) ++mouse_.pianoOctave;
+                    }
                     switch (ev.key.keysym.sym) {
                         case SDLK_UP:    mouse_.menuUp = true; break;
                         case SDLK_DOWN:  mouse_.menuDown = true; break;
@@ -257,10 +284,10 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                             (ev.key.keysym.sym == SDLK_DELETE || ev.key.keysym.sym == SDLK_BACKSPACE)) {
                             mouse_.deletePressed = true;
                         }
-                        if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_s && (ev.key.keysym.mod & KMOD_CTRL) == 0) {
+                        if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_s && (ev.key.keysym.mod & KMOD_CTRL) == 0 && !pianoKeysOn_) {
                             mouse_.splitPressed = true;   // S
                         }
-                        if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_u && (ev.key.keysym.mod & KMOD_CTRL) == 0) {
+                        if (ev.key.repeat == 0 && ev.key.keysym.sym == SDLK_u && (ev.key.keysym.mod & KMOD_CTRL) == 0 && !pianoKeysOn_) {
                             mouse_.makeUniquePressed = true;   // U
                         }
                         if ((ev.key.keysym.mod & KMOD_CTRL) != 0) {   // these repeat while held

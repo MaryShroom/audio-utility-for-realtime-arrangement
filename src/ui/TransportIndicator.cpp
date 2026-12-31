@@ -103,6 +103,7 @@ TransportButtonRects TransportIndicator::computeButtonRects(
     out.record = takeSlot(cursorX);
     out.autoRec = takeSlot(cursorX);    // right next to RECORD: both record
     out.metronome = takeSlot(cursorX);
+    out.pianoKeys = takeSlot(cursorX);
 
     return out;
 }
@@ -173,6 +174,10 @@ void TransportIndicator::render(
 
     drawMetronomeIcon(batch, buttons.metronome, viewportW, viewportH, metronomeEnabled,
                       drawButton(buttons.metronome, metronomeEnabled, theme::kPaper));
+
+    // PIANO: lit while the keyboard plays notes; then UiRenderer writes the octave on it instead of the icon.
+    const IconStyle pianoStyle = drawButton(buttons.pianoKeys, extras.pianoKeys, theme::kPaper);
+    if (!extras.pianoKeys) drawPianoIcon(batch, buttons.pianoKeys, viewportW, viewportH, pianoStyle);
 
     drawSettingsIcon(batch, buttons.settings, viewportW, viewportH,
                      drawButton(buttons.settings, settingsOpen, theme::kPaper));

@@ -642,6 +642,15 @@ void Mixer::decayMeters(float factor) noexcept {
     for (auto& bus : returnBuses_) bus.meter.decay(factor);
 }
 
+bool Mixer::liveMidiBusy() const noexcept {
+    const std::size_t count = trackCount_.load(std::memory_order_acquire);
+    for (std::size_t ti = 0; ti < count; ++ti) {
+        const auto& t = tracks_[ti];
+        if (t && t->isMidi() && t->midi->liveBusy()) return true;
+    }
+    return false;
+}
+
 void Mixer::silenceMidiTracks() noexcept {
     const std::size_t count = trackCount_.load(std::memory_order_acquire);
     for (std::size_t ti = 0; ti < count; ++ti) {
@@ -739,7 +748,8 @@ void Mixer::renderMaster(
     std::size_t numFrames,
     std::span<float> masterLeft,
     std::span<float> masterRight,
-    bool tailOnly
+    bool tailOnly,
+    bool liveMidi
 ) noexcept {
     const std::size_t framesToRender = std::min({
         numFrames,
@@ -864,6 +874,11 @@ void Mixer::renderMaster(
                 *midiPatterns_, *midiTransport_, startFrame, framesToRender, audible,
                 std::span<float>(scratchMono_.data(), framesToRender));
         }
+        // Stopped: only what is played live (the computer keyboard).
+        const bool midiLiveOnly = tailOnly && liveMidi && mTrack->isMidi();
+        if (midiLiveOnly) {
+            mTrack->midi->renderLive(framesToRender, audible, std::span<float>(scratchMono_.data(), framesToRender));
+        }
 
         if (!audible) {
             settleCompensation(mTrack->compDelay, mTrack->compDelayHot);
@@ -905,7 +920,7 @@ void Mixer::renderMaster(
             mTrack->track->renderStereo(startFrame, framesToRender, trackL, trackR);
         }
 
-        if (midiPlays) {   // the synth is mono: the same signal on both sides, before the pan
+        if (midiPlays || midiLiveOnly) {   // the synth is mono: the same signal on both sides, before the pan
             for (std::size_t i = 0; i < framesToRender; ++i) {
                 trackL[i] += scratchMono_[i];
                 trackR[i] += scratchMono_[i];

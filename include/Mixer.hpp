@@ -261,6 +261,10 @@ public:
 
     // Audio thread. Cuts the voices of every MIDI track: call it when playback stops.
     void silenceMidiTracks() noexcept;
+
+    // Audio thread, transport stopped: a MIDI track has live notes waiting or still sounding. Then the callback renders
+    // with `renderMaster(..., tailOnly = true, liveMidi = true)`: the clips stay silent, the live notes play.
+    [[nodiscard]] bool liveMidiBusy() const noexcept;
     // Audio thread. Clears the tails of all effects (a delay's echoes): call it when playback stops, so
     // the next play does not start with the old echoes.
     void resetEffects() noexcept;
@@ -387,7 +391,8 @@ public:
         std::size_t numFrames,
         std::span<float> masterLeft,
         std::span<float> masterRight,
-        bool tailOnly = false
+        bool tailOnly = false,
+        bool liveMidi = false
     ) noexcept;
 
     // UI thread. Would listening to track `source` in an effect of track `dest` make a loop (the source

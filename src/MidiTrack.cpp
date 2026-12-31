@@ -53,6 +53,7 @@ void MidiTrack::prepare(double sampleRate) noexcept {
 
 void MidiTrack::silence() noexcept {
     synth_.reset();
+    sounding_.store(false, std::memory_order_relaxed);
     expectedNextFrame_ = static_cast<std::size_t>(-1);
     lastBpm_ = 0.0;
     lastAudible_ = false;
@@ -70,20 +71,7 @@ void MidiTrack::renderBlock(
     const std::size_t n = std::min(numFrames, outMono.size());
     std::fill_n(outMono.begin(), n, 0.0f);
 
-    // A change of waveform or envelope made by the UI since the last block.
-    {
-        SynthSettings want;
-        want.wave = static_cast<SynthWaveform>(wantWave_.load(std::memory_order_relaxed));
-        want.attack = wantAttack_.load(std::memory_order_relaxed);
-        want.decay = wantDecay_.load(std::memory_order_relaxed);
-        want.sustain = wantSustain_.load(std::memory_order_relaxed);
-        want.release = wantRelease_.load(std::memory_order_relaxed);
-        if (want != appliedSynth_) {
-            synth_.setWaveform(want.wave);
-            synth_.setAdsr(want.attack, want.decay, want.sustain, want.release);
-            appliedSynth_ = want;
-        }
-    }
+    applySynthWanted();
 
     const double bpm = transport.bpm();
     const bool tempoChanged = bpm != lastBpm_;
@@ -95,6 +83,8 @@ void MidiTrack::renderBlock(
         if (lastAudible_) synth_.reset();
         lastAudible_ = false;
         silenceNext_ = false;
+        applyLive(false);   // (nobody hears live notes of a muted track)
+        sounding_.store(false, std::memory_order_relaxed);
         return;
     }
 
@@ -108,7 +98,92 @@ void MidiTrack::renderBlock(
     MidiClipScheduler::sort(sink.events());   // instances were collected one by one
     silenceNext_ = sink.lostNoteOff();        // takes effect at the start of the next block
 
+    applyLive(true);   // after the cut above: a live note is not lost to it
     synth_.renderBlock(outMono.first(n), n, sink.events());
+    sounding_.store(synth_.anyActive(), std::memory_order_relaxed);
+}
+
+// A change of waveform or envelope made by the UI since the last block.
+void MidiTrack::applySynthWanted() noexcept {
+    SynthSettings want;
+    want.wave = static_cast<SynthWaveform>(wantWave_.load(std::memory_order_relaxed));
+    want.attack = wantAttack_.load(std::memory_order_relaxed);
+    want.decay = wantDecay_.load(std::memory_order_relaxed);
+    want.sustain = wantSustain_.load(std::memory_order_relaxed);
+    want.release = wantRelease_.load(std::memory_order_relaxed);
+    if (want != appliedSynth_) {
+        synth_.setWaveform(want.wave);
+        synth_.setAdsr(want.attack, want.decay, want.sustain, want.release);
+        appliedSynth_ = want;
+    }
+}
+
+// Live event: bits 0..7 kind (1 on, 2 off, 3 all off), 8..15 pitch, 16..23 velocity.
+bool MidiTrack::pushLive(std::uint32_t packed) noexcept {
+    const std::uint32_t head = liveHead_.load(std::memory_order_relaxed);
+    const std::uint32_t tail = liveTail_.load(std::memory_order_acquire);
+    if (head - tail >= kLiveCap) {
+        liveLost_.store(true, std::memory_order_release);
+        return false;
+    }
+    liveBuf_[head % kLiveCap] = packed;
+    liveHead_.store(head + 1, std::memory_order_release);
+    return true;
+}
+
+void MidiTrack::liveNoteOn(std::uint8_t pitch, std::uint8_t velocity) noexcept {
+    (void)pushLive(1u | (static_cast<std::uint32_t>(pitch & 0x7Fu) << 8) |
+                   (static_cast<std::uint32_t>(std::clamp<int>(velocity, 1, 127)) << 16));
+}
+
+void MidiTrack::liveNoteOff(std::uint8_t pitch) noexcept {
+    (void)pushLive(2u | (static_cast<std::uint32_t>(pitch & 0x7Fu) << 8));
+}
+
+void MidiTrack::liveAllNotesOff() noexcept {
+    (void)pushLive(3u);
+}
+
+// Audio thread. `play` false: the events are thrown away.
+void MidiTrack::applyLive(bool play) noexcept {
+    if (liveLost_.exchange(false, std::memory_order_acq_rel)) synth_.allNotesOff();
+    std::uint32_t tail = liveTail_.load(std::memory_order_relaxed);
+    const std::uint32_t head = liveHead_.load(std::memory_order_acquire);
+    while (tail != head) {
+        const std::uint32_t e = liveBuf_[tail % kLiveCap];
+        ++tail;
+        if (!play) continue;
+        const auto pitch = static_cast<std::uint8_t>((e >> 8) & 0x7Fu);
+        switch (e & 0xFFu) {
+            case 1: synth_.noteOn(0, pitch, static_cast<std::uint8_t>((e >> 16) & 0x7Fu)); break;
+            case 2: synth_.noteOff(0, pitch); break;
+            case 3: synth_.allNotesOff(); break;
+            default: break;
+        }
+    }
+    liveTail_.store(tail, std::memory_order_release);
+}
+
+void MidiTrack::renderLive(std::size_t numFrames, bool audible, std::span<float> outMono) noexcept {
+    const std::size_t n = std::min(numFrames, outMono.size());
+    std::fill_n(outMono.begin(), n, 0.0f);
+    applySynthWanted();
+    if (!audible) {
+        if (lastAudible_) synth_.reset();
+        lastAudible_ = false;
+        applyLive(false);
+        sounding_.store(false, std::memory_order_relaxed);
+        return;
+    }
+    lastAudible_ = true;
+    applyLive(true);
+    synth_.renderBlock(outMono.first(n), n);
+    sounding_.store(synth_.anyActive(), std::memory_order_relaxed);
+}
+
+bool MidiTrack::liveBusy() const noexcept {
+    return sounding_.load(std::memory_order_relaxed) ||
+           liveHead_.load(std::memory_order_acquire) != liveTail_.load(std::memory_order_relaxed);
 }
 
 void MidiTrack::setSynthSettings(const SynthSettings& in) noexcept {

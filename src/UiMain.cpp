@@ -18,6 +18,7 @@
 #include "TrackCommands.hpp"
 
 #include "ui/FloatResize.hpp"
+#include "ui/PianoKeys.hpp"
 #include "ui/Layout2D.hpp"
 #include "ui/DetachedMixer.hpp"
 #include "ui/OsPopupMenu.hpp"
@@ -181,6 +182,18 @@ static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_u
         }
         ctx->clickDelay.forget(ctx->clickDelayHot);
         if (ctx->transport->state() == TransportState::Stopped) ctx->needClean = true;
+        // A note played live (the computer keyboard) while nothing plays: the MIDI tracks render their live notes only.
+        if (ctx->mixer->liveMidiBusy()) {
+            const std::size_t n = std::min<std::size_t>(static_cast<std::size_t>(frames), ctx->scratchCap);
+            ctx->mixer->renderMaster(0, n, std::span<float>(ctx->scratchL, n), std::span<float>(ctx->scratchR, n), true, true);
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t base = i * ctx->channels;
+                interleavedSamples[base] = ctx->scratchL[i];
+                if (ctx->channels > 1) interleavedSamples[base + 1] = ctx->scratchR[i];
+            }
+            ctx->tailLeft = ctx->mixer->hasEffects() ? ctx->tailFrames : 0;   // the effects ring out after the note
+            return;
+        }
         // A plugin changed a setting in its window (or asked for a flush) while nothing plays: its effects
         // run one block on silence, and the next one for what they hand back, so the change reaches the
         // sound and the saved settings. The output is thrown away.
@@ -522,6 +535,23 @@ int main(int argc, char** argv) {
     unsigned clapSeenGeneration = ~0u;
     clapScanner.start(settings.clapFolders);
     bool browserTyping = false;   // the pattern-name box has the keyboard (text input is on)
+
+    // The computer keyboard as a MIDI keyboard (the piano button in the transport bar): it plays the selected MIDI
+    // track live, also while nothing plays. Not saved with the project.
+    bool pianoKeysOn = false;
+    int pianoBase = 48;                 // MIDI note of the lowest key (Z): C3 here, C4 = 60 = middle C
+    int pianoTrack = -1;                // the track the held notes went to
+    std::array<int, aura::ui::kPianoKeyCount> pianoPressed{};   // key index -> the note it started, -1 = up
+    pianoPressed.fill(-1);
+    const auto pianoMidiTrack = [&](int index) -> MixerTrack* {
+        if (index < 0 || static_cast<std::size_t>(index) >= mixer.trackCount()) return nullptr;
+        MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(index));
+        return (!t.isRemoved() && t.isMidi()) ? &t : nullptr;
+    };
+    const auto pianoReleaseAll = [&]() {
+        if (MixerTrack* t = pianoMidiTrack(pianoTrack)) t->midi->liveAllNotesOff();
+        pianoPressed.fill(-1);
+    };
 
     // The inspector (right panel): the selected track and clip.
     aura::ui::InspectorState inspectorState;
@@ -946,6 +976,34 @@ int main(int argc, char** argv) {
         aura::ui::MouseInputState mouse = window.mouseState();
         mixer.setHandDown(mouse.leftDown);   // (for automation lanes recording in Touch mode)
         mixer.setAutoRecord(timelineState.autoRecord);   // (the AUTO button)
+
+        // Computer keyboard as a piano. Key-ups are always handled (a note never hangs); key-downs only while it is on.
+        window.setPianoKeys(pianoKeysOn);
+        {
+            if (pianoKeysOn && window.textInputActive()) pianoReleaseAll();   // typing in a text box: no notes
+            if (pianoKeysOn) {
+                const int sel = timelineState.selTrack;
+                const int want = pianoMidiTrack(sel) != nullptr ? sel : -1;
+                if (want != pianoTrack) { pianoReleaseAll(); pianoTrack = want; }   // another track: the old one lets go
+                pianoBase = std::clamp(pianoBase + 12 * mouse.pianoOctave, 12, 96);
+            }
+            for (int e = 0; e < mouse.pianoKeyCount; ++e) {
+                const int v = mouse.pianoKeys[e];
+                const std::size_t idx = static_cast<std::size_t>(std::abs(v) - 1);
+                if (idx >= pianoPressed.size()) continue;
+                MixerTrack* t = pianoMidiTrack(pianoTrack);
+                if (v > 0) {
+                    const int note = pianoBase + static_cast<int>(idx);
+                    if (pianoKeysOn && t != nullptr && pianoPressed[idx] < 0 && note <= 127) {
+                        pianoPressed[idx] = note;
+                        t->midi->liveNoteOn(static_cast<std::uint8_t>(note), 100);
+                    }
+                } else if (pianoPressed[idx] >= 0) {
+                    if (t != nullptr) t->midi->liveNoteOff(static_cast<std::uint8_t>(pianoPressed[idx]));
+                    pianoPressed[idx] = -1;
+                }
+            }
+        }
 
         // Detect any fresh mouse motion, click/release, or wheel input
         const bool hadMouseDelta =
@@ -1578,6 +1636,12 @@ int main(int argc, char** argv) {
                 else startRecording();
             } else if (aura::ui::pointInRect(transportButtons.metronome, mouse.x, mouse.y)) {
                 metronome.setEnabled(!metronome.isEnabled());
+            } else if (aura::ui::pointInRect(transportButtons.pianoKeys, mouse.x, mouse.y)) {
+                pianoKeysOn = !pianoKeysOn;
+                if (!pianoKeysOn) pianoReleaseAll();
+                else if (pianoMidiTrack(timelineState.selTrack) == nullptr) {
+                    toastState.push("Piano keys on: select a MIDI track to play it.", aura::ui::ToastLevel::Info);
+                }
             } else if (aura::ui::pointInRect(transportButtons.autoRec, mouse.x, mouse.y)) {
                 timelineState.autoRecord = !timelineState.autoRecord;
             } else if (aura::ui::pointInRect(transportButtons.undo, mouse.x, mouse.y)) {
@@ -3065,13 +3129,19 @@ int main(int argc, char** argv) {
             rightPanelState.floatDrag != aura::ui::SidePanelState::FloatDrag::None ||
             mouse.scrubbingTimeline;
 
+        aura::ui::TransportExtras transportExtras{undoStack.canUndo(), undoStack.canRedo(),
+                                                  renderJob ? renderJob->fraction() : -1.0f,
+                                                  timelineState.autoRecord, take.active, pianoKeysOn};
+        {   // the lowest key's note name, for the piano button
+            static constexpr const char* kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+            const std::string label = std::string(kNames[pianoBase % 12]) + std::to_string(pianoBase / 12 - 1);
+            std::snprintf(transportExtras.pianoLabel, sizeof transportExtras.pianoLabel, "%s", label.c_str());
+        }
         renderer.render(window, snapshot, metronome.isEnabled(), rawMouse, &timelineState, &mixer,
                         &mixerState, &panelState, &rollState, rollPattern, rollPattern != nullptr ? &rollInstance : nullptr,
                         &leftPanelState, &rightPanelState, &settings, settingsState.open, &patternStore,
                         trackMenuInOs ? nullptr : &trackMenuState, trackMenuItems, &browserState, &toastState,
-                        aura::ui::TransportExtras{undoStack.canUndo(), undoStack.canRedo(),
-                                                  renderJob ? renderJob->fraction() : -1.0f,
-                                                  timelineState.autoRecord, take.active},
+                        transportExtras,
                         &inspectorState, &projectDialog);
         window.endFrame();
         if (rollWindow.isOpen()) {
