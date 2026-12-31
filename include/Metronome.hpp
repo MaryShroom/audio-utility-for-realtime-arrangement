@@ -124,25 +124,41 @@ public:
                 ++nextTrig;
             }
 
-            if (active_) {
-                const float sample = static_cast<float>(
-                    std::sin(2.0 * std::numbers::pi * phase_)
-                ) * envLevel_;
-                outMono[frame] = sample;
+            if (active_) outMono[frame] = nextSample();
+        }
+    }
 
-                phase_ += phaseDelta_;
-                if (phase_ >= 1.0) phase_ -= std::floor(phase_);
-
-                envLevel_ -= envStep_;
-                if (envLevel_ <= 0.0f) {
-                    envLevel_ = 0.0f;
-                    active_ = false;
-                }
-            }
+    // The count-in before a take: clicks on every `beatFrames` frames of a count of `totalFrames`, the first of each
+    // bar accented. `startFrame` is where `outMono` begins inside the count. Works with the transport stopped and
+    // whether the metronome is on or not. Overwrites `outMono`. No allocation, no locks.
+    void renderCountIn(std::span<float> outMono, std::size_t startFrame, std::size_t beatFrames, int beatsPerBar,
+                       std::size_t totalFrames) noexcept {
+        if (beatFrames == 0) {
+            std::fill(outMono.begin(), outMono.end(), 0.0f);
+            return;
+        }
+        const std::size_t bpb = static_cast<std::size_t>(std::max(1, beatsPerBar));
+        for (std::size_t i = 0; i < outMono.size(); ++i) {
+            const std::size_t p = startFrame + i;
+            if (p < totalFrames && p % beatFrames == 0) triggerClick((p / beatFrames) % bpb == 0);
+            outMono[i] = active_ ? nextSample() : 0.0f;
         }
     }
 
 private:
+    // One sample of the click being played (call only while active_).
+    float nextSample() noexcept {
+        const float sample = static_cast<float>(std::sin(2.0 * std::numbers::pi * phase_)) * envLevel_;
+        phase_ += phaseDelta_;
+        if (phase_ >= 1.0) phase_ -= std::floor(phase_);
+        envLevel_ -= envStep_;
+        if (envLevel_ <= 0.0f) {
+            envLevel_ = 0.0f;
+            active_ = false;
+        }
+        return sample;
+    }
+
     double sampleRate_{48000.0};
     std::atomic<float> accentHz_{1760.0f};
     std::atomic<float> normalHz_{880.0f};

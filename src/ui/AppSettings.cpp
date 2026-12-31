@@ -65,6 +65,7 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         take("theme", 0, 2, out.theme);
         take("record_input", 0, 2, out.recordInput);
         take("record_offset_ms", -1, 500, out.recordOffsetMs);
+        take("count_in_bars", 0, 2, out.countInBars);
         const auto takeFlag = [&](const char* name, bool& dst) {
             if (key == name && (value == 0 || value == 1)) dst = (value == 1);
         };
@@ -74,6 +75,7 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         takeFlag("timeline_follow", out.timelineFollow);
         takeFlag("menus_own_window", out.menusOwnWindow);
         takeFlag("click_follows_sound", out.clickFollowsSound);
+        takeFlag("monitor_input", out.monitorInput);
         for (int i = 0; i < kFloatSlots; ++i) {
             const std::string base = std::string("float_") + kFloatNames[i];
             const std::string k(key);
@@ -113,6 +115,8 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "click_follows_sound=" << (clickFollowsSound ? 1 : 0) << '\n'
         << "record_input=" << recordInput << '\n'
         << "record_offset_ms=" << recordOffsetMs << '\n'
+        << "monitor_input=" << (monitorInput ? 1 : 0) << '\n'
+        << "count_in_bars=" << countInBars << '\n'
         << "capture_device=" << captureDevice << '\n'
         << "theme=" << theme << '\n';
     for (const std::string& folder : clapFolders) out << "clap_path=" << folder << '\n';

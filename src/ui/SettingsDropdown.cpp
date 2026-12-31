@@ -49,6 +49,10 @@ SettingsDropdown::Geometry SettingsDropdown::computeGeometry(RectPx button, int 
     g.clickButton = RectPx{innerX, y, innerW, kBtnH};
     y += kBtnH + kBtnGap;
     g.recordButton = RectPx{innerX, y, innerW, kBtnH};
+    y += kBtnH + kBtnGap;
+    g.monitorButton = RectPx{innerX, y, innerW, kBtnH};
+    y += kBtnH + kBtnGap;
+    g.countInButton = RectPx{innerX, y, innerW, kBtnH};
     y += kBtnH + 6.0f;
     g.note = RectPx{innerX, y, innerW, 14.0f};
     y += 14.0f + 6.0f;
@@ -112,6 +116,14 @@ bool SettingsDropdown::update(SettingsDropdownState& state, const MouseInputStat
     }
     if (pointInRect(g.recordButton, mouse.x, mouse.y)) {
         settings.recordInput = (settings.recordInput + 1) % 3;
+        changed = true;
+    }
+    if (pointInRect(g.monitorButton, mouse.x, mouse.y)) {
+        settings.monitorInput = !settings.monitorInput;
+        changed = true;
+    }
+    if (pointInRect(g.countInButton, mouse.x, mouse.y)) {
+        settings.countInBars = (settings.countInBars + 1) % 3;
         changed = true;
     }
     return changed;
@@ -188,6 +200,21 @@ void SettingsDropdown::render(QuadBatch& batch, const AppSettings& settings, con
         paint.outline(g.recordButton, screen, theme::kInk);
         const char* names[3] = {"Record input: both channels", "Record input: left channel", "Record input: right channel"};
         text.centred(names[std::clamp(settings.recordInput, 0, 2)], g.recordButton, screen, theme::kInk);
+    }
+
+    {
+        const bool hot = pointInRect(g.monitorButton, mouse.x, mouse.y);
+        paint.fill(g.monitorButton, screen, hot ? theme::kGrid : theme::kPaper);
+        paint.outline(g.monitorButton, screen, theme::kInk);
+        text.centred(settings.monitorInput ? "Monitor input: on (headphones)" : "Monitor input: off", g.monitorButton, screen, theme::kInk);
+    }
+
+    {
+        const bool hot = pointInRect(g.countInButton, mouse.x, mouse.y);
+        paint.fill(g.countInButton, screen, hot ? theme::kGrid : theme::kPaper);
+        paint.outline(g.countInButton, screen, theme::kInk);
+        const char* names[3] = {"Count-in: off", "Count-in: 1 bar", "Count-in: 2 bars"};
+        text.centred(names[std::clamp(settings.countInBars, 0, 2)], g.countInButton, screen, theme::kInk);
     }
 
     small.text("VSync caps FPS at the screen refresh rate.", g.note.x, g.note.y, screen, theme::kShade);

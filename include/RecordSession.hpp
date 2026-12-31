@@ -2,6 +2,7 @@
 
 #include "AudioCapture.hpp"
 #include "AudioRecorder.hpp"
+#include "MonitorRing.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -50,8 +51,18 @@ public:
     [[nodiscard]] std::uint64_t framesInFile() const noexcept { return wav_.recordedFrames(); }
     // Frames lost: the device overran before we read it, or the writer fell behind.
     [[nodiscard]] std::uint64_t lostFrames() const noexcept;
+    // The loudest input sample (after the channel choice) since the last takePeaks(): the input level meter.
     [[nodiscard]] float peakLeft() const noexcept { return peakL_.load(std::memory_order_relaxed); }
     [[nodiscard]] float peakRight() const noexcept { return peakR_.load(std::memory_order_relaxed); }
+    void takePeaks(float& left, float& right) noexcept {
+        left = peakL_.exchange(0.0f, std::memory_order_relaxed);
+        right = peakR_.exchange(0.0f, std::memory_order_relaxed);
+    }
+    // The frames counter (read by the audio thread at the moment the song starts after a count-in).
+    [[nodiscard]] const std::atomic<std::uint64_t>& framesCounter() const noexcept { return frames_; }
+
+    // Where the input is copied for monitoring (while the ring is enabled). Set before start(); must outlive the session.
+    void setMonitorRing(MonitorRing* ring) noexcept { monitor_ = ring; }
 
     // Appends the waveform values from index `from` on to `out` (one per kPeakFrames frames, 0..1).
     void copyPeaksFrom(std::size_t from, std::vector<float>& out) const;
@@ -64,6 +75,7 @@ public:
 private:
     void threadLoop(std::stop_token st) noexcept;
 
+    MonitorRing* monitor_{nullptr};
     std::unique_ptr<AudioCapture> capture_;
     WavRecorder wav_;
     std::jthread thread_;

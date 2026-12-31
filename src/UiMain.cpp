@@ -8,6 +8,7 @@
 #include "MidiClip.hpp"
 #include "MidiTrack.hpp"
 #include "Metronome.hpp"
+#include "MonitorRing.hpp"
 #include "UndoStack.hpp"
 #include "AutomationRecorder.hpp"
 #include "ClipCommands.hpp"
@@ -164,11 +165,78 @@ struct RtAudioContext {
     bool clickDelayHot{false};
     // Setting "Click: follows the sound": the click is delayed like the mix. Off: it plays at song time.
     std::atomic<bool> clickFollowsSound{true};
+
+    // Input monitoring (the capture thread fills the ring while a take runs and the setting is on).
+    MonitorRing* monitor{nullptr};
+    bool monitorPrimed{false};   // audio thread: the ring holds enough that blocks can be filled evenly
+
+    // Count-in before a take: the audio thread plays the clicks, then starts the transport itself, so the song
+    // begins exactly where the last click ends. The UI sets the numbers, then countInActive (release); the audio
+    // thread clears countInActive (release) when it has started the transport.
+    std::atomic<bool> countInActive{false};
+    std::size_t countInTotal{0};        // frames of the whole count-in
+    std::size_t countInBeatFrames{0};
+    int countInBeatsPerBar{4};
+    std::size_t countInPos{0};          // audio thread: frames played so far
+    const std::atomic<std::uint64_t>* captureFrames{nullptr};   // RecordSession::framesCounter() while a take is open
+    std::atomic<std::uint64_t> captureFramesAtPlay{0};          // its value when the song started
 };
+
+static void renderSong(RtAudioContext* ctx, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept;
+
+// What is added on top of the song, whether it plays or not: the count-in clicks and the monitored input.
+static void addInputsAndCountIn(RtAudioContext* ctx, float* out, snd_pcm_uframes_t frames) noexcept {
+    const std::size_t n = std::min<std::size_t>(static_cast<std::size_t>(frames), ctx->scratchCap);
+    if (n == 0 || ctx->channels == 0) return;
+
+    if (ctx->countInActive.load(std::memory_order_acquire) && ctx->metronome != nullptr && ctx->clickScratch != nullptr) {
+        ctx->metronome->renderCountIn(std::span<float>(ctx->clickScratch, n), ctx->countInPos, ctx->countInBeatFrames,
+                                      ctx->countInBeatsPerBar, ctx->countInTotal);
+        for (std::size_t i = 0; i < n; ++i) {
+            for (unsigned int c = 0; c < ctx->channels; ++c) out[i * ctx->channels + c] += ctx->clickScratch[i];
+        }
+        ctx->countInPos += n;
+        if (ctx->countInPos >= ctx->countInTotal) {   // the last click has been played: the song starts with the next block
+            if (ctx->captureFrames != nullptr) {
+                ctx->captureFramesAtPlay.store(ctx->captureFrames->load(std::memory_order_acquire), std::memory_order_relaxed);
+            }
+            ctx->transport->play();
+            ctx->countInActive.store(false, std::memory_order_release);
+        }
+    }
+
+    if (ctx->monitor != nullptr) {
+        if (!ctx->monitor->enabled()) {
+            ctx->monitor->trimTo(0);
+            ctx->monitorPrimed = false;
+        } else if (ctx->scratchL != nullptr && ctx->scratchR != nullptr) {
+            ctx->monitor->trimTo(4096);   // never more than about 80 ms behind
+            const std::size_t have = ctx->monitor->available();
+            // Start when a block plus a cushion is there, so uneven capture reads do not chop the sound.
+            if (!ctx->monitorPrimed && have >= n + 256) ctx->monitorPrimed = true;
+            if (ctx->monitorPrimed) {
+                if (have < n) {
+                    ctx->monitorPrimed = false;   // ran dry: wait for the cushion again
+                } else {
+                    ctx->monitor->pop(ctx->scratchL, ctx->scratchR, n);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        out[i * ctx->channels] += ctx->scratchL[i];
+                        if (ctx->channels > 1) out[i * ctx->channels + 1] += ctx->scratchR[i];
+                    }
+                }
+            }
+        }
+    }
+}
 
 static void rtAudioCallback(void* userData, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept {
     auto* ctx = static_cast<RtAudioContext*>(userData);
     if (!ctx || !interleavedSamples || frames == 0) return;
+    renderSong(ctx, interleavedSamples, frames);
+    addInputsAndCountIn(ctx, interleavedSamples, frames);
+}
+
+static void renderSong(RtAudioContext* ctx, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept {
 
     const std::size_t totalSamples = static_cast<std::size_t>(frames) * ctx->channels;
     std::fill_n(interleavedSamples, totalSamples, 0.0f);
@@ -372,6 +440,7 @@ int main(int argc, char** argv) {
     // The MIDI tracks play their own synths inside the mixer.
     mixer.setMidiSource(&patternStore, &transport);
 
+    MonitorRing monitorRing;   // the input, for the audio callback to add to the output (see RtAudioContext::monitor)
     RtAudioContext rtAudioCtx{
         .transport = &transport,
         .mixer = &mixer,
@@ -787,6 +856,10 @@ int main(int argc, char** argv) {
 
     // ---- Audio recording: the armed track's red dot, the Record button, one take at a time ----
     RecordSession recSession;
+    rtAudioCtx.monitor = &monitorRing;
+    recSession.setMonitorRing(&monitorRing);
+    float inMeterL = 0.0f;   // input level meter while a take runs (shown in the track's header meter)
+    float inMeterR = 0.0f;
     struct ActiveTake {
         bool active{false};
         std::string path;
@@ -796,6 +869,8 @@ int main(int argc, char** argv) {
         std::size_t startFrame{0};        // the timeline frame where the take began
         std::size_t skipFrames{0};        // frames of the file left out at its start (before Play, and the round trip)
         std::size_t lastPos{0};           // the playhead last frame: a jump back (loop, seek) ends the take
+        bool waitingPlay{false};          // a count-in is playing: the song (and skipFrames) is not known yet
+        std::size_t roundTrip{0};
     } take;
     const auto armedAudioTrack = [&]() -> int {
         for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
@@ -908,7 +983,7 @@ int main(int argc, char** argv) {
         toastState.push("Recorded " + patternStore.name(pid));
     };
 
-    const auto startAudioTake = [&](int ti) -> bool {
+    const auto startAudioTake = [&](int ti, bool countIn) -> bool {
         namespace fs = std::filesystem;
         const std::string dirText = projectDir();
         const fs::path dir = dirText.empty() ? fs::path(".") : fs::path(dirText);
@@ -936,13 +1011,19 @@ int main(int argc, char** argv) {
         take.generation = projectGeneration;
         take.startFrame = transport.positionFrames();
         take.lastPos = take.startFrame;
-        if (!transport.isPlaying()) transport.play();
         // The sound the input hears now was played about one output buffer ago and read about one period late:
         // the take is cut that much later at its start (record_offset_ms= in settings.conf sets it by hand).
         const std::size_t roundTrip = settings.recordOffsetMs >= 0
             ? static_cast<std::size_t>(static_cast<double>(settings.recordOffsetMs) * 0.001 * sr)
             : static_cast<std::size_t>(engine.bufferFrames()) + 256;
-        take.skipFrames = static_cast<std::size_t>(recSession.frames()) + roundTrip;   // (frames read before Play started)
+        take.roundTrip = roundTrip;
+        if (countIn) {   // the audio thread starts the song after the clicks and notes how much the input had read by then
+            take.waitingPlay = true;
+            rtAudioCtx.captureFrames = &recSession.framesCounter();
+        } else {
+            if (!transport.isPlaying()) transport.play();
+            take.skipFrames = static_cast<std::size_t>(recSession.frames()) + roundTrip;   // (frames read before Play started)
+        }
         timelineState.recTrack = ti;
         timelineState.recStartBeat = transport.framesToBeats(take.startFrame, sr);
         timelineState.recPeakBeats = transport.framesToBeats(RecordSession::kPeakFrames, sr);
@@ -958,7 +1039,8 @@ int main(int argc, char** argv) {
             toastState.push("Arm a track first: click the red dot in its header.", aura::ui::ToastLevel::Warning);
             return;
         }
-        if (ai >= 0 && !startAudioTake(ai)) return;
+        const bool countIn = settings.countInBars > 0 && !transport.isPlaying();
+        if (ai >= 0 && !startAudioTake(ai, countIn)) return;
         if (mi >= 0) {
             mtake = MidiTake{};
             mtake.open.fill(-1);
@@ -969,7 +1051,23 @@ int main(int argc, char** argv) {
             mtake.lastPos = mtake.startFrame;
             mtake.startBeat = transport.framesToBeats(mtake.startFrame, static_cast<double>(engine.sampleRate()));
             pianoKeysOn = true;   // the keys are how the notes get in
-            if (!transport.isPlaying()) transport.play();
+            if (!countIn && !transport.isPlaying()) transport.play();
+        }
+        if (countIn) {   // clicks first; the audio thread starts the song after the last one
+            const double sr = static_cast<double>(engine.sampleRate());
+            const std::size_t beatFrames = transport.beatsToFrames(1.0, sr);
+            const int bpb = std::max(1, static_cast<int>(std::lround(transport.beatsPerBar())));
+            if (beatFrames == 0) {
+                transport.play();
+                take.waitingPlay = false;
+                if (take.active) take.skipFrames = static_cast<std::size_t>(recSession.frames()) + take.roundTrip;
+            } else {
+                rtAudioCtx.countInBeatFrames = beatFrames;
+                rtAudioCtx.countInBeatsPerBar = bpb;
+                rtAudioCtx.countInTotal = beatFrames * static_cast<std::size_t>(bpb) * static_cast<std::size_t>(settings.countInBars);
+                rtAudioCtx.countInPos = 0;
+                rtAudioCtx.countInActive.store(true, std::memory_order_release);
+            }
         }
     };
     const auto finishRecording = [&]() {
@@ -1067,6 +1165,12 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        // The count-in is over (the audio thread started the song): now it is known how much of the file to leave out.
+        const bool countingIn = rtAudioCtx.countInActive.load(std::memory_order_acquire);
+        if (take.active && take.waitingPlay && !countingIn) {
+            take.skipFrames = static_cast<std::size_t>(rtAudioCtx.captureFramesAtPlay.load(std::memory_order_relaxed)) + take.roundTrip;
+            take.waitingPlay = false;
+        }
         // An audio take: the waveform so far for the timeline, and when to end it.
         if (take.active) {
             recSession.copyPeaksFrom(timelineState.recPeaks.size(), timelineState.recPeaks);
@@ -1076,6 +1180,8 @@ int main(int argc, char** argv) {
                 finishRecording();
             } else if (take.generation != projectGeneration || renderJob != nullptr) {
                 finishRecording();   // (tracks moved or another project opened: the take is saved as a file, the clip may not fit)
+            } else if (countingIn || take.waitingPlay) {
+                // (the clicks are playing: nothing to end yet)
             } else if (!transport.isPlaying()) {
                 finishRecording();   // Stop or Pause
             } else if (pos + 2048 < take.lastPos) {
@@ -1089,7 +1195,11 @@ int main(int argc, char** argv) {
         // A MIDI take ends with the playback, like an audio take.
         if (mtake.active) {
             const std::size_t pos = transport.positionFrames();
-            if (mtake.generation != projectGeneration || renderJob != nullptr || !transport.isPlaying()) {
+            if (mtake.generation != projectGeneration || renderJob != nullptr) {
+                finishMidiRecording();
+            } else if (countingIn) {
+                // (the clicks are playing)
+            } else if (!transport.isPlaying()) {
                 finishMidiRecording();
             } else if (pos + 2048 < mtake.lastPos) {
                 toastState.push("Recording stopped: the playhead jumped back (loop or seek).", aura::ui::ToastLevel::Info);
@@ -1201,6 +1311,7 @@ int main(int argc, char** argv) {
             mouse.leftPressed = mouse.leftDown = mouse.leftDoubleClicked = false;
         }
         rtAudioCtx.clickFollowsSound.store(settings.clickFollowsSound, std::memory_order_relaxed);
+        monitorRing.setEnabled(settings.monitorInput && take.active);   // (the input is only read while a take is open)
         const aura::ui::MouseInputState rawMouse = mouse;
         const bool settingsWasOpen = settingsState.open;
         if (aura::ui::SettingsDropdown::update(settingsState, rawMouse, transportButtons.settings,
@@ -1773,14 +1884,22 @@ int main(int argc, char** argv) {
         };
 
         if (mouse.leftPressed) {
+            const bool counting = rtAudioCtx.countInActive.load(std::memory_order_acquire);
             if (aura::ui::pointInRect(transportButtons.play, mouse.x, mouse.y)) {
-                transport.play();
+                if (!counting) transport.play();   // (the count-in starts the song itself)
             } else if (aura::ui::pointInRect(transportButtons.pause, mouse.x, mouse.y)) {
-                transport.pause();
+                if (!counting) transport.pause();
             } else if (aura::ui::pointInRect(transportButtons.stop, mouse.x, mouse.y)) {
+                rtAudioCtx.countInActive.store(false, std::memory_order_release);   // (stops a count-in too)
                 transport.stop();
+                if (counting) { finishRecording(); finishMidiRecording(); }
             } else if (aura::ui::pointInRect(transportButtons.record, mouse.x, mouse.y)) {
-                if (take.active || mtake.active) { transport.stop(); finishRecording(); finishMidiRecording(); }
+                if (take.active || mtake.active) {
+                    rtAudioCtx.countInActive.store(false, std::memory_order_release);
+                    transport.stop();
+                    finishRecording();
+                    finishMidiRecording();
+                }
                 else startRecording();
             } else if (aura::ui::pointInRect(transportButtons.metronome, mouse.x, mouse.y)) {
                 metronome.setEnabled(!metronome.isEnabled());
@@ -3251,8 +3370,22 @@ int main(int argc, char** argv) {
         const float decayFactor = std::pow(0.02f, dtSec);
         mixer.decayMeters(decayFactor);   // tracks and return buses
 
+        // The input level while a take runs: the armed track's meter shows what the input hears.
+        if (take.active) {
+            float l = 0.0f;
+            float r = 0.0f;
+            recSession.takePeaks(l, r);
+            inMeterL = std::max(std::min(l, 1.0f), inMeterL * decayFactor);
+            inMeterR = std::max(std::min(r, 1.0f), inMeterR * decayFactor);
+        } else {
+            inMeterL = inMeterR = 0.0f;
+        }
         aura::ui::UiSnapshot snap{};
         populateSnapshot(snap, engine, mixer);
+        if (take.active && take.track < snap.trackCount) {
+            snap.tracks[take.track].peakLeft = inMeterL;
+            snap.tracks[take.track].peakRight = inMeterR;
+        }
         bridge.publish(snap);
 
         const aura::ui::UiSnapshot snapshot = bridge.read();

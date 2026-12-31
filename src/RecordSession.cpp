@@ -111,10 +111,14 @@ void RecordSession::feed(std::span<const float> in, std::size_t frames, unsigned
             }
         }
         wav_.pushSamples(std::span<const float>(out.data(), 2 * n));
+        if (monitor_ != nullptr && monitor_->enabled()) monitor_->push(out.data(), n);
         done += n;
     }
-    peakL_.store(blockL, std::memory_order_relaxed);
-    peakR_.store(blockR, std::memory_order_relaxed);
+    // (kept until the UI reads them with takePeaks(), so a short peak between two frames is not missed)
+    float cur = peakL_.load(std::memory_order_relaxed);
+    while (blockL > cur && !peakL_.compare_exchange_weak(cur, blockL, std::memory_order_relaxed)) {}
+    cur = peakR_.load(std::memory_order_relaxed);
+    while (blockR > cur && !peakR_.compare_exchange_weak(cur, blockR, std::memory_order_relaxed)) {}
     frames_.fetch_add(frames, std::memory_order_release);
 }
 

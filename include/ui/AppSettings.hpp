@@ -28,6 +28,8 @@ struct AppSettings {
     int theme{0};                 // 0 = Paper, 1 = Dark, 2 = Blueprint
     std::vector<std::string> clapFolders;   // extra folders to look for .clap plugins in (clap_path= lines)
     int recordInput{0};           // audio recording: 0 = both input channels, 1 = left only, 2 = right only
+    bool monitorInput{false};     // hear the input while recording (use headphones: a microphone and speakers howl)
+    int countInBars{0};           // Record from a stopped transport: bars of clicks first (0 = none, 1, 2)
     std::string captureDevice{"default"};   // ALSA input device for recording (capture_device= line)
     int recordOffsetMs{-1};       // how much earlier a take is placed to cancel the sound's round trip; -1 = estimate from the buffers
 
