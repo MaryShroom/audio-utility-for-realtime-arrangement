@@ -999,6 +999,27 @@ int main(int argc, char** argv) {
             midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), static_cast<int>(p));
         }
     };
+    // The sources a MIDI track can pick, in the order the source button steps through them: every input, the computer
+    // keyboard, then the controllers found. A source saved in the project that is not here now stays last.
+    const auto midiSourceChoices = [&](const std::string& current) {
+        std::vector<std::string> list{std::string(), std::string(TrackInput::kKeyboard)};
+        for (const MidiSource& s : midiSources) list.push_back(s.name);
+        if (std::find(list.begin(), list.end(), current) == list.end()) list.push_back(current);
+        return list;
+    };
+    const auto midiSourceText = [&](const std::string& src) -> std::string {
+        if (src.empty()) return "All inputs";
+        if (src == TrackInput::kKeyboard) return "Computer keyboard";
+        const bool found = std::any_of(midiSources.begin(), midiSources.end(), [&](const MidiSource& s) { return s.name == src; });
+        if (!found) return src + " (not found)";
+        const bool on = std::find(settings.midiControllers.begin(), settings.midiControllers.end(), src) != settings.midiControllers.end();
+        return on ? src : src + " (off in Settings)";
+    };
+    // The name of the controller an event came from ("" when it is not known): what a track's source filter compares.
+    const auto midiSourceOf = [&](int client) -> std::string {
+        for (const MidiSource& s : midiSources) if (s.client == client) return s.name;
+        return std::string();
+    };
     const auto finishMidiRecording = [&]() {
         if (!mtake.active) return;
         midiTakeCloseAll();
@@ -1061,7 +1082,7 @@ int main(int argc, char** argv) {
         RecordConfig cfg;
         cfg.device = settings.captureDevice;
         cfg.sampleRate = engine.sampleRate();
-        cfg.input = static_cast<RecordInput>(std::clamp(settings.recordInput, 0, 2));
+        cfg.input = static_cast<RecordInput>(std::clamp(mixer.trackAt(static_cast<std::size_t>(ti)).input.audio, 0, 2));   // (the track's own choice)
         std::string err;
         if (!recSession.start(target.string(), cfg, err)) {
             toastState.push(err, aura::ui::ToastLevel::Error);
@@ -1322,7 +1343,8 @@ int main(int argc, char** argv) {
                 MixerTrack* t = pianoMidiTrack(pianoTrack);
                 if (v > 0) {
                     const int note = pianoBase + static_cast<int>(idx);
-                    if (pianoKeysOn && t != nullptr && pianoPressed[idx] < 0 && note <= 127) {
+                    if (pianoKeysOn && t != nullptr && pianoPressed[idx] < 0 && note <= 127 &&
+                        t->input.acceptsMidi(TrackInput::kKeyboard, -1)) {   // (the track may take another source only)
                         pianoPressed[idx] = note;
                         t->midi->liveNoteOn(static_cast<std::uint8_t>(note), 100);
                         midiTakeNoteOn(static_cast<std::size_t>(pianoTrack), note, 100);
@@ -1339,13 +1361,14 @@ int main(int argc, char** argv) {
                 MixerTrack* t = pianoMidiTrack(pianoTrack);
                 const std::size_t pitch = me.data1 & 0x7Fu;
                 if (me.type == MidiEventType::NoteOn) {
-                    if (t != nullptr && midiHeld[pitch] == 0) {
+                    if (t != nullptr && midiHeld[pitch] == 0 && t->input.acceptsMidi(midiSourceOf(me.sourceClient), me.channel)) {
                         midiHeld[pitch] = me.sourceClient != 0 ? me.sourceClient : 255;
                         t->midi->liveNoteOn(static_cast<std::uint8_t>(pitch), me.data2);
                         midiTakeNoteOn(static_cast<std::size_t>(pianoTrack), static_cast<int>(pitch), me.data2);
                     }
                 } else if (me.type == MidiEventType::NoteOff) {
-                    if (midiHeld[pitch] != 0) {
+                    // (only the controller that holds the note lets go of it)
+                    if (midiHeld[pitch] != 0 && (midiHeld[pitch] == 255 || me.sourceClient == 0 || midiHeld[pitch] == me.sourceClient)) {
                         midiHeld[pitch] = 0;
                         if (t != nullptr) t->midi->liveNoteOff(static_cast<std::uint8_t>(pitch));
                         midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), static_cast<int>(pitch));
@@ -2149,6 +2172,9 @@ int main(int argc, char** argv) {
                 iv.trackName = t.track->name();
                 iv.colour = t.colour;
                 iv.midi = t.isMidi();
+                iv.audioInput = t.input.audio;
+                iv.midiSource = midiSourceText(t.input.midiSource);
+                iv.midiChannel = t.input.midiChannel;
                 if (t.isMidi()) {
                     const SynthSettings ss = t.midi->synthSettings();
                     iv.synthWave = static_cast<int>(ss.wave);
@@ -2430,6 +2456,28 @@ int main(int argc, char** argv) {
                     undoStack.execute(std::make_unique<SetTrackMixCommand>(
                         t, SetTrackMixCommand::Kind::Solo, t.isSolo() ? 1.0f : 0.0f, t.isSolo() ? 0.0f : 1.0f));
                 }
+                {   // where a take on this track comes from: every change is one undo step
+                    TrackInput after = t.input;
+                    const char* what = nullptr;
+                    if (!t.isMidi() && is.audioInputReady) {
+                        after.audio = std::clamp(is.newAudioInput, 0, 2);
+                        what = "Record Input";
+                    }
+                    if (t.isMidi() && is.midiSourceReady) {   // the next source
+                        const std::vector<std::string> list = midiSourceChoices(t.input.midiSource);
+                        const auto it = std::find(list.begin(), list.end(), t.input.midiSource);
+                        const std::size_t next = (static_cast<std::size_t>(it - list.begin()) + 1) % list.size();
+                        after.midiSource = list[next];
+                        what = "MIDI Input";
+                    }
+                    if (t.isMidi() && is.midiChannelReady) {
+                        after.midiChannel = std::clamp(t.input.midiChannel + is.midiChannelDelta, 0, 16);
+                        what = "MIDI Channel";
+                    }
+                    if (what != nullptr && after != t.input) {
+                        undoStack.execute(std::make_unique<SetTrackInputCommand>(t, t.input, after, what));
+                    }
+                }
                 if (t.isMidi()) {   // the track's synth: sliders follow the drag, a finished drag / reset / button is one undo step
                     const auto setField = [](SynthSettings& s, int idx, float v) {
                         (idx == 0 ? s.attack : idx == 1 ? s.decay : idx == 2 ? s.sustain : s.release) = v;
@@ -2557,6 +2605,7 @@ int main(int argc, char** argv) {
             }
             is.gainReady = is.panReady = is.muteReady = is.soloReady = is.commitReady = false;
             is.synthWaveReady = is.synthAdsrReady = false;
+            is.audioInputReady = is.midiSourceReady = is.midiChannelReady = false;
             is.sendLevelReady = is.sendEditReady = is.addSendReady = is.addBusReady = is.clipGainReady = false;
             is.renameReady = is.colourReady = is.fieldReady = false;
             is.uniqueReady = is.duplicateReady = false;

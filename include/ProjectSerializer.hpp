@@ -4,6 +4,7 @@
 #include "AudioClipData.hpp"
 #include "AutomationLane.hpp"
 #include "SynthSettings.hpp"
+#include "TrackInput.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -88,6 +89,7 @@ struct ProjectTrack {
     bool solo{false};
     bool isMidi{false};          // format 2
     SynthSettings synth;         // MIDI tracks: the synth sound (written only when it is not the default)
+    TrackInput input;            // where a take comes from (written only when it is not the default)
     std::uint8_t colour{0};      // format 2: palette index, 0 = none
     bool collapsed{false};       // timeline lane folded (an optional field: older files have none)
     bool automationOpen{false};  // automation lanes shown under the track (optional field)

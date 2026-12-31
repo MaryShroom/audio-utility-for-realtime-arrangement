@@ -31,6 +31,11 @@ struct InspectorView {
     // `synth` holds attack, decay (seconds), sustain (0..1) and release (seconds).
     int synthWave{1};
     std::array<float, 4> synth{0.01f, 0.1f, 0.7f, 0.2f};
+    // Where a take on this track comes from. Audio track: `audioInput` 0 both channels, 1 left, 2 right.
+    // MIDI track: `midiSource` is the text of the source button, `midiChannel` 0 = every channel, 1..16.
+    int audioInput{0};
+    std::string midiSource{"All inputs"};
+    int midiChannel{0};
 
     // The track's sends: on / off, which return bus, level 0..1, before or after the fader.
     // `sendSlots` of the 16 are shown; `buses` return buses exist.
@@ -124,6 +129,13 @@ struct InspectorState {
     bool soloReady{false};
     // MIDI track synth: a waveform button (one undo step), or an envelope slider held (drag kinds 5..8 = attack, decay,
     // sustain, release; the new value is `newSynthValue`, real units; the undo step comes with `commitReady`, kind 5..8).
+    // The track's input: a channel button (audio), the source button (a click = the next source, UiMain knows the
+    // list) or the channel [-] / [+] (MIDI); each is one undo step.
+    bool audioInputReady{false};
+    int newAudioInput{0};
+    bool midiSourceReady{false};
+    bool midiChannelReady{false};
+    int midiChannelDelta{0};
     bool synthWaveReady{false};
     int newSynthWave{1};
     bool synthAdsrReady{false};
@@ -260,6 +272,10 @@ public:
         std::array<SendRow, 16> send{};
         RectPx addSend{}, addBus{};        // "+ Send" and "+ Bus" (both stay in place; one is greyed out at its limit)
         RectPx name{}, type{}, vol{}, pan{}, mute{}, solo{}, clipName{}, clipInfo{};
+        RectPx inputTitle{};                    // the "Input" caption
+        std::array<RectPx, 3> audioIn{};        // audio track: both / left / right buttons
+        RectPx midiSource{};                    // MIDI track: the source button (all inputs / keyboard / a controller)
+        RectPx chDown{}, chValue{}, chUp{};     // MIDI track: [-] [Channel: all] [+]
         RectPx synthTitle{};                    // MIDI track: the "Synth" caption
         std::array<RectPx, 4> synthWave{};      // sine, saw, square, triangle buttons
         std::array<RectPx, 4> synthAdsr{};      // attack, decay, sustain, release sliders

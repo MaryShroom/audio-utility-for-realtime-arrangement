@@ -48,8 +48,6 @@ SettingsDropdown::Geometry SettingsDropdown::computeGeometry(RectPx button, int 
     y += kBtnH + kBtnGap;
     g.clickButton = RectPx{innerX, y, innerW, kBtnH};
     y += kBtnH + kBtnGap;
-    g.recordButton = RectPx{innerX, y, innerW, kBtnH};
-    y += kBtnH + kBtnGap;
     g.monitorButton = RectPx{innerX, y, innerW, kBtnH};
     y += kBtnH + kBtnGap;
     g.countInButton = RectPx{innerX, y, innerW, kBtnH};
@@ -121,10 +119,6 @@ bool SettingsDropdown::update(SettingsDropdownState& state, const MouseInputStat
     }
     if (pointInRect(g.clickButton, mouse.x, mouse.y)) {
         settings.clickFollowsSound = !settings.clickFollowsSound;
-        changed = true;
-    }
-    if (pointInRect(g.recordButton, mouse.x, mouse.y)) {
-        settings.recordInput = (settings.recordInput + 1) % 3;
         changed = true;
     }
     if (pointInRect(g.monitorButton, mouse.x, mouse.y)) {
@@ -209,14 +203,6 @@ void SettingsDropdown::render(QuadBatch& batch, const AppSettings& settings, con
         paint.outline(g.clickButton, screen, theme::kInk);
         text.centred(settings.clickFollowsSound ? "Click: follows the sound" : "Click: on the playhead",
                      g.clickButton, screen, theme::kInk);
-    }
-
-    {
-        const bool hot = pointInRect(g.recordButton, mouse.x, mouse.y);
-        paint.fill(g.recordButton, screen, hot ? theme::kGrid : theme::kPaper);
-        paint.outline(g.recordButton, screen, theme::kInk);
-        const char* names[3] = {"Record input: both channels", "Record input: left channel", "Record input: right channel"};
-        text.centred(names[std::clamp(settings.recordInput, 0, 2)], g.recordButton, screen, theme::kInk);
     }
 
     {

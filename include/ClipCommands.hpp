@@ -204,6 +204,23 @@ private:
     std::string label_;
 };
 
+// Changes where a track records from (audio channels / MIDI source and channel).
+class SetTrackInputCommand final : public Command {
+public:
+    SetTrackInputCommand(MixerTrack& track, TrackInput before, TrackInput after, std::string label)
+        : track_(&track), before_(std::move(before)), after_(std::move(after)), label_(std::move(label)) {}
+
+    [[nodiscard]] std::string label() const override { return label_; }
+    void execute() override { if (track_) track_->input = after_; }
+    void undo() override { if (track_) track_->input = before_; }
+
+private:
+    MixerTrack* track_;
+    TrackInput before_;
+    TrackInput after_;
+    std::string label_;
+};
+
 // Replaces a track's automation lanes (adding, moving or deleting a point, changing a shape). The curve
 // may already be set when the command runs (a point drag publishes as it goes); executing again is harmless.
 // The track must outlive the command: clear the undo stack when tracks are removed.

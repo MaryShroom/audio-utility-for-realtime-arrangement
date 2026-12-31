@@ -68,7 +68,6 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         take("timeline_zoom", 4, 160, out.timelineZoom);
         take("timeline_snap", 0, 4, out.timelineSnap);
         take("theme", 0, 2, out.theme);
-        take("record_input", 0, 2, out.recordInput);
         take("record_offset_ms", -1, 500, out.recordOffsetMs);
         take("count_in_bars", 0, 2, out.countInBars);
         const auto takeFlag = [&](const char* name, bool& dst) {
@@ -118,7 +117,6 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "timeline_follow=" << (timelineFollow ? 1 : 0) << '\n'
         << "menus_own_window=" << (menusOwnWindow ? 1 : 0) << '\n'
         << "click_follows_sound=" << (clickFollowsSound ? 1 : 0) << '\n'
-        << "record_input=" << recordInput << '\n'
         << "record_offset_ms=" << recordOffsetMs << '\n'
         << "monitor_input=" << (monitorInput ? 1 : 0) << '\n'
         << "count_in_bars=" << countInBars << '\n'

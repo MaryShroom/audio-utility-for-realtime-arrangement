@@ -183,6 +183,17 @@ JsonValue serializeSynth(const SynthSettings& s) {
     return JsonValue(std::move(obj));
 }
 
+JsonValue serializeInput(const TrackInput& in, bool isMidi) {
+    JsonValue::Object obj;
+    if (isMidi) {
+        obj.emplace("midiSource", JsonValue(in.midiSource));
+        obj.emplace("midiChannel", JsonValue(in.midiChannel));
+    } else {
+        obj.emplace("audio", JsonValue(in.audio));
+    }
+    return JsonValue(std::move(obj));
+}
+
 JsonValue serializeSends(const std::vector<ProjectSendSlot>& sends) {
     JsonValue::Array arr;
     arr.reserve(sends.size());
@@ -426,6 +437,7 @@ JsonValue serializeTracks(const std::vector<ProjectTrack>& tracks) {
         obj.emplace("clips", serializeClips(tr.clips));
         if (tr.isMidi) obj.emplace("midiInstances", serializeMidiInstances(tr.midiInstances));
         if (tr.isMidi && tr.synth != SynthSettings{}) obj.emplace("synth", serializeSynth(tr.synth));
+        if (tr.input != TrackInput{}) obj.emplace("input", serializeInput(tr.input, tr.isMidi));
         obj.emplace("automationLanes", serializeAutomationLanes(tr.automationLanes));
         obj.emplace("sends", serializeSends(tr.sends));
         if (!tr.fx.empty()) obj.emplace("fx", serializeEffects(tr.fx));
@@ -708,6 +720,17 @@ ProjectLoadResult loadProjectFromFile(
                 if (const auto v = getNumberField(*synth, "sustain")) ss.sustain = static_cast<float>(*v);
                 if (const auto v = getNumberField(*synth, "release")) ss.release = static_cast<float>(*v);
                 track.synth = ss.sanitized();
+            }
+
+            if (const JsonValue* in = getField(trVal, "input"); in && in->isObject()) {   // optional: older files have none
+                TrackInput ti;
+                if (track.isMidi) {
+                    if (const auto src = getStringField(*in, "midiSource")) ti.midiSource = *src;
+                    if (const auto ch = getIntField(*in, "midiChannel")) ti.midiChannel = *ch;
+                } else if (const auto a = getIntField(*in, "audio")) {
+                    ti.audio = *a;
+                }
+                track.input = ti.sanitized();
             }
 
             if (const JsonValue* instArr = getField(trVal, "midiInstances"); instArr && instArr->isArray()) {

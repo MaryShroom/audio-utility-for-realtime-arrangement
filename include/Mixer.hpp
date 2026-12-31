@@ -8,6 +8,7 @@
 #include "MidiTrack.hpp"
 #include "ClapHost.hpp"
 #include "FxChain.hpp"
+#include "TrackInput.hpp"
 #include "LatencyCompensator.hpp"
 #include "MidiInput.hpp"
 #include "Transport.hpp"
@@ -168,6 +169,7 @@ struct MixerTrack {
     bool compDelayHot{false};   // the delay line holds sound (to be cleared when the track is skipped)
     std::uint8_t colour{0};   // palette index for the UI (0 = none). UI thread only.
     bool collapsed{false};    // timeline lane folded to a thin strip. UI thread only.
+    TrackInput input;         // where a take on this track comes from (audio channels / MIDI source and channel). UI thread only.
     bool recArm{false};       // the track's record dot is on: Record puts a take here (one track at a time). UI thread only.
     bool automationOpen{false};   // the timeline shows this track's automation lanes under it. UI thread only.
     KnobWatch watch;

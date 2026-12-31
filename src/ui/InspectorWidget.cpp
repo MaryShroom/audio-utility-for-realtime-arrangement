@@ -104,6 +104,27 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
             g.mute = RectPx{boxX, y, 30.0f, kBtnH};
             g.solo = RectPx{boxX + 36.0f, y, 30.0f, kBtnH};
             y += kBtnH;
+            {   // where a take comes from
+                y += 14.0f;
+                g.inputTitle = RectPx{x, y, w, 16.0f};
+                y += 16.0f + 4.0f;
+                if (m.midi) {
+                    g.midiSource = RectPx{x, y, w, kBtnH};
+                    y += kBtnH + 4.0f;
+                    const float stepW = std::min(24.0f, w * 0.2f);
+                    g.chDown = RectPx{x, y, stepW, kBtnH};
+                    g.chValue = RectPx{x + stepW + 2.0f, y, std::max(0.0f, w - 2.0f * stepW - 4.0f), kBtnH};
+                    g.chUp = RectPx{x + w - stepW, y, stepW, kBtnH};
+                    y += kBtnH;
+                } else {
+                    const float gap = 3.0f;
+                    const float bw = std::max(0.0f, (w - gap * 2.0f) / 3.0f);
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        g.audioIn[i] = RectPx{x + static_cast<float>(i) * (bw + gap), y, bw, kBtnH};
+                    }
+                    y += kBtnH;
+                }
+            }
             if (m.midi) {   // the track's own synth: waveform buttons, then attack / decay / sustain / release
                 y += 14.0f;
                 g.synthTitle = RectPx{x, y, w, 16.0f};
@@ -694,6 +715,25 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
         }
         return;
     }
+    if (v.hasTrack && !v.midi) {
+        for (int i = 0; i < 3; ++i) {
+            if (!at(g.audioIn[static_cast<std::size_t>(i)])) continue;
+            if (v.audioInput != i) { s.audioInputReady = true; s.newAudioInput = i; }
+            return;
+        }
+    }
+    if (v.hasTrack && v.midi) {
+        if (at(g.midiSource)) { s.midiSourceReady = true; return; }
+        if (at(g.chDown) || at(g.chUp)) {
+            s.midiChannelReady = true;
+            s.midiChannelDelta = at(g.chUp) ? 1 : -1;
+            return;
+        }
+        if (at(g.chValue)) {   // a click on the number: back to every channel
+            if (v.midiChannel != 0) { s.midiChannelReady = true; s.midiChannelDelta = -v.midiChannel; }
+            return;
+        }
+    }
     for (int i = 0; i < 4; ++i) {
         const auto k = static_cast<std::size_t>(i);
         if (at(g.synthWave[k])) {
@@ -849,6 +889,19 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
 
             button(g.mute, "M", v.mute, true);
             button(g.solo, "S", v.solo, true);
+
+            words.text("Input", g.inputTitle.x, g.inputTitle.y, body, theme::kSoft);
+            if (v.midi) {
+                button(g.midiSource, fitTextEllipsis(font, v.midiSource.c_str(), g.midiSource.w - 8.0f).c_str(), false, true);
+                button(g.chDown, "-", false, v.midiChannel > 0);
+                button(g.chUp, "+", false, v.midiChannel < 16);
+                paint.outline(g.chValue, body, theme::kInk);
+                const std::string ch = v.midiChannel == 0 ? "Channel: all" : "Channel: " + std::to_string(v.midiChannel);
+                words.centred(ch.c_str(), g.chValue, body, theme::kInk);
+            } else {
+                const char* ins[3] = {"Both", "Left", "Right"};
+                for (std::size_t i = 0; i < 3; ++i) button(g.audioIn[i], ins[i], v.audioInput == static_cast<int>(i), true);
+            }
 
             if (v.midi) {   // the synth of this track
                 words.text("Synth", g.synthTitle.x, g.synthTitle.y, body, theme::kSoft);

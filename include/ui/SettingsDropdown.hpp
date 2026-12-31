@@ -33,7 +33,6 @@ public:
         std::array<RectPx, 3> theme{};   // Paper / Dark / Blueprint
         RectPx menuButton{};   // "Menus: in window / own window"
         RectPx clickButton{};  // "Click: follows sound / on playhead"
-        RectPx recordButton{}; // "Record input: both / left / right"
         RectPx monitorButton{}; // "Monitor input: off / on"
         RectPx countInButton{}; // "Count-in: off / 1 bar / 2 bars"
         RectPx midiLabel{};     // "MIDI controllers" (and the line "none found" under it)
