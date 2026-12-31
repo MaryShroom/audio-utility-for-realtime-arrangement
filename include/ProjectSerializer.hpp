@@ -142,6 +142,7 @@ struct ProjectSession {
     ProjectLoopData loop;                         // format 2
     bool autoRecord{false};                       // the AUTO button was on (written only when on)
     std::vector<ProjectReturnBus> returnBuses;
+    ProjectReturnBus master;   // the master fader: only the automation lanes and whether they are shown are used (its level is not saved)
 
     [[nodiscard]] std::shared_ptr<const AudioClipData> findAudioSource(const std::string& sourceId) const noexcept {
         for (const auto& src : audioSources) {

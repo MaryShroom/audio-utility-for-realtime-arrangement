@@ -151,7 +151,7 @@ std::size_t AutomationRecorder::finish(Mixer& mixer, UndoStack& undo) {
         MixerTrack* track = nullptr;
         ReturnBus* bus = nullptr;
         if (isBus) {
-            if (index >= kMaxReturnBuses) continue;
+            if (index > kMaxReturnBuses) continue;   // (kMaxReturnBuses itself is the master strip)
             bus = &mixer.returnBusAt(index);
             rig = &bus->automation;
         } else {

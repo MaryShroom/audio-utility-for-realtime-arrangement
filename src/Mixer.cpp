@@ -157,6 +157,7 @@ void Mixer::restartAutomation() noexcept {
         if (tracks_[i]) tracks_[i]->automation.restart();
     }
     for (ReturnBus& bus : returnBuses_) bus.automation.restart();
+    master_.automation.restart();
     // What a plugin's own window changed before this play is not a hand on a lane's knob (see applyAutomation).
     for (std::size_t i = 0; i < trackCount_.load(std::memory_order_acquire) && i < kMaxTracks; ++i) {
         if (tracks_[i]) tracks_[i]->fx.clearClapMoves();
@@ -167,6 +168,7 @@ void Mixer::restartAutomation() noexcept {
         if (tracks_[i]) tracks_[i]->watch.reset();
     }
     for (ReturnBus& bus : returnBuses_) bus.watch.reset();
+    master_.watch.reset();
 }
 
 void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::size_t trackCount, std::size_t busCount,
@@ -461,6 +463,25 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
                        WatchDelays{plan.total, plan.total, plan.slowestTrack, 0, plan.slowestTrack});
         }
         bus.fx.clearClapMoves();
+    }
+
+    // The master fader: its lane (gain only) moves the engine's master gain, read at the very end of the mix.
+    if (std::atomic<float>* const gainRef = masterGainRef_.load(std::memory_order_acquire); gainRef != nullptr) {
+        const auto owner = static_cast<std::uint16_t>(AutomationTakeSample::kBusFlag | kMaxReturnBuses);
+        const auto now = [&]() noexcept { return gainRef->load(std::memory_order_acquire); };
+        master_.automation.forEach([&](const AutomationRig::Entry& e, State& st) noexcept {
+            if (e.lane.recordMode() == AutomationRecordMode::Write) st.overridden = true;
+            if (e.target.kind != Kind::Gain) return;
+            if (drive(st, now(), [&] {
+                    gainRef->store(std::clamp(valueAt(e.lane, plan.total), 0.0f, kMasterGainMax), std::memory_order_release);
+                    return now();
+                }))
+                record(owner, e, st, now(), plan.total);
+        });
+        if (autoRec) {
+            watchOwner(master_.watch, master_.automation, master_.fx, owner, true, now(), 0.0f, false, nullptr,
+                       WatchDelays{plan.total, plan.total, plan.total, 0, 0});
+        }
     }
 }
 

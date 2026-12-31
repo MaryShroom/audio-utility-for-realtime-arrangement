@@ -487,6 +487,12 @@ std::string projectToJson(const ProjectSession& session) {
     if (session.autoRecord) root.emplace("autoRecord", JsonValue(true));
     root.emplace("midiClips", serializeMidiClips(session.midiClips));
     root.emplace("returnBuses", serializeReturnBuses(session.returnBuses));
+    if (!session.master.automationLanes.empty() || session.master.automationOpen) {   // (only when it has something)
+        JsonValue::Object m;
+        if (session.master.automationOpen) m.emplace("automationOpen", JsonValue(true));
+        if (!session.master.automationLanes.empty()) m.emplace("automationLanes", serializeAutomationLanes(session.master.automationLanes));
+        root.emplace("master", JsonValue(std::move(m)));
+    }
     return stringifyJson(JsonValue(std::move(root)), 2);
 }
 
@@ -877,6 +883,11 @@ ProjectLoadResult loadProjectFromFile(
             bus.automationLanes = parseLanes(bVal);
             out.returnBuses.push_back(bus);
         }
+    }
+
+    if (const JsonValue* mVal = getField(root, "master"); mVal && mVal->isObject()) {
+        if (const auto open = getBoolField(*mVal, "automationOpen")) out.master.automationOpen = *open;
+        out.master.automationLanes = parseLanes(*mVal);
     }
 
     return ProjectLoadResult{.session = std::move(out), .error = {}};

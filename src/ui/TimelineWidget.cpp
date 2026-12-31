@@ -103,7 +103,13 @@ struct Geo {
 // Lane heights. A collapsed track is a thin strip; all lane maths goes through these four.
 // Automation owners: the tracks (index 0 .. trackCount-1), then the return buses (trackCount + bus number). A bus
 // has a thin row at the bottom of the timeline and, when its "A" button is on, lanes under it like a track's.
-std::size_t ownerCountOf(const Mixer* mixer) noexcept { return mixer != nullptr ? mixer->trackCount() + mixer->returnBusCount() : 0; }
+// The last owner is the master fader (it only ever has a gain lane).
+std::size_t ownerCountOf(const Mixer* mixer) noexcept { return mixer != nullptr ? mixer->trackCount() + mixer->returnBusCount() + 1 : 0; }
+// Which ReturnBus an owner past the tracks is: its bus number, or kMaxReturnBuses (Mixer::returnBusAt) for the master.
+std::size_t busSlotOf(const Mixer& mixer, std::size_t o) noexcept {
+    const std::size_t b = o - mixer.trackCount();
+    return b < mixer.returnBusCount() ? b : kMaxReturnBuses;
+}
 bool isBusOwner(const Mixer& mixer, std::size_t o) noexcept { return o >= mixer.trackCount(); }
 // No such owner (or a removed track): nothing to edit.
 bool ownerGone(const Mixer& mixer, std::size_t o) noexcept {
@@ -111,21 +117,21 @@ bool ownerGone(const Mixer& mixer, std::size_t o) noexcept {
     return !isBusOwner(mixer, o) && mixer.trackAt(o).isRemoved();
 }
 AutomationRig& rigAt(Mixer& mixer, std::size_t o) {
-    return isBusOwner(mixer, o) ? mixer.returnBusAt(o - mixer.trackCount()).automation : mixer.trackAt(o).automation;
+    return isBusOwner(mixer, o) ? mixer.returnBusAt(busSlotOf(mixer, o)).automation : mixer.trackAt(o).automation;
 }
 const AutomationRig& rigAt(const Mixer& mixer, std::size_t o) {
-    return isBusOwner(mixer, o) ? mixer.returnBusAt(o - mixer.trackCount()).automation : mixer.trackAt(o).automation;
+    return isBusOwner(mixer, o) ? mixer.returnBusAt(busSlotOf(mixer, o)).automation : mixer.trackAt(o).automation;
 }
 bool& openAt(Mixer& mixer, std::size_t o) {
-    return isBusOwner(mixer, o) ? mixer.returnBusAt(o - mixer.trackCount()).automationOpen : mixer.trackAt(o).automationOpen;
+    return isBusOwner(mixer, o) ? mixer.returnBusAt(busSlotOf(mixer, o)).automationOpen : mixer.trackAt(o).automationOpen;
 }
 AutomationTargetInfo infoAt(const Mixer& mixer, std::size_t o, const AutomationTarget& target) {
-    return isBusOwner(mixer, o) ? describeTarget(target, mixer.returnBusAt(o - mixer.trackCount()))
+    return isBusOwner(mixer, o) ? describeTarget(target, mixer.returnBusAt(busSlotOf(mixer, o)))
                                 : describeTarget(target, mixer.trackAt(o));
 }
 // Who the recorder files the takes under: a track's index, or kBusFlag | the bus number.
 std::uint16_t recorderOwnerAt(const Mixer& mixer, std::size_t o) noexcept {
-    return isBusOwner(mixer, o) ? static_cast<std::uint16_t>(AutomationTakeSample::kBusFlag | (o - mixer.trackCount()))
+    return isBusOwner(mixer, o) ? static_cast<std::uint16_t>(AutomationTakeSample::kBusFlag | busSlotOf(mixer, o))
                                 : static_cast<std::uint16_t>(o);
 }
 
@@ -160,7 +166,7 @@ float laneHeight(const Mixer* mixer, std::size_t i) noexcept {
 // The automation lanes under track i (when it is open and not folded): one row per lane, then the "+ lane" row.
 float autoHeight(const Mixer* mixer, std::size_t i) noexcept {
     if (mixer != nullptr && i >= mixer->trackCount() && i < ownerCountOf(mixer)) {
-        const ReturnBus& b = mixer->returnBusAt(i - mixer->trackCount());
+        const ReturnBus& b = mixer->returnBusAt(busSlotOf(*mixer, i));
         if (!b.automationOpen) return 0.0f;
         return static_cast<float>(b.automation.entries().size()) * TimelineWidget::kAutoRowH + TimelineWidget::kAutoAddH;
     }
@@ -611,7 +617,7 @@ std::vector<AutoCandidate> autoCandidates(const Mixer& mixer, std::size_t owner)
     std::vector<AutoCandidate> out;
     std::vector<std::string> taken;
     const bool bus = isBusOwner(mixer, owner);
-    const FxChain& fx = bus ? mixer.returnBusAt(owner - mixer.trackCount()).fx : mixer.trackAt(owner).fx;
+    const FxChain& fx = bus ? mixer.returnBusAt(busSlotOf(mixer, owner)).fx : mixer.trackAt(owner).fx;
     for (const auto& e : rigAt(mixer, owner).entries()) taken.push_back(e.lane.targetParam());
     const auto add = [&](const AutomationTarget& target, const std::string& prefix) {
         const std::string id = target.toString();
@@ -2903,10 +2909,10 @@ void TimelineWidget::render(
                 if (top + kBusRowH < g.heads.y || top > g.heads.y + g.heads.h) continue;
                 paint.fill(RectPx{g.heads.x + 1.0f, top, kHeadW - 1.0f, kBusRowH}, g.heads, theme::kGrid);
                 fillHairlineH(paint, g.heads.x, top + kBusRowH - 1.0f, kHeadW, g.heads, theme::kSoft);
-                const std::string name = mixer->busName(i - tracks);
+                const std::string name = mixer->returnBusAt(busSlotOf(*mixer, i)).isMaster ? std::string("Master") : mixer->busName(i - tracks);
                 const std::string fitted = fitTextCached(smallFont, name, kHeadW - kHeadPadLeftC - 8.0f - 18.0f - 6.0f, EllipsisMode::End);
                 smallWords.text(fitted.c_str(), g.heads.x + kHeadPadLeftC, top + 7.0f, g.heads, theme::kInk);
-                drawHeaderButton(paint, smallWords, busAutoButtonRect(g.heads.x, top), g.heads, "A", mixer->returnBusAt(i - tracks).automationOpen);
+                drawHeaderButton(paint, smallWords, busAutoButtonRect(g.heads.x, top), g.heads, "A", mixer->returnBusAt(busSlotOf(*mixer, i)).automationOpen);
             }
 
             // 5b. Automation lanes: a name for each row, under the track's (or bus's) header

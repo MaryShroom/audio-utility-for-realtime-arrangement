@@ -410,6 +410,7 @@ int main(int argc, char** argv) {
     std::vector<float> clickScratch2(kPeriodFrames, 0.0f);
 
     engine.setMasterGain(1.25f);
+    mixer.attachMasterGain(engine.masterGainAtomic());   // (the master lane moves this fader)
 
     MidiPatternStore patternStore;
     const std::uint32_t demoPatternId = patternStore.add("Pattern 1");
@@ -715,6 +716,7 @@ int main(int argc, char** argv) {
         mixer.setMidiSource(&patternStore, &transport);
         mixer.silenceMidiTracks();   // engine is stopped: safe
         mixer.prepare(kPeriodFrames, static_cast<double>(engine.sampleRate()));
+        mixer.attachMasterGain(engine.masterGainAtomic());   // (the master lane may move the fader again)
         engine.start();
     };
     const auto toggleRender = [&]() {
@@ -747,6 +749,7 @@ int main(int argc, char** argv) {
         transport.stop();
         engine.stop();
         mixer.silenceMidiTracks();
+        mixer.attachMasterGain(nullptr);   // a render does not use the master fader: its lane must not move it either
         mixer.setMidiSource(&patternStore, &renderTransport);
         auto job = std::make_unique<OfflineRenderJob>();
         if (!job->start(session, mixer, cfg, &renderTransport)) {

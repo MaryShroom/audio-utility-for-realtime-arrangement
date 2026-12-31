@@ -28,6 +28,8 @@
 static constexpr std::size_t kMaxSendsPerTrack = 16;
 static constexpr std::size_t kDefaultSendSlots = 4;
 static constexpr std::size_t kMaxReturnBuses = 16;
+// The master fader's top (the UI's fader and the master lane share it).
+static constexpr float kMasterGainMax = 1.5f;
 static constexpr std::size_t kDefaultReturnBuses = 4;
 static constexpr std::size_t kMaxBusNameBytes = 31;   // fits a mixer strip's name box (UiSnapshot name[32])
 static constexpr std::size_t kMaxTracks = 32;
@@ -92,6 +94,7 @@ struct ReturnBus {
     FxChain fx;   // built-in effects, after the CLAP plugin and before the bus fader
     AutomationRig automation;   // the lanes that move this bus's knobs while it plays (publish: UI thread)
     bool automationOpen{false};   // the timeline shows this bus's automation lanes. UI thread only.
+    bool isMaster{false};         // the master strip (Mixer::masterStrip): only a gain lane makes sense there; it moves the engine's master gain
     KnobWatch watch;
     // Plugin delay compensation: holds the bus back so it lines up with the slowest bus. Audio thread only.
     SampleDelayLine compDelay;
@@ -248,7 +251,7 @@ struct MixerTrack {
 
 class Mixer {
 public:
-    Mixer() = default;
+    Mixer() { master_.isMaster = true; }
 
     // Call on control/setup thread before real-time rendering to reserve scratch capacity.
     // `sampleRate` is for the synths of the MIDI tracks (existing ones are re-prepared).
@@ -348,13 +351,20 @@ public:
     // attached with setClapPlugin() is not part of it). 0 when no effect has latency.
     [[nodiscard]] std::uint32_t totalLatencySamples() const noexcept;
 
+    // Index kMaxReturnBuses is the master strip (it carries the master's automation lanes, nothing else).
     [[nodiscard]] ReturnBus& returnBusAt(std::size_t index) {
-        return returnBuses_.at(index);
+        return index == kMaxReturnBuses ? master_ : returnBuses_.at(index);
     }
 
     [[nodiscard]] const ReturnBus& returnBusAt(std::size_t index) const {
-        return returnBuses_.at(index);
+        return index == kMaxReturnBuses ? master_ : returnBuses_.at(index);
     }
+
+    [[nodiscard]] ReturnBus& masterStrip() noexcept { return master_; }
+    [[nodiscard]] const ReturnBus& masterStrip() const noexcept { return master_; }
+
+    // The master fader's value (the audio engine owns it); the master lane writes it. Call once before the audio starts.
+    void attachMasterGain(std::atomic<float>* gain) noexcept { masterGainRef_.store(gain, std::memory_order_release); }
 
     // The names of the return buses. UI thread only (the audio thread never reads them).
     // Empty = not named: busName() then gives "Bus N".
@@ -444,6 +454,8 @@ private:
     const Transport* midiTransport_{nullptr};
 
     std::array<ReturnBus, kMaxReturnBuses> returnBuses_{};
+    ReturnBus master_{};   // not routed: holds the master fader's automation
+    std::atomic<std::atomic<float>*> masterGainRef_{nullptr};
     std::array<std::string, kMaxReturnBuses> busNames_{};
     std::atomic<std::size_t> returnBusesInUse_{kDefaultReturnBuses};
 

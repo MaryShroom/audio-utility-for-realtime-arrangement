@@ -194,5 +194,10 @@ AutomationTargetInfo describeTarget(const AutomationTarget& target, const MixerT
 }
 
 AutomationTargetInfo describeTarget(const AutomationTarget& target, const ReturnBus& bus) {
+    if (bus.isMaster) {   // the master fader has a gain and nothing else
+        AutomationTargetInfo info;
+        if (target.kind == AutomationTarget::Kind::Gain) info = {true, false, 0.0f, kMasterGainMax, 1.0f, "Gain"};
+        return info;
+    }
     return describeCommon(target, bus.fx, true, nullptr, 0);
 }

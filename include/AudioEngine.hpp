@@ -48,6 +48,8 @@ public:
 
     void setMasterGain(float gain) noexcept;
     float masterGain() const noexcept;
+    // The master fader's value itself, for the mixer: the master automation lane writes it (see Mixer::attachMasterGain).
+    [[nodiscard]] std::atomic<float>* masterGainAtomic() noexcept { return &masterGain_; }
 
     void setMuted(bool muted) noexcept;
     bool isMuted() const noexcept;
