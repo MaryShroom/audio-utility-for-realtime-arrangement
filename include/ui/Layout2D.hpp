@@ -1,5 +1,7 @@
 #pragma once
 
+// 2D drawing and input basics. Pixel coordinates start at the top left; QuadBatch takes NDC (-1..1).
+
 #include "ui/QuadBatch.hpp"
 
 #include <SDL2/SDL_opengl.h>
@@ -184,7 +186,7 @@ inline void addRectPx(
     batch.addQuad(ndc.left, ndc.bottom, ndc.right, ndc.top, r, g, b);
 }
 
-// Computes UI
+// Computes the main window's panel rectangles, folding panels that do not fit.
 [[nodiscard]] inline MainLayout computeMainLayout(
     int viewportW,
     int viewportH,

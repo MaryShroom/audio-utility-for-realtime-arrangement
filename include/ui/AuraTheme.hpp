@@ -99,7 +99,7 @@ namespace aura::ui {
                 kTrackColours[0] = {0.0f, 0.0f, 0.0f};
                 return;
             }
-            // Paper: the original palette, ported from AuraUi.cpp.
+            // Paper: the original palette.
             kInk   = rgb(40, 40, 40);
             kSoft  = rgb(150, 150, 148);
             kGrid  = rgb(205, 205, 202);

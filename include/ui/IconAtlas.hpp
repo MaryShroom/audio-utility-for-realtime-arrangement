@@ -1,5 +1,7 @@
 #pragma once
 
+// Icons rasterized into one texture. Owns a GL texture: build and shutdown need a current GL context.
+
 #include "ui/AuraTheme.hpp"
 #include "ui/IconData.hpp"
 #include "ui/Layout2D.hpp"

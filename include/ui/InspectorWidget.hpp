@@ -207,7 +207,7 @@ struct InspectorState {
     double fieldSeconds{0.0};
 };
 
-// The right panel: TRACK (name, colour, volume, pan, mute, solo) and CLIP (the selected clip).
+// The right panel, with four tabs: TRACK, SENDS, CLIP and FX.
 class InspectorWidget {
 public:
     static constexpr float kPad = 8.0f;

@@ -1,5 +1,7 @@
 #pragma once
 
+// Baked ASCII glyph texture. Owns a GL texture: bake and destroy need a current GL context.
+
 #include "ui/Layout2D.hpp"
 
 #include <cstdint>

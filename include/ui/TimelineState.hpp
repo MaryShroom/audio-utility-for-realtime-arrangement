@@ -12,7 +12,7 @@
 
 namespace aura::ui {
 
-    // Things the timeline remembers between frames. main.cpp owns one of these.
+    // Things the timeline remembers between frames. UiMain.cpp owns one of these.
     struct TimelineState {
         enum class Drag : std::uint8_t { None, Ruler, VScroll, HScroll, ClipMove, ClipTrimStart, ClipTrimEnd, FadeIn, FadeOut,
                           Region, LoopStart, LoopEnd, LaneResize, AutoPoint, AutoItem, VScrollBus, PaneSplit };

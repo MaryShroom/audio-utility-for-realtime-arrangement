@@ -65,7 +65,8 @@ inline void copyTrackName(TrackSnapshot& dst, const char* src) noexcept {
     dst.name[sizeof(dst.name) - 1] = '\0';
 }
 
-// Double-buffered publisher/consumer using an atomic active-read index.
+// Double-buffered publisher/consumer using an atomic active-read index. Both calls are on the UI thread
+// today; a writer on another thread could overwrite the buffer while read() copies it.
 class SnapshotBridge {
 public:
     void publish(const UiSnapshot& next) noexcept {

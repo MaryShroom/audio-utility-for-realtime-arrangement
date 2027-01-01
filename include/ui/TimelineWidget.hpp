@@ -23,7 +23,7 @@ class QuadBatch;
 
 class TimelineWidget {
 public:
-    // Sizes in pixels. Same numbers as AuraUi.
+    // Sizes in pixels.
     static constexpr float kTitleH = 22.0f;
     static constexpr float kMarkerH = 14.0f;     // strip above the ruler for markers / flags (placeholder)
     static constexpr float kRulerH = 24.0f;

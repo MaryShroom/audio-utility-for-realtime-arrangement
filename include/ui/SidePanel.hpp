@@ -33,7 +33,7 @@ struct SidePanelState {
     RectPx floatDragStartRect{};
 };
 
-// Empty resizable/collapsible side panel header + empty body frame ready for future widgets.
+// Resizable, collapsible, floatable side panel frame; the browser and the inspector draw inside it.
 class SidePanel {
 public:
     static constexpr float kHeaderH = 22.0f;

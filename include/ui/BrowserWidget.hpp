@@ -179,7 +179,7 @@ public:
     [[nodiscard]] static float cardsHeight(const BrowserState& s) noexcept;
     [[nodiscard]] static RectPx cardRect(const BrowserState& s, RectPx body, int card) noexcept;   // on screen
     [[nodiscard]] static RectPx newPatternRect(const BrowserState& s, RectPx body) noexcept;       // on screen
-    // The two buttons under the CLIPS list: 0 = Rename, 1 = Duplicate, 2 = Delete (they act on the selected pattern).
+    // The three buttons under the CLIPS list: 0 = Rename, 1 = Duplicate, 2 = Delete (they act on the selected pattern).
     [[nodiscard]] static RectPx actionRect(RectPx body, int index) noexcept;
     // True when a pattern card is selected (the buttons work).
     [[nodiscard]] static bool patternSelected(const BrowserState& s) noexcept;
