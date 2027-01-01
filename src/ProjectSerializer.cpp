@@ -190,6 +190,7 @@ JsonValue serializeInput(const TrackInput& in, bool isMidi) {
         obj.emplace("midiChannel", JsonValue(in.midiChannel));
     } else {
         obj.emplace("audio", JsonValue(in.audio));
+        if (!in.audioDevice.empty()) obj.emplace("device", JsonValue(in.audioDevice));
     }
     return JsonValue(std::move(obj));
 }
@@ -733,8 +734,9 @@ ProjectLoadResult loadProjectFromFile(
                 if (track.isMidi) {
                     if (const auto src = getStringField(*in, "midiSource")) ti.midiSource = *src;
                     if (const auto ch = getIntField(*in, "midiChannel")) ti.midiChannel = *ch;
-                } else if (const auto a = getIntField(*in, "audio")) {
-                    ti.audio = *a;
+                } else {
+                    if (const auto a = getIntField(*in, "audio")) ti.audio = *a;
+                    if (const auto dev = getStringField(*in, "device")) ti.audioDevice = *dev;
                 }
                 track.input = ti.sanitized();
             }

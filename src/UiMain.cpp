@@ -8,6 +8,7 @@
 #include "MidiClip.hpp"
 #include "MidiTrack.hpp"
 #include "Metronome.hpp"
+#include "AudioDevices.hpp"
 #include "MidiPorts.hpp"
 #include "MonitorRing.hpp"
 #include "UndoStack.hpp"
@@ -1063,6 +1064,20 @@ int main(int argc, char** argv) {
         const bool on = std::find(settings.midiControllers.begin(), settings.midiControllers.end(), src) != settings.midiControllers.end();
         return on ? src : src + " (off in Settings)";
     };
+    // The input devices an audio track can pick, in the order the device button steps through them: the app's own
+    // choice (settings.conf), then the devices found. A device saved in the project that is not here now stays last.
+    std::vector<AudioInputDevice> audioInputs = listAudioInputs();
+    const auto audioDeviceChoices = [&](const std::string& current) {
+        std::vector<std::string> list{std::string()};
+        for (const AudioInputDevice& d : audioInputs) list.push_back(d.name);
+        if (std::find(list.begin(), list.end(), current) == list.end()) list.push_back(current);
+        return list;
+    };
+    const auto audioDeviceText = [&](const std::string& dev) -> std::string {
+        if (dev.empty()) return settings.captureDevice == "default" ? std::string("Default input") : "Default input (" + settings.captureDevice + ")";
+        for (const AudioInputDevice& d : audioInputs) if (d.name == dev) return d.name == "default" ? d.label : d.label + " [" + d.name + "]";
+        return dev + " (not found)";
+    };
     // The name of the controller an event came from ("" when it is not known): what a track's source filter compares.
     const auto midiSourceOf = [&](int id) -> std::string {
         for (const MidiSource& s : midiSources) if (midiIdOf(s) == id) return s.name;
@@ -1128,7 +1143,8 @@ int main(int argc, char** argv) {
             if (!fs::exists(target, ec)) break;
         }
         RecordConfig cfg;
-        cfg.device = settings.captureDevice;
+        const std::string& trackDevice = mixer.trackAt(static_cast<std::size_t>(ti)).input.audioDevice;
+        cfg.device = trackDevice.empty() ? settings.captureDevice : trackDevice;   // (the track's own device, else the app's)
         cfg.sampleRate = engine.sampleRate();
         cfg.input = static_cast<RecordInput>(std::clamp(mixer.trackAt(static_cast<std::size_t>(ti)).input.audio, 0, 2));   // (the track's own choice)
         std::string err;
@@ -2239,6 +2255,7 @@ int main(int argc, char** argv) {
                 iv.midi = t.isMidi();
                 iv.audioInput = t.input.audio;
                 iv.midiSource = midiSourceText(t.input.midiSource);
+                iv.audioDevice = audioDeviceText(t.input.audioDevice);
                 iv.midiChannel = t.input.midiChannel;
                 if (t.isMidi()) {
                     const SynthSettings ss = t.midi->synthSettings();
@@ -2528,6 +2545,14 @@ int main(int argc, char** argv) {
                         after.audio = std::clamp(is.newAudioInput, 0, 2);
                         what = "Record Input";
                     }
+                    if (!t.isMidi() && is.audioDeviceReady) {   // the next input device (the list is asked again now)
+                        audioInputs = listAudioInputs();
+                        const std::vector<std::string> list = audioDeviceChoices(t.input.audioDevice);
+                        const auto it = std::find(list.begin(), list.end(), t.input.audioDevice);
+                        const std::size_t next = (static_cast<std::size_t>(it - list.begin()) + 1) % list.size();
+                        after.audioDevice = list[next];
+                        what = "Record Device";
+                    }
                     if (t.isMidi() && is.midiSourceReady) {   // the next source
                         const std::vector<std::string> list = midiSourceChoices(t.input.midiSource);
                         const auto it = std::find(list.begin(), list.end(), t.input.midiSource);
@@ -2670,7 +2695,7 @@ int main(int argc, char** argv) {
             }
             is.gainReady = is.panReady = is.muteReady = is.soloReady = is.commitReady = false;
             is.synthWaveReady = is.synthAdsrReady = false;
-            is.audioInputReady = is.midiSourceReady = is.midiChannelReady = false;
+            is.audioInputReady = is.audioDeviceReady = is.midiSourceReady = is.midiChannelReady = false;
             is.sendLevelReady = is.sendEditReady = is.addSendReady = is.addBusReady = is.clipGainReady = false;
             is.renameReady = is.colourReady = is.fieldReady = false;
             is.uniqueReady = is.duplicateReady = false;

@@ -35,6 +35,7 @@ struct InspectorView {
     // MIDI track: `midiSource` is the text of the source button, `midiChannel` 0 = every channel, 1..16.
     int audioInput{0};
     std::string midiSource{"All inputs"};
+    std::string audioDevice{"Default input"};   // audio track: the text of the input device button
     int midiChannel{0};
 
     // The track's sends: on / off, which return bus, level 0..1, before or after the fader.
@@ -131,6 +132,7 @@ struct InspectorState {
     // sustain, release; the new value is `newSynthValue`, real units; the undo step comes with `commitReady`, kind 5..8).
     // The track's input: a channel button (audio), the source button (a click = the next source, UiMain knows the
     // list) or the channel [-] / [+] (MIDI); each is one undo step.
+    bool audioDeviceReady{false};   // the device button: a click = the next device (UiMain knows the list)
     bool audioInputReady{false};
     int newAudioInput{0};
     bool midiSourceReady{false};
@@ -274,6 +276,7 @@ public:
         RectPx name{}, type{}, vol{}, pan{}, mute{}, solo{}, clipName{}, clipInfo{};
         RectPx inputTitle{};                    // the "Input" caption
         std::array<RectPx, 3> audioIn{};        // audio track: both / left / right buttons
+        RectPx audioDevice{};                   // audio track: the input device button
         RectPx midiSource{};                    // MIDI track: the source button (all inputs / keyboard / a controller)
         RectPx chDown{}, chValue{}, chUp{};     // MIDI track: [-] [Channel: all] [+]
         RectPx synthTitle{};                    // MIDI track: the "Synth" caption

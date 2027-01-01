@@ -122,6 +122,8 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
                     for (std::size_t i = 0; i < 3; ++i) {
                         g.audioIn[i] = RectPx{x + static_cast<float>(i) * (bw + gap), y, bw, kBtnH};
                     }
+                    y += kBtnH + 4.0f;
+                    g.audioDevice = RectPx{x, y, w, kBtnH};
                     y += kBtnH;
                 }
             }
@@ -716,6 +718,7 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
         return;
     }
     if (v.hasTrack && !v.midi) {
+        if (at(g.audioDevice)) { s.audioDeviceReady = true; return; }
         for (int i = 0; i < 3; ++i) {
             if (!at(g.audioIn[static_cast<std::size_t>(i)])) continue;
             if (v.audioInput != i) { s.audioInputReady = true; s.newAudioInput = i; }
@@ -901,6 +904,7 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
             } else {
                 const char* ins[3] = {"Both", "Left", "Right"};
                 for (std::size_t i = 0; i < 3; ++i) button(g.audioIn[i], ins[i], v.audioInput == static_cast<int>(i), true);
+                button(g.audioDevice, fitTextEllipsis(font, v.audioDevice.c_str(), g.audioDevice.w - 8.0f).c_str(), false, true);
             }
 
             if (v.midi) {   // the synth of this track

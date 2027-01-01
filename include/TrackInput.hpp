@@ -11,6 +11,8 @@ struct TrackInput {
     static constexpr std::string_view kKeyboard = "@keyboard";
 
     int audio{0};            // audio track: 0 = both input channels, 1 = left only, 2 = right only (RecordInput)
+    std::string audioDevice; // audio track: the ALSA capture device to record from ("" = the app's own choice, the
+                             // capture_device= line of settings.conf); a name from AudioDevices.hpp
     std::string midiSource;  // MIDI track: "" = every controller and the computer keyboard, kKeyboard = the computer
                              // keyboard only, otherwise one controller by name (as MidiPorts lists it)
     int midiChannel{0};      // MIDI track: 0 = every MIDI channel, 1..16 = that channel only
@@ -23,6 +25,7 @@ struct TrackInput {
         t.audio = std::clamp(t.audio, 0, 2);
         t.midiChannel = std::clamp(t.midiChannel, 0, 16);
         if (t.midiSource.size() > 200) t.midiSource.clear();
+        if (t.audioDevice.size() > 200) t.audioDevice.clear();
         return t;
     }
 

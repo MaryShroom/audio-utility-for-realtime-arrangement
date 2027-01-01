@@ -81,6 +81,7 @@ set(AURA_ENGINE_SOURCES
     src/MidiInput.cpp
     src/MidiPorts.cpp
     src/AudioCapture.cpp
+    src/AudioDevices.cpp
     src/RecordSession.cpp
     src/Json.cpp
     src/OfflineRenderer.cpp
