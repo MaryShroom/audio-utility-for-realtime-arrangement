@@ -35,7 +35,11 @@ bool RecordSession::start(const std::string& wavPath, const RecordConfig& config
     cc.deviceName = config.device.empty() ? std::string("default") : config.device;
     cc.sampleRate = config.sampleRate;
     cc.channels = 2;
-    cc.latencyUs = 200000;   // a 200 ms buffer: a late read (a busy machine, a sound server sharing the card) does not lose sound
+    // A card opened directly gets a 200 ms buffer, so a late read does not lose sound. A sound server
+    // (default, pulse, pipewire) buffers for us, and a big buffer there only adds delay: keep 50 ms.
+    const bool directCard = cc.deviceName.rfind("sysdefault:", 0) == 0 || cc.deviceName.rfind("hw:", 0) == 0 ||
+                            cc.deviceName.rfind("plughw:", 0) == 0;
+    cc.latencyUs = directCard ? 200000 : 50000;
     auto cap = std::make_unique<AudioCapture>(cc, 256);
     if (!cap->open()) {
         // A mono-only microphone: take one channel and make it stereo ourselves.
