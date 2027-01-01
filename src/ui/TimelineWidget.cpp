@@ -92,6 +92,14 @@ struct Geo {
     RectPx heads{};   // track names column
     RectPx corner{};  // under the names, beside the horizontal scrollbar (empty for now)
     RectPx vbar{};    // vertical scrollbar track
+    // The bus pane under the track pane: the return buses and the master (their rows and automation lanes). It has its
+    // own names column, scrollbar and scroll; the clips never go there. Empty (h = 0) when there is nothing to show.
+    RectPx busLanes{};
+    RectPx busHeads{};
+    RectPx busVbar{};
+    float busBase{0.0f};          // where the bus owners start in the owners' stack (= the height of all the tracks)
+    float busTotalH{0.0f};        // the height of the bus owners' rows and lanes
+    float busMaxScrollY{0.0f};
     RectPx hbar{};    // horizontal scrollbar track (empty if not needed)
     bool hasH{false};
     float totalW{0.0f};
@@ -214,24 +222,39 @@ Geo computeGeo(RectPx b, std::size_t trackCount, float beatPx, const Mixer* mixe
     };
 
     g.totalW = static_cast<float>(TimelineWidget::kBeats) * beatPx;
-    g.totalH = lanesTotal(mixer, mixer != nullptr ? ownerCountOf(mixer) : trackCount);   // (the tracks, then the return buses)
+    // The track pane holds the tracks; the bus pane under it the return buses and the master (see Geo::busLanes).
+    const std::size_t tracksHere = mixer != nullptr ? mixer->trackCount() : trackCount;
+    g.totalH = lanesTotal(mixer, tracksHere);
+    g.busBase = g.totalH;
+    g.busTotalH = mixer != nullptr ? std::max(0.0f, lanesTotal(mixer, ownerCountOf(mixer)) - g.busBase) : 0.0f;
 
     // The vertical scrollbar is always there. The horizontal one only if the content is wider.
     const float viewW = std::max(0.0f, g.outer.w - sb);
     g.hasH = g.totalW > viewW;
     const float viewH = std::max(0.0f, g.outer.h - (g.hasH ? sb : 0.0f));
 
-    g.lanes = RectPx{g.outer.x, g.outer.y, viewW, viewH};
+    // The bus pane is as tall as its rows, but never more than half of the room: then it scrolls.
+    const float busH = g.busTotalH > 0.0f ? std::min(g.busTotalH, std::max(0.0f, std::floor((viewH - TimelineWidget::kPaneGap) * 0.5f))) : 0.0f;
+    const float tracksH = busH > 0.0f ? viewH - busH - TimelineWidget::kPaneGap : viewH;
+
+    g.lanes = RectPx{g.outer.x, g.outer.y, viewW, tracksH};
     g.marker = RectPx{g.outer.x, b.y + TimelineWidget::kTitleH, viewW, TimelineWidget::kMarkerH};
     g.ruler = RectPx{g.outer.x, g.marker.y + TimelineWidget::kMarkerH, viewW, TimelineWidget::kRulerH};
     g.loop = RectPx{g.outer.x, g.ruler.y + TimelineWidget::kRulerH, viewW, TimelineWidget::kLoopH};
-    g.heads = RectPx{b.x, g.outer.y, TimelineWidget::kHeadW, viewH};
+    g.heads = RectPx{b.x, g.outer.y, TimelineWidget::kHeadW, tracksH};
     if (g.hasH) g.corner = RectPx{b.x + 1.0f, g.outer.y + viewH, TimelineWidget::kHeadW - 1.0f, sb};
-    g.vbar = RectPx{g.outer.x + viewW, g.outer.y, std::min(sb, g.outer.w), viewH};
+    g.vbar = RectPx{g.outer.x + viewW, g.outer.y, std::min(sb, g.outer.w), tracksH};
+    if (busH > 0.0f) {
+        const float busY = g.outer.y + tracksH + TimelineWidget::kPaneGap;
+        g.busLanes = RectPx{g.outer.x, busY, viewW, busH};
+        g.busHeads = RectPx{b.x, busY, TimelineWidget::kHeadW, busH};
+        g.busVbar = RectPx{g.outer.x + viewW, busY, std::min(sb, g.outer.w), busH};
+    }
     if (g.hasH) g.hbar = RectPx{g.outer.x, g.outer.y + viewH, viewW, sb};
 
     g.maxScrollX = std::max(0.0f, g.totalW - viewW);
-    g.maxScrollY = std::max(0.0f, g.totalH - viewH);
+    g.maxScrollY = std::max(0.0f, g.totalH - tracksH);
+    g.busMaxScrollY = std::max(0.0f, g.busTotalH - busH);
     return g;
 }
 
@@ -1030,6 +1053,24 @@ void TimelineWidget::update(
     const std::size_t editTracks = (mixer != nullptr) ? std::min(trackCount, mixer->trackCount()) : 0;
     const float scrollXc = std::clamp(s.scrollX, 0.0f, g.maxScrollX);
     const float scrollYc = std::clamp(s.scrollY, 0.0f, g.maxScrollY);
+    const float scrollYbc = std::clamp(s.scrollYb, 0.0f, g.busMaxScrollY);
+    // Screen y where owner o's stack starts (its row, then its automation lanes under it): in the track pane for a
+    // track, in the bus pane for a return bus or the master. Heads and lanes share y.
+    const auto ownerTop = [&](std::size_t o) {
+        const bool inBusPane = mixer != nullptr && o >= mixer->trackCount();
+        return inBusPane ? g.busLanes.y - scrollYbc + laneOffset(mixer, o) - g.busBase
+                         : g.lanes.y - scrollYc + laneOffset(mixer, o);
+    };
+    // The owner whose rows are under the point, in either pane (-1 = none).
+    const auto ownerAt = [&](float mx, float my) -> int {
+        if (mixer == nullptr) return -1;
+        if (pointInRect(g.lanes, mx, my)) return laneAt(mixer, mixer->trackCount(), my - g.lanes.y + scrollYc);
+        if (g.busLanes.h > 0.0f && pointInRect(g.busLanes, mx, my)) {
+            const int k = laneAt(mixer, ownerCountOf(mixer), my - g.busLanes.y + scrollYbc + g.busBase);
+            return k >= static_cast<int>(mixer->trackCount()) ? k : -1;
+        }
+        return -1;
+    };
     const auto frameAtX = [&](float x) {
         return std::max(0.0, static_cast<double>(x - g.lanes.x + scrollXc) / beatPx * framesPerBeat);
     };
@@ -1055,18 +1096,18 @@ void TimelineWidget::update(
     const float autoOriginX = g.lanes.x - scrollXc;
     const auto autoRowAt = [&](float mx, float my) {
         AutoHit h;
-        if (mixer == nullptr || !pointInRect(g.lanes, mx, my)) return h;
-        const int ti = laneAt(mixer, ownerCountOf(mixer), my - g.lanes.y + scrollYc);
+        if (mixer == nullptr) return h;
+        const int ti = ownerAt(mx, my);
         if (ti < 0 || ownerGone(*mixer, static_cast<std::size_t>(ti))) return h;
         const std::size_t t = static_cast<std::size_t>(ti);
-        const float rel = my - (g.lanes.y - scrollYc + laneOffset(mixer, t) + laneHeight(mixer, t));
+        const float rel = my - (ownerTop(t) + laneHeight(mixer, t));
         const auto& entries = rigAt(*mixer, t).entries();
         if (rel < 0.0f || autoHeight(mixer, t) <= 0.0f) return h;
         const std::size_t j = static_cast<std::size_t>(rel / kAutoRowH);
         if (j >= entries.size()) return h;
         h.track = ti;
         h.lane = static_cast<int>(j);
-        h.row = RectPx{autoOriginX, g.lanes.y - scrollYc + laneOffset(mixer, t) + laneHeight(mixer, t) + static_cast<float>(j) * kAutoRowH,
+        h.row = RectPx{autoOriginX, ownerTop(t) + laneHeight(mixer, t) + static_cast<float>(j) * kAutoRowH,
                        g.totalW, kAutoRowH};
         h.info = infoAt(*mixer, t, entries[j].target);
         return h;
@@ -1201,13 +1242,18 @@ void TimelineWidget::update(
 
     s.targetScrollX = std::clamp(s.targetScrollX, 0.0f, g.maxScrollX);
     s.targetScrollY = std::clamp(s.targetScrollY, 0.0f, g.maxScrollY);
+    s.targetScrollYb = std::clamp(s.targetScrollYb, 0.0f, g.busMaxScrollY);
 
-    // Mouse wheel over the lanes: wheel scrolls up/down, shift + wheel scrolls left/right
+    // Mouse wheel over the lanes: wheel scrolls up/down (the pane under the mouse), shift + wheel scrolls left/right
     if (!m.ctrlHeld && s.autoPickTrack < 0 && pointInRect(g.outer, m.x, m.y)) {
         // A notch moves at most a quarter of what is visible, so small windows don't jump.
         const float stepX = scrollStep(kWheelStepX, g.lanes.w);
-        const float stepY = scrollStep(kWheelStepY, g.lanes.h);
-        s.targetScrollY = std::clamp(s.targetScrollY - m.wheelY * stepY, 0.0f, g.maxScrollY);
+        const bool overBusPane = g.busLanes.h > 0.0f && m.y >= g.busLanes.y - kPaneGap;
+        if (overBusPane) {
+            s.targetScrollYb = std::clamp(s.targetScrollYb - m.wheelY * scrollStep(kWheelStepY, g.busLanes.h), 0.0f, g.busMaxScrollY);
+        } else {
+            s.targetScrollY = std::clamp(s.targetScrollY - m.wheelY * scrollStep(kWheelStepY, g.lanes.h), 0.0f, g.maxScrollY);
+        }
         s.targetScrollX = std::clamp(s.targetScrollX + m.wheelX * stepX, 0.0f, g.maxScrollX);
     }
 
@@ -1326,14 +1372,15 @@ void TimelineWidget::update(
 
     // What did the click land on?
     if (m.leftPressed) {
-        if (mixer != nullptr && pointInRect(g.heads, m.x, m.y)) {
+        const bool inTrackHeads = pointInRect(g.heads, m.x, m.y);
+        const bool inBusHeads = g.busHeads.h > 0.0f && pointInRect(g.busHeads, m.x, m.y);
+        if (mixer != nullptr && (inTrackHeads || inBusHeads)) {
             // Mute / solo buttons in the track headers (record-arm does nothing yet). Anywhere
             // else in a header selects the track.
             bool onButton = false;
-            const std::size_t n = std::min(trackCount, mixer->trackCount());
+            const std::size_t n = inTrackHeads ? std::min(trackCount, mixer->trackCount()) : 0;
             for (std::size_t i = 0; i < n; ++i) {
-                const float top = g.heads.y + laneOffset(mixer, i)
-                - std::clamp(s.scrollY, 0.0f, g.maxScrollY);
+                const float top = ownerTop(i);
                 if (top + stackHeight(mixer, i) < g.heads.y || top > g.heads.y + g.heads.h) continue;
                 auto& tr = mixer->trackAt(i);
                 if (tr.isRemoved()) continue;
@@ -1386,10 +1433,10 @@ void TimelineWidget::update(
                 }
             }
             // The return buses' rows under the tracks: the "A" button, and the lane buttons of an open bus.
-            if (!onButton) {
+            if (!onButton && inBusHeads) {
                 for (std::size_t o = mixer->trackCount(); o < ownerCountOf(mixer); ++o) {
-                    const float top = g.heads.y + laneOffset(mixer, o) - std::clamp(s.scrollY, 0.0f, g.maxScrollY);
-                    if (top + stackHeight(mixer, o) < g.heads.y || top > g.heads.y + g.heads.h) continue;
+                    const float top = ownerTop(o);
+                    if (top + stackHeight(mixer, o) < g.busHeads.y || top > g.busHeads.y + g.busHeads.h) continue;
                     if (pointInRect(busAutoButtonRect(g.heads.x, top), m.x, m.y)) {
                         bool& open = openAt(*mixer, o);
                         open = !open;
@@ -1429,6 +1476,11 @@ void TimelineWidget::update(
             const bool onHandle = m.y >= t.start && m.y <= t.start + t.len;
             s.grabOffset = onHandle ? m.y - t.start : t.len * 0.5f;
             s.drag = Drag::VScroll;
+        } else if (g.busVbar.h > 0.0f && pointInRect(g.busVbar, m.x, m.y)) {
+            const Thumb t = thumbFor(g.busVbar.y, g.busVbar.h, s.scrollYb, g.busMaxScrollY, g.busLanes.h, g.busTotalH);
+            const bool onHandle = m.y >= t.start && m.y <= t.start + t.len;
+            s.grabOffset = onHandle ? m.y - t.start : t.len * 0.5f;
+            s.drag = Drag::VScrollBus;
         } else if (g.hasH && pointInRect(g.hbar, m.x, m.y)) {
             const Thumb t = thumbFor(g.hbar.x, g.hbar.w, s.scrollX, g.maxScrollX, g.lanes.w, g.totalW);
             const bool onHandle = m.x >= t.start && m.x <= t.start + t.len;
@@ -1858,6 +1910,13 @@ void TimelineWidget::update(
                 s.scrollY = std::clamp((m.y - g.vbar.y - s.grabOffset) / range * g.maxScrollY, 0.0f, g.maxScrollY);
                 s.targetScrollY = s.scrollY;
             }
+        } else if (s.drag == Drag::VScrollBus && g.busMaxScrollY > 0.0f) {
+            const Thumb t = thumbFor(g.busVbar.y, g.busVbar.h, s.scrollYb, g.busMaxScrollY, g.busLanes.h, g.busTotalH);
+            const float range = g.busVbar.h - t.len;
+            if (range > 0.0f) {
+                s.scrollYb = std::clamp((m.y - g.busVbar.y - s.grabOffset) / range * g.busMaxScrollY, 0.0f, g.busMaxScrollY);
+                s.targetScrollYb = s.scrollYb;
+            }
         } else if (s.drag == Drag::HScroll && g.maxScrollX > 0.0f) {
             const Thumb t = thumbFor(g.hbar.x, g.hbar.w, s.scrollX, g.maxScrollX, g.lanes.w, g.totalW);
             const float range = g.hbar.w - t.len;
@@ -2007,7 +2066,7 @@ void TimelineWidget::update(
                 AutomationLane patCurve = s.autoPattern != 0 ? autoPatternCurve(baseLane, s.autoPattern) : AutomationLane{};
                 AutomationLane& lane = s.autoPattern != 0 ? patCurve : baseLane;
                 const AutomationTargetInfo info = infoAt(*mixer, at, baseLane.target());
-                const float rowTop = g.lanes.y - scrollYc + laneOffset(mixer, at) + laneHeight(mixer, at) + static_cast<float>(al) * kAutoRowH;
+                const float rowTop = ownerTop(at) + laneHeight(mixer, at) + static_cast<float>(al) * kAutoRowH;
                 const RectPx plot = autoPlot(RectPx{autoOriginX, rowTop, g.totalW, kAutoRowH});
                 const std::size_t pn = static_cast<std::size_t>(s.autoPoint);
                 if (pn + 1 < lane.points().size() && lane.points()[pn].value != lane.points()[pn + 1].value) {
@@ -2026,7 +2085,7 @@ void TimelineWidget::update(
                 AutomationLane patCurve = s.autoPattern != 0 ? autoPatternCurve(baseLane, s.autoPattern) : AutomationLane{};
                 AutomationLane& lane = s.autoPattern != 0 ? patCurve : baseLane;
                 const AutomationTargetInfo info = infoAt(*mixer, at, baseLane.target());
-                const float rowTop = g.lanes.y - scrollYc + laneOffset(mixer, at) + laneHeight(mixer, at) + static_cast<float>(al) * kAutoRowH;
+                const float rowTop = ownerTop(at) + laneHeight(mixer, at) + static_cast<float>(al) * kAutoRowH;
                 const RectPx plot = autoPlot(RectPx{autoOriginX, rowTop, g.totalW, kAutoRowH});
                 const std::size_t pn = static_cast<std::size_t>(s.autoPoint);
                 const AutomationPoint old = lane.points()[pn];
@@ -2330,6 +2389,7 @@ void TimelineWidget::update(
 
     glideTo(s.scrollX, s.targetScrollX, dtSec);
     glideTo(s.scrollY, s.targetScrollY, dtSec);
+    glideTo(s.scrollYb, s.targetScrollYb, dtSec);
 }
 
 // ---- Drawing ----
@@ -2366,6 +2426,7 @@ void TimelineWidget::render(
             const Geo g = computeGeo(bounds, tracks, beatPx, mixer);
             const float scrollX = std::clamp(state.scrollX, 0.0f, g.maxScrollX);
             const float scrollY = std::clamp(state.scrollY, 0.0f, g.maxScrollY);
+            const float scrollYb = std::clamp(state.scrollYb, 0.0f, g.busMaxScrollY);
 
             // Musical time -> pixels
             const double sampleRate = snapshot.sampleRate > 0 ? static_cast<double>(snapshot.sampleRate) : 48000.0;
@@ -2433,29 +2494,32 @@ void TimelineWidget::render(
                 const float originX = view.x - scrollX;   // where beat 0 / track 0 is on screen
                 const float originY = view.y - scrollY;
 
-                const int firstBeat = std::max(0, static_cast<int>(std::floor(scrollX / beatPx)));
-                const int lastBeat = std::min(kBeats, static_cast<int>(std::ceil((scrollX + view.w) / beatPx)));
-                for (int beat = firstBeat; beat <= lastBeat; ++beat) {
-                    if (beatPx < 8.0f && beat % beatsPerBar != 0) continue;   // too dense: bar lines only
-                    const float x = originX + static_cast<float>(beat) * beatPx;
-                    fillHairlineV(paint, x, originY, g.totalH, view, (beat % beatsPerBar == 0) ? theme::kSoft : theme::kGrid);
-                }
-
-                // Selected range and loop region: tints behind the clips, edge lines for the loop.
+                // The grid, the selected range and the loop region of one pane: tints behind the clips, edge lines for
+                // the loop. `lineTop` is where its content starts on screen (scroll included), `contentH` how tall it is.
                 const auto beatToX = [&](double b) { return originX + static_cast<float>(b * static_cast<double>(beatPx)); };
-                if (state.hasSel) {
-                    paint.fill(RectPx{beatToX(state.selStartBeat), view.y, static_cast<float>((state.selEndBeat - state.selStartBeat) * static_cast<double>(beatPx)), view.h},
-                               view, theme::kSelTint);
-                }
-                if (state.hasLoop) {
-                    // Whole pixels, 1 px edges: the same rule as the grid lines.
-                    const float lx1 = std::floor(beatToX(state.loopStartBeat));
-                    const float lx2 = std::floor(beatToX(state.loopEndBeat));
-                    if (state.loopOn) paint.fill(RectPx{lx1, view.y, lx2 - lx1 + 1.0f, view.h}, view, theme::kLoopTint);
-                    const ColorRgb edge = state.loopOn ? theme::kInk : theme::kSoft;
-                    fillHairlineV(paint, lx1, view.y, view.h, view, edge);
-                    fillHairlineV(paint, lx2, view.y, view.h, view, edge);
-                }
+                const auto drawBackdrop = [&](const RectPx& pane, float lineTop, float contentH) {
+                    const int firstBeat = std::max(0, static_cast<int>(std::floor(scrollX / beatPx)));
+                    const int lastBeat = std::min(kBeats, static_cast<int>(std::ceil((scrollX + pane.w) / beatPx)));
+                    for (int beat = firstBeat; beat <= lastBeat; ++beat) {
+                        if (beatPx < 8.0f && beat % beatsPerBar != 0) continue;   // too dense: bar lines only
+                        const float x = originX + static_cast<float>(beat) * beatPx;
+                        fillHairlineV(paint, x, lineTop, contentH, pane, (beat % beatsPerBar == 0) ? theme::kSoft : theme::kGrid);
+                    }
+                    if (state.hasSel) {
+                        paint.fill(RectPx{beatToX(state.selStartBeat), pane.y, static_cast<float>((state.selEndBeat - state.selStartBeat) * static_cast<double>(beatPx)), pane.h},
+                                   pane, theme::kSelTint);
+                    }
+                    if (state.hasLoop) {
+                        // Whole pixels, 1 px edges: the same rule as the grid lines.
+                        const float lx1 = std::floor(beatToX(state.loopStartBeat));
+                        const float lx2 = std::floor(beatToX(state.loopEndBeat));
+                        if (state.loopOn) paint.fill(RectPx{lx1, pane.y, lx2 - lx1 + 1.0f, pane.h}, pane, theme::kLoopTint);
+                        const ColorRgb edge = state.loopOn ? theme::kInk : theme::kSoft;
+                        fillHairlineV(paint, lx1, pane.y, pane.h, pane, edge);
+                        fillHairlineV(paint, lx2, pane.y, pane.h, pane, edge);
+                    }
+                };
+                drawBackdrop(view, originY, g.totalH);
 
                 for (std::size_t i = 0; i < tracks; ++i) {
                     const float laneH = laneHeight(mixer, i);
@@ -2581,8 +2645,11 @@ void TimelineWidget::render(
                     }
                 }
 
-                // The return buses' rows (name side only: they have no clips), then the lanes under the open ones.
-                for (std::size_t i = tracks; i < owners; ++i) {
+                // Owners `from` .. `to` in one pane (`paneView`; `paneOriginY` is where the owners' stack would start):
+                // the return buses' and the master's rows (name side only: they have no clips), then the automation
+                // lanes under the open tracks, buses and master.
+                const auto drawOwners = [&](const RectPx& view, float originY, std::size_t from, std::size_t to) {
+                for (std::size_t i = std::max(from, tracks); i < to; ++i) {
                     const float by = originY + laneOffset(mixer, i);
                     if (by + kBusRowH < view.y || by > view.y + view.h) continue;
                     paint.fill(RectPx{originX, by, g.totalW, kBusRowH}, view, theme::kGrid);
@@ -2590,7 +2657,7 @@ void TimelineWidget::render(
                 }
 
                 // Automation lanes under the open tracks and buses.
-                for (std::size_t i = 0; i < owners; ++i) {
+                for (std::size_t i = from; i < to; ++i) {
                     const float ah = autoHeight(mixer, i);
                     if (ah <= 0.0f) continue;
                     const float aTop = originY + laneOffset(mixer, i) + laneHeight(mixer, i);
@@ -2624,6 +2691,8 @@ void TimelineWidget::render(
                         drawAutomationLane(paint, lanes[j].lane, infoAt(*mixer, i, lanes[j].target), row, view, originX, beatPx, tint, hot, hotHandle, hotItem, hotPattern, takes);
                     }
                 }
+                };
+                drawOwners(view, originY, 0, tracks);
 
                 // The take being recorded: a red clip that grows with the playhead, with the wave (audio) or the notes
                 // (MIDI) so far.
@@ -2715,6 +2784,16 @@ void TimelineWidget::render(
 
                 const float phX = std::floor(originX + playheadPx);
                 paint.fill(RectPx{phX, originY, 1.0f, g.totalH}, view, theme::kPlayhead);   // 1 px, on a whole pixel
+
+                // The bus pane under the tracks: the return buses and the master, scrolling on their own.
+                if (g.busLanes.h > 0.0f) {
+                    const RectPx& bview = g.busLanes;
+                    const float bTop = bview.y - scrollYb;   // where the bus rows start on screen
+                    drawBackdrop(bview, bTop, g.busTotalH);
+                    drawOwners(bview, bTop - g.busBase, tracks, owners);
+                    paint.fill(RectPx{phX, bTop, 1.0f, g.busTotalH}, bview, theme::kPlayhead);
+                    fillHairlineH(paint, bounds.x, bview.y - kPaneGap * 0.5f, bounds.w, bounds, theme::kInk);   // between the two panes
+                }
             }
 
             // 3. Scrollbars (the vertical one is always there)
@@ -2723,6 +2802,13 @@ void TimelineWidget::render(
                 const Thumb t = thumbFor(g.vbar.y, g.vbar.h, scrollY, g.maxScrollY, g.lanes.h, g.totalH);
                 paint.fill(RectPx{g.vbar.x + 2.0f, t.start + 1.0f, g.vbar.w - 4.0f, t.len - 2.0f}, g.vbar,
                            state.drag == Drag::VScroll ? kScrollGrabActive : kScrollGrab);
+
+                if (g.busVbar.h > 0.0f) {
+                    paint.fill(g.busVbar, g.busVbar, kScrollTrack);
+                    const Thumb bt = thumbFor(g.busVbar.y, g.busVbar.h, scrollYb, g.busMaxScrollY, g.busLanes.h, g.busTotalH);
+                    paint.fill(RectPx{g.busVbar.x + 2.0f, bt.start + 1.0f, g.busVbar.w - 4.0f, bt.len - 2.0f}, g.busVbar,
+                               state.drag == Drag::VScrollBus ? kScrollGrabActive : kScrollGrab);
+                }
 
                 if (g.hasH) {
                     paint.fill(g.corner, g.corner, kScrollTrack);   // reserved for + Track / zoom later
@@ -2903,58 +2989,64 @@ void TimelineWidget::render(
                 }
             }
 
+            // 5a / 5b for one pane (`hv` its names column, `hOriginY` where its owners' stack would start on screen):
+            // the return buses' and the master's rows, then the names of the automation lanes of owners `from` .. `to`.
+            const auto drawHeadOwners = [&](const RectPx& hv, float hOriginY, std::size_t from, std::size_t to) {
             // 5a. The return buses: a thin row under the tracks with the bus name and the "A" button
-            for (std::size_t i = tracks; i < owners; ++i) {
-                const float top = g.heads.y + laneOffset(mixer, i) - scrollY;
-                if (top + kBusRowH < g.heads.y || top > g.heads.y + g.heads.h) continue;
-                paint.fill(RectPx{g.heads.x + 1.0f, top, kHeadW - 1.0f, kBusRowH}, g.heads, theme::kGrid);
-                fillHairlineH(paint, g.heads.x, top + kBusRowH - 1.0f, kHeadW, g.heads, theme::kSoft);
+            for (std::size_t i = std::max(from, tracks); i < to; ++i) {
+                const float top = hOriginY + laneOffset(mixer, i);
+                if (top + kBusRowH < hv.y || top > hv.y + hv.h) continue;
+                paint.fill(RectPx{hv.x + 1.0f, top, kHeadW - 1.0f, kBusRowH}, hv, theme::kGrid);
+                fillHairlineH(paint, hv.x, top + kBusRowH - 1.0f, kHeadW, hv, theme::kSoft);
                 const std::string name = mixer->returnBusAt(busSlotOf(*mixer, i)).isMaster ? std::string("Master") : mixer->busName(i - tracks);
                 const std::string fitted = fitTextCached(smallFont, name, kHeadW - kHeadPadLeftC - 8.0f - 18.0f - 6.0f, EllipsisMode::End);
-                smallWords.text(fitted.c_str(), g.heads.x + kHeadPadLeftC, top + 7.0f, g.heads, theme::kInk);
-                drawHeaderButton(paint, smallWords, busAutoButtonRect(g.heads.x, top), g.heads, "A", mixer->returnBusAt(busSlotOf(*mixer, i)).automationOpen);
+                smallWords.text(fitted.c_str(), hv.x + kHeadPadLeftC, top + 7.0f, hv, theme::kInk);
+                drawHeaderButton(paint, smallWords, busAutoButtonRect(hv.x, top), hv, "A", mixer->returnBusAt(busSlotOf(*mixer, i)).automationOpen);
             }
 
             // 5b. Automation lanes: a name for each row, under the track's (or bus's) header
-            for (std::size_t i = 0; i < owners; ++i) {
+            for (std::size_t i = from; i < to; ++i) {
                 const float ah = autoHeight(mixer, i);
                 if (ah <= 0.0f) continue;
-                const float aTop = g.heads.y + laneOffset(mixer, i) + laneHeight(mixer, i) - scrollY;
-                if (aTop + ah < g.heads.y || aTop > g.heads.y + g.heads.h) continue;
+                const float aTop = hOriginY + laneOffset(mixer, i) + laneHeight(mixer, i);
+                if (aTop + ah < hv.y || aTop > hv.y + hv.h) continue;
                 const auto& lanes = rigAt(*mixer, i).entries();
-                paint.fill(RectPx{g.heads.x + 1.0f, aTop, kHeadW - 1.0f, ah}, g.heads, theme::kPaper);
-                const float textX = g.heads.x + kHeadPadLeftC;
+                paint.fill(RectPx{hv.x + 1.0f, aTop, kHeadW - 1.0f, ah}, hv, theme::kPaper);
+                const float textX = hv.x + kHeadPadLeftC;
                 const float textW = kHeadW - kHeadPadLeftC - 8.0f - 36.0f;   // (room for the "R" and the "x")
-                drawHeaderButton(paint, smallWords, autoAddRect(g.heads.x, aTop + static_cast<float>(lanes.size()) * kAutoRowH), g.heads, "+ lane", false);
-                fillHairlineH(paint, g.heads.x, aTop + ah - 1.0f, kHeadW, g.heads, theme::kSoft);
+                drawHeaderButton(paint, smallWords, autoAddRect(hv.x, aTop + static_cast<float>(lanes.size()) * kAutoRowH), hv, "+ lane", false);
+                fillHairlineH(paint, hv.x, aTop + ah - 1.0f, kHeadW, hv, theme::kSoft);
                 for (std::size_t j = 0; j < lanes.size(); ++j) {
                     const float rowTop = aTop + static_cast<float>(j) * kAutoRowH;
-                    if (rowTop + kAutoRowH < g.heads.y || rowTop > g.heads.y + g.heads.h) continue;
+                    if (rowTop + kAutoRowH < hv.y || rowTop > hv.y + hv.h) continue;
                     const AutomationTargetInfo info = infoAt(*mixer, i, lanes[j].target);
                     const std::string raw = lanes[j].lane.targetParam();
                     const std::string label = info.valid ? info.label : raw + " (unavailable)";
                     const std::string fitted = fitTextCached(smallFont, label, textW, EllipsisMode::End);
-                    smallWords.text(fitted.c_str(), textX, rowTop + 5.0f, g.heads, info.valid ? theme::kInk : theme::kSoft);
+                    smallWords.text(fitted.c_str(), textX, rowTop + 5.0f, hv, info.valid ? theme::kInk : theme::kSoft);
                     if (info.valid) {   // the range, so the curve can be read
                         char hi[24], lo[24];
                         std::snprintf(hi, sizeof hi, "%g", static_cast<double>(info.maxValue));
                         std::snprintf(lo, sizeof lo, "%g", static_cast<double>(info.minValue));
-                        smallWords.text(hi, textX, rowTop + 19.0f, g.heads, theme::kSoft);
-                        smallWords.text(lo, textX, rowTop + kAutoRowH - 18.0f, g.heads, theme::kSoft);
+                        smallWords.text(hi, textX, rowTop + 19.0f, hv, theme::kSoft);
+                        smallWords.text(lo, textX, rowTop + kAutoRowH - 18.0f, hv, theme::kSoft);
                     }
-                    drawHeaderButton(paint, smallWords, autoRemoveRect(g.heads.x, rowTop), g.heads, "x", false);
+                    drawHeaderButton(paint, smallWords, autoRemoveRect(hv.x, rowTop), hv, "x", false);
                     {   // "R" / "T": armed lanes record the knob's moves while playing
-                        const RectPx ar = autoArmRect(g.heads.x, rowTop);
+                        const RectPx ar = autoArmRect(hv.x, rowTop);
                         const bool armed = lanes[j].lane.armed();
-                        paint.fill(ar, g.heads, armed ? theme::kLoud : theme::kPaper);
-                        paint.outline(ar, g.heads, theme::kInk);
+                        paint.fill(ar, hv, armed ? theme::kLoud : theme::kPaper);
+                        paint.outline(ar, hv, theme::kInk);
                         const AutomationRecordMode rm = lanes[j].lane.recordMode();
-                        smallWords.centred(rm == AutomationRecordMode::Touch ? "T" : rm == AutomationRecordMode::Write ? "W" : "R", ar, g.heads,
+                        smallWords.centred(rm == AutomationRecordMode::Touch ? "T" : rm == AutomationRecordMode::Write ? "W" : "R", ar, hv,
                                            armed ? theme::kPaper : theme::kInk);
                     }
-                    fillHairlineH(paint, g.heads.x, rowTop + kAutoRowH - 1.0f, kHeadW, g.heads, theme::kSoft);
+                    fillHairlineH(paint, hv.x, rowTop + kAutoRowH - 1.0f, kHeadW, hv, theme::kSoft);
                 }
             }
+            };
+            drawHeadOwners(g.heads, g.heads.y - scrollY, 0, tracks);
+            if (g.busHeads.h > 0.0f) drawHeadOwners(g.busHeads, g.busHeads.y - scrollYb - g.busBase, tracks, owners);
 
             // 6. Line between the names and the lanes
             fillHairlineV(paint, bounds.x + kHeadW, bounds.y + kTitleH, bounds.h - kTitleH, bounds, theme::kInk);   // (not through the title row)

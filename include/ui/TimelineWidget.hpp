@@ -45,6 +45,7 @@ public:
     static constexpr int   kBeats = 128;           // length of the timeline
     static constexpr float kButtonGap = 4.0f;    // between "+ Track" and "- Track"
     static constexpr float kScrollbarSize = 13.0f;
+    static constexpr float kPaneGap = 4.0f;      // between the track pane and the bus pane under it
     static constexpr float kWheelStepX = 60.0f;
     static constexpr float kWheelStepY = 54.0f;
 
