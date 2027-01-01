@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cmath>
 #include <cerrno>
+#include <pthread.h>
+#include <sched.h>
 
 bool RecordSession::beginFileOnly(const std::string& wavPath, unsigned int sampleRate, RecordInput input) {
     stop();
@@ -33,6 +35,7 @@ bool RecordSession::start(const std::string& wavPath, const RecordConfig& config
     cc.deviceName = config.device.empty() ? std::string("default") : config.device;
     cc.sampleRate = config.sampleRate;
     cc.channels = 2;
+    cc.latencyUs = 200000;   // a 200 ms buffer: a late read (a busy machine, a sound server sharing the card) does not lose sound
     auto cap = std::make_unique<AudioCapture>(cc, 256);
     if (!cap->open()) {
         // A mono-only microphone: take one channel and make it stereo ourselves.
@@ -126,16 +129,49 @@ void RecordSession::threadLoop(std::stop_token st) noexcept {
     const unsigned int ch = capture_->channels();
     const std::size_t period = static_cast<std::size_t>(capture_->periodFrames());
     std::vector<float> buf(period * ch);
+    std::vector<float> silence(period * ch, 0.0f);
+    // A late thread loses sound when the device's buffer overruns. Priority so it is late less often (no harm when
+    // the system says no: the audio thread asks for the same).
+    {
+        sched_param param{};
+        param.sched_priority = std::min(60, ::sched_get_priority_max(SCHED_FIFO));
+        (void)::pthread_setschedparam(::pthread_self(), SCHED_FIFO, &param);
+    }
+    using Clock = std::chrono::steady_clock;
+    const double rate = static_cast<double>(capture_->sampleRate());
+    Clock::time_point t0{};            // when the frame count `fed` would have been 0 if no sound had been lost
+    bool haveT0 = false;
+    std::uint64_t fed = 0;             // frames passed on, real and filled-in
     int quiet = 0;   // reads in a row that gave nothing
     while (!st.stop_requested()) {
         const std::size_t got = capture_->readFrames(buf, static_cast<snd_pcm_uframes_t>(period));
         if (got > 0) {
             quiet = 0;
+            if (!haveT0) {
+                t0 = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(static_cast<double>(got) / rate));
+                haveT0 = true;
+            }
             feed(std::span<const float>(buf.data(), got * ch), got, ch);
+            fed += got;
             continue;
         }
-        if (capture_->lastError() == -EPIPE) {   // the device overran: a gap of about one buffer
-            overrunFrames_.fetch_add(period * 2, std::memory_order_relaxed);
+        if (capture_->lastError() == -EPIPE) {
+            // The device overran: what it had is gone. Fill the gap with silence, as long as the clock says it was, so
+            // the rest of the take stays where it was played (without it everything after the gap comes too early).
+            std::uint64_t lost = period * 2;
+            if (haveT0) {
+                lost = framesLostInOverrun(std::chrono::duration<double>(Clock::now() - t0).count(), rate, fed, period);
+            }
+            overrunFrames_.fetch_add(lost, std::memory_order_relaxed);
+            for (std::uint64_t left = lost; left > 0;) {
+                const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(left, period));
+                feed(std::span<const float>(silence.data(), n * ch), n, ch);
+                left -= n;
+            }
+            fed += lost;
+            if (haveT0) {   // count from here on again (this also drops any drift between the two clocks)
+                t0 = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(static_cast<double>(fed) / rate));
+            }
             continue;
         }
         if (++quiet > 400) {   // about two seconds of errors: the device is gone

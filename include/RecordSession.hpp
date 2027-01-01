@@ -30,6 +30,15 @@ class RecordSession {
 public:
     static constexpr std::size_t kPeakFrames = 512;   // one waveform value per this many frames
 
+    // After an overrun: how many frames the device should have given since the take began (`seconds` at `rate`)
+    // but did not (`fed` = frames passed on so far). At least one period, at most 10 s (a clock that jumped).
+    [[nodiscard]] static std::uint64_t framesLostInOverrun(double seconds, double rate, std::uint64_t fed, std::size_t period) noexcept {
+        const double expected = seconds * rate - static_cast<double>(fed);
+        const double lo = static_cast<double>(period);
+        const double hi = rate * 10.0;
+        return static_cast<std::uint64_t>(expected < lo ? lo : (expected > hi ? hi : expected));
+    }
+
     RecordSession() = default;
     ~RecordSession() { stop(); }
     RecordSession(const RecordSession&) = delete;

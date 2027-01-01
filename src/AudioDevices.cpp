@@ -11,7 +11,7 @@ namespace {
 // 0 = not wanted, 1 = default, 2 = a sound server, 3 = a card
 int rankOf(std::string_view name) {
     if (name == "default") return 1;
-    if (name == "pulse" || name == "pipewire" || name == "jack") return 2;
+    if (name == "pulse" || name == "pipewire") return 2;   // ("jack" is left out: it only works with a JACK server running, and opening it prints errors)
     if (name.substr(0, 11) == "sysdefault:") return 3;
     return 0;
 }

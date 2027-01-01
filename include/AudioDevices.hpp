@@ -18,7 +18,7 @@ struct AudioDeviceHint {
     std::string ioid;
 };
 
-// Keeps the hints that make a sensible input list: default, pulse, pipewire, jack and every sound card's
+// Keeps the hints that make a sensible input list: default, pulse, pipewire and every sound card's
 // sysdefault; no output-only entries, no duplicates, no raw hw: / surround / hdmi / plugin variants. In the order
 // default, the sound servers, the cards. Pure (no ALSA call), so it can be tested.
 [[nodiscard]] std::vector<AudioInputDevice> pickAudioInputs(const std::vector<AudioDeviceHint>& hints);
