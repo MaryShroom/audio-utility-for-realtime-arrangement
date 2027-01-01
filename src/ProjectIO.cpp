@@ -229,6 +229,17 @@ ProjectSession captureProject(const Mixer& mixer, const MidiPatternStore& patter
         out.tracks.push_back(std::move(pt));
     }
 
+    // Patterns no clip uses are still in the CLIPS list.
+    for (std::uint32_t id = 0; id < patterns.count(); ++id) {
+        if (!patterns.valid(id) || patterns.isRemoved(id) || patternIndex.contains(id)) continue;
+        ProjectMidiPattern pat;
+        pat.name = patterns.name(id);
+        for (const MidiNote& n : patterns.pattern(id).notes()) {
+            pat.notes.push_back(ProjectMidiNote{n.pitch, n.velocity, n.channel, n.startBeat, n.durationBeats});
+        }
+        out.patterns.push_back(std::move(pat));
+    }
+
     for (std::size_t b = 0; b < mixer.returnBusCount(); ++b) {
         const ReturnBus& bus = mixer.returnBusAt(b);
         out.returnBuses.push_back(ProjectReturnBus{bus.getGain(), bus.getPan(), bus.isMuted(), mixer.busCustomName(b), captureFx(bus.fx, fileIndex),
@@ -284,6 +295,9 @@ OpenProjectResult openProject(const std::string& file, Mixer& mixer, MidiPattern
     try {
         for (std::size_t i = 0; i < mixer.trackCount(); ++i) mixer.removeTrack(i);
         mixer.purgeRemovedTracks();
+        
+        // Hide the old project's patterns (the store only grows).
+        for (std::uint32_t id = 0; id < patterns.count(); ++id) patterns.setRemoved(id, true);
 
         // Patterns first: clips point at them by id.
         std::vector<std::uint32_t> patternIds;

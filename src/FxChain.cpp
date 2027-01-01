@@ -180,7 +180,11 @@ bool FxChain::swapSlots(std::size_t a, std::size_t b) {
         if (clock::now() > giveUp) { stuck = true; break; }
         std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
-    if (!stuck) std::swap(slots_[a].owner, slots_[b].owner);
+    if (!stuck) {
+        std::swap(slots_[a].owner, slots_[b].owner);
+        prepareSidechain(slots_[a]);   // sidechain buffers belong to the slot, not the effect
+        prepareSidechain(slots_[b]);
+    }
     // (stuck: put everything back as it was; nothing was freed, so the audio thread can use it again)
     slots_[a].live.store(slots_[a].owner.get(), std::memory_order_seq_cst);
     slots_[b].live.store(slots_[b].owner.get(), std::memory_order_seq_cst);

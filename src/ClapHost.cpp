@@ -1221,20 +1221,6 @@ std::vector<ClapPluginInfo> ClapLibrary::listPlugins() const {
     return result;
 }
 
-ClapPluginInstance ClapLibrary::createInstance(const std::string& pluginId) {
-    if (!isOpen() || !factory_) {
-        return ClapPluginInstance(nullptr, nullptr, nullptr, pluginId);
-    }
-
-    // Transfer ownership of the dlopen handle & initialized entry to the instance
-    // so the shared library stays loaded for the lifetime of the plugin instance.
-    void* ownedHandle = std::exchange(handle_, nullptr);
-    const clap_plugin_entry_t* ownedEntry = std::exchange(entry_, nullptr);
-    const clap_plugin_factory_t* ownedFactory = std::exchange(factory_, nullptr);
-
-    return ClapPluginInstance(ownedHandle, ownedEntry, ownedFactory, pluginId);
-}
-
 std::unique_ptr<ClapPluginInstance> ClapLibrary::createInstanceInPlace(const std::string& pluginId) {
     if (!isOpen() || !factory_) {
         return std::make_unique<ClapPluginInstance>(nullptr, nullptr, nullptr, pluginId);

@@ -55,6 +55,7 @@ void SampleDelayLine::process(std::span<float> left, std::span<float> right) noe
 void SampleDelayLine::processDelayed(std::size_t want, bool& hot, std::span<float> left, std::span<float> right) noexcept {
     want = std::min(want, maxDelaySamples_);
     if (want != delaySamples_) {
+        // Coming from no delay, the ring may hold old sound: drop it before it is read again.
         if (delaySamples_ == 0) clear();
         delaySamples_ = want;
     }

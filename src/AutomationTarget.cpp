@@ -116,6 +116,7 @@ AutomationTarget AutomationTarget::parse(std::string_view text) {
     return unknown(text);
 }
 
+// Bus lanes are written as "track.*" too; parse() accepts either prefix.
 std::string AutomationTarget::toString() const {
     switch (kind) {
         case Kind::Gain: return "track.gain";

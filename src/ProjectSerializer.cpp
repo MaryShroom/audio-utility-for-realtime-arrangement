@@ -88,8 +88,8 @@ bool writeAllBytesAtomic(const fs::path& targetPath, const std::string& content)
         if (!out.is_open()) return false;
 
         out.write(content.data(), static_cast<std::streamsize>(content.size()));
-        if (!out.good()) {
-            out.close();
+        out.close();   // flushes: a full disk often shows only here
+        if (!out) {
             std::error_code ec;
             fs::remove(tmpPath, ec);
             return false;

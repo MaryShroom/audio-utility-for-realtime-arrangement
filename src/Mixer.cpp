@@ -130,6 +130,7 @@ std::size_t Mixer::compensationCapacity() const noexcept {
 }
 
 void Mixer::planCompensation(std::size_t trackCount, std::size_t busCount, CompensationPlan& plan) const noexcept {
+    // Counts the built-in FX chains only, not the per-track / per-bus ClapPluginInstance (nothing in src/ sets one).
     plan = CompensationPlan{};
     std::array<std::uint32_t, kMaxTracks> trackLatency{};
     std::array<std::uint32_t, kMaxReturnBuses> busLatency{};

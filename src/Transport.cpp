@@ -28,6 +28,7 @@ void Transport::seek(std::size_t frame) noexcept {
 void Transport::resetPosition(std::size_t frame) noexcept {
     const std::uint64_t clampedFrame =
         std::min<std::uint64_t>(static_cast<std::uint64_t>(frame), kPosMask);
+    // The version bump makes an in-flight advance() fail its CAS, even when seeking to the same frame.
     std::uint64_t word = positionWord_.load(std::memory_order_acquire);
     while (true) {
         const std::uint64_t version = ((word >> 48) + 1u) & 0xFFFFu;

@@ -86,6 +86,7 @@ std::size_t AudioCapture::readFrames(std::span<float> outInterleaved, snd_pcm_uf
             // Buffer overrun: recover cleanly
             snd_pcm_prepare(pcm_);
         } else if (got == -ESTRPIPE) {
+            // May block up to about 0.8 s: this runs on the recording thread, never the playback thread.
             constexpr int kMaxResumeRetries = 8;
             int resumeErr = -EAGAIN;
             for (int attempt = 0; attempt < kMaxResumeRetries; ++attempt) {

@@ -371,8 +371,7 @@ public:
     [[nodiscard]] const std::string& lastError() const noexcept { return lastError_; }
 
     [[nodiscard]] std::vector<ClapPluginInfo> listPlugins() const;
-    [[nodiscard]] ClapPluginInstance createInstance(const std::string& pluginId);
-    // Like createInstance, but the instance is built in place on the heap and never moved. Use this
+    // Like createInstance (REMOVED), but the instance is built in place on the heap and never moved. Use this
     // one: the plugin keeps a pointer to the instance's host struct, and moving the instance would
     // leave that pointer dangling.
     [[nodiscard]] std::unique_ptr<ClapPluginInstance> createInstanceInPlace(const std::string& pluginId);

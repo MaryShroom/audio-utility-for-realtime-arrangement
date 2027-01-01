@@ -185,6 +185,7 @@ bool OfflineRenderJob::step(double budgetSeconds) {
             return false;
         }
         const std::size_t nFrames = std::min(config_.periodFrames, total_ - rendered_);
+        // advance(), not advanceSegments(): a render plays straight through and ignores the loop.
         const std::size_t blockStartFrame = transport_->advance(nFrames);
 
         std::fill_n(synthMono_.begin(), nFrames, 0.0f);

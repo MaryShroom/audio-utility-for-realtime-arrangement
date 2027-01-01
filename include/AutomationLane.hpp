@@ -154,9 +154,21 @@ public:
     bool movePoint(std::size_t index, double beat, float value) noexcept {
         if (index >= points_.size() || !std::isfinite(beat)) return false;
         constexpr double kGap = 1e-3;
-        const double lo = index == 0 ? 0.0 : points_[index - 1].beat + kGap;
-        const double hi = index + 1 >= points_.size() ? 1e9 : points_[index + 1].beat - kGap;
-        points_[index].beat = std::clamp(beat, lo, std::max(lo, hi));
+        const double lo = (index == 0) ? 0.0 : points_[index - 1].beat + kGap;
+        const double hi = (index + 1 >= points_.size())
+                            ? 1e9
+                            : points_[index + 1].beat - kGap;
+
+        if (lo <= hi) {
+            // Normal case: room between neighbours.
+            points_[index].beat = std::clamp(beat, lo, hi);
+        } else {
+            // Neighbours closer than 2*kGap: keep order, do not invent a beat past them.
+            const double mid = (index == 0)
+                ? 0.0
+                : 0.5 * (points_[index - 1].beat + points_[index + 1].beat);
+            points_[index].beat = mid;
+        }
         points_[index].value = value;
         return true;
     }
