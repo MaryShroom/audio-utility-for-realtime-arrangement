@@ -12,6 +12,10 @@
 
 namespace aura::ui {
 
+namespace {
+constexpr int kPedalScancode = 43;   // Tab (SDL_SCANCODE_TAB): the computer keyboard's sustain pedal
+}
+
 // Starts SDL's video system, on X11 when there is one (XWayland on a Wayland desktop). On native
 // Wayland SDL cannot keep a window on top, restore a window position or read the global pointer
 // position, and the OS windows need all three. A SDL_VIDEODRIVER in the environment always wins
@@ -152,6 +156,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
     mouse_.zoomResetPressed = false;
     mouse_.pianoKeyCount = 0;
     mouse_.pianoOctave = 0;
+    mouse_.pianoPedal = 0;
     mouse_.text[0] = '\0';
     mouse_.backspaceKey = false;
     mouse_.deleteKey = false;
@@ -225,6 +230,10 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                     }
                     break;
                 case SDL_KEYUP: {
+                    if (static_cast<int>(ev.key.keysym.scancode) == kPedalScancode && pedalDown_) {
+                        pedalDown_ = false;
+                        mouse_.pianoPedal = -1;
+                    }
                     const int idx = pianoKeyIndex(static_cast<int>(ev.key.keysym.scancode));
                     if (idx >= 0 && pianoDown_[static_cast<std::size_t>(idx)]) {
                         pianoDown_[static_cast<std::size_t>(idx)] = false;
@@ -241,6 +250,10 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
                         if (idx >= 0 && !pianoDown_[static_cast<std::size_t>(idx)]) {
                             pianoDown_[static_cast<std::size_t>(idx)] = true;
                             if (mouse_.pianoKeyCount < 16) mouse_.pianoKeys[mouse_.pianoKeyCount++] = static_cast<std::int8_t>(idx + 1);
+                        }
+                        if (static_cast<int>(ev.key.keysym.scancode) == kPedalScancode && !pedalDown_) {
+                            pedalDown_ = true;
+                            mouse_.pianoPedal = 1;
                         }
                         if (ev.key.keysym.sym == SDLK_LEFT) --mouse_.pianoOctave;
                         if (ev.key.keysym.sym == SDLK_RIGHT) ++mouse_.pianoOctave;

@@ -69,7 +69,9 @@ struct PeakMeter {
 // drives (the Auto button, see Mixer::applyAutomation). Audio thread only.
 struct KnobWatch {
     static constexpr std::size_t kFxKnobs = 8;   // the first knobs of each effect are watched
-    static constexpr std::size_t kCount = 3 + kMaxSendsPerTrack + kMaxFxSlots * kFxKnobs;   // gain, pan, mute, sends, effect knobs
+    // gain, pan, mute, sends, effect knobs, then a MIDI track's pedal, pitch wheel and mod wheel
+    static constexpr std::size_t kMidiBase = 3 + kMaxSendsPerTrack + kMaxFxSlots * kFxKnobs;
+    static constexpr std::size_t kCount = kMidiBase + 3;
     static constexpr std::size_t kClapTouched = 8;
     std::array<float, kCount> value{};
     std::array<std::uint8_t, kCount> state{};   // 0 no value yet, 1 seen, 2 moved by hand (reported until playback stops)

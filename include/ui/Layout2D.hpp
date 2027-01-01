@@ -848,6 +848,7 @@ struct MouseInputState {
     std::int8_t pianoKeys[16]{};
     int pianoKeyCount{0};
     int pianoOctave{0};
+    int pianoPedal{0};   // the Tab key as the sustain pedal: +1 went down, -1 came up this frame (the last change), 0 no change
 
     // Typing, for text boxes. Only filled while text input is on (UiWindow::setTextInput).
     char text[32]{};               // characters typed this frame, UTF-8, NUL-terminated

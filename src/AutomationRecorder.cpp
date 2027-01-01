@@ -118,7 +118,7 @@ void AutomationRecorder::mergeTake(AutomationLane& lane, const std::vector<Sampl
 static AutomationTarget targetOf(const AutomationRecorder::LaneTakes& lt, const FxChain& fx) {
     using Kind = AutomationTarget::Kind;
     switch (static_cast<Kind>(lt.kind)) {
-        case Kind::Gain: case Kind::Pan: case Kind::Mute: return AutomationTarget::simple(static_cast<Kind>(lt.kind));
+        case Kind::Gain: case Kind::Pan: case Kind::Mute: case Kind::Sustain: case Kind::PitchBend: case Kind::ModWheel: return AutomationTarget::simple(static_cast<Kind>(lt.kind));
         case Kind::SendLevel: return AutomationTarget::sendLevel(lt.slot);
         case Kind::EffectParam: {
             const AudioEffect* e = fx.at(lt.slot);

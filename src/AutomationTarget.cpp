@@ -79,6 +79,10 @@ AutomationTarget AutomationTarget::parse(std::string_view text) {
         }
     }
 
+    if (text == "midi.sustain") return simple(Kind::Sustain);
+    if (text == "midi.bend") return simple(Kind::PitchBend);
+    if (text == "midi.mod") return simple(Kind::ModWheel);
+
     if (text.substr(0, 5) == "send.") {   // send.<n>.level
         const std::string_view rest = text.substr(5);
         const std::size_t dot = rest.find('.');
@@ -117,6 +121,9 @@ std::string AutomationTarget::toString() const {
         case Kind::Gain: return "track.gain";
         case Kind::Pan: return "track.pan";
         case Kind::Mute: return "track.mute";
+        case Kind::Sustain: return "midi.sustain";
+        case Kind::PitchBend: return "midi.bend";
+        case Kind::ModWheel: return "midi.mod";
         case Kind::SendLevel: return "send." + std::to_string(index) + ".level";
         case Kind::EffectParam: return "fx." + std::to_string(index) + "." + effectType + "." + paramName;
         case Kind::ClapParam: return "fx." + std::to_string(index) + ".clap." + clapPluginId + "#" + std::to_string(clapParamId);
@@ -140,6 +147,15 @@ AutomationTargetInfo describeCommon(const AutomationTarget& t, const FxChain& fx
             return info;
         case Kind::Mute:
             info = {true, true, 0.0f, 1.0f, 0.0f, "Mute"};
+            return info;
+        case Kind::Sustain:    // (a MIDI track's controls: describeTarget for a track says which tracks have them)
+            info = {true, true, 0.0f, 1.0f, 0.0f, "Sustain pedal"};
+            return info;
+        case Kind::PitchBend:
+            info = {true, false, -1.0f, 1.0f, 0.0f, "Pitch wheel"};
+            return info;
+        case Kind::ModWheel:
+            info = {true, false, 0.0f, 1.0f, 0.0f, "Mod wheel"};
             return info;
         case Kind::SendLevel:
             (void)sends;
@@ -190,6 +206,10 @@ AutomationTargetInfo describeCommon(const AutomationTarget& t, const FxChain& fx
 }  // namespace
 
 AutomationTargetInfo describeTarget(const AutomationTarget& target, const MixerTrack& track) {
+    using Kind = AutomationTarget::Kind;
+    if ((target.kind == Kind::Sustain || target.kind == Kind::PitchBend || target.kind == Kind::ModWheel) && !track.isMidi()) {
+        return AutomationTargetInfo{};   // an audio track has no pedal or wheels
+    }
     return describeCommon(target, track.fx, false, track.sends.data(), track.sends.size());
 }
 
@@ -199,5 +219,7 @@ AutomationTargetInfo describeTarget(const AutomationTarget& target, const Return
         if (target.kind == AutomationTarget::Kind::Gain) info = {true, false, 0.0f, kMasterGainMax, 1.0f, "Gain"};
         return info;
     }
+    using Kind = AutomationTarget::Kind;
+    if (target.kind == Kind::Sustain || target.kind == Kind::PitchBend || target.kind == Kind::ModWheel) return AutomationTargetInfo{};
     return describeCommon(target, bus.fx, true, nullptr, 0);
 }

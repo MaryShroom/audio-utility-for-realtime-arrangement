@@ -1000,11 +1000,32 @@ int main(int argc, char** argv) {
         for (int p = 0; p < 128; ++p) midiTakeNoteOff(mtake.track, p);
         pedalHeld.fill(false);
     };
+    // The pedal, from a controller or the computer keyboard: the track's synth, and the recorded notes.
+    const auto applyPedal = [&](MixerTrack* t, bool down) {
+        if (down == sustainDown) return;
+        sustainDown = down;
+        if (t != nullptr) t->midi->liveSustain(down);
+        if (!down) {   // pedal up: the notes it held end now
+            for (int p = 0; p < 128; ++p) {
+                if (pedalHeld[static_cast<std::size_t>(p)]) midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), p);
+            }
+            pedalHeld.fill(false);
+        }
+    };
+    int uiBend = 8192;   // the last pitch wheel / mod wheel values the hand sent (to put them back, see pianoReleaseAll)
+    int uiMod = 0;
     // Every held piano key lets go (another track, piano off, typing): the notes end here, also in a MIDI take.
     const auto pianoReleaseAll = [&]() {
         midiTakeCloseAll();
-        sustainDown = false;   // (liveAllNotesOff also lifts the pedal in the synth and centres the wheels)
-        if (MixerTrack* t = pianoMidiTrack(pianoTrack)) t->midi->liveAllNotesOff();
+        MixerTrack* const pt = pianoMidiTrack(pianoTrack);
+        applyPedal(pt, false);   // the pedal and the wheels the hand moved go back (a lane's value is left alone)
+        if (pt != nullptr) {
+            if (uiBend != 8192) pt->midi->livePitchBend(8192);
+            if (uiMod != 0) pt->midi->liveModWheel(0);
+        }
+        uiBend = 8192;
+        uiMod = 0;
+        if (pt != nullptr) pt->midi->liveAllNotesOff();
         pianoPressed.fill(-1);
         midiHeld.fill(0);
     };
@@ -1382,6 +1403,12 @@ int main(int argc, char** argv) {
                     pianoPressed[idx] = -1;
                 }
             }
+            // The Tab key is the sustain pedal of the computer keyboard (its release always counts).
+            if (mouse.pianoPedal != 0) {
+                MixerTrack* pt = pianoMidiTrack(pianoTrack);
+                if (mouse.pianoPedal < 0) applyPedal(pt, false);
+                else if (pianoKeysOn && pt != nullptr && pt->input.acceptsMidi(TrackInput::kKeyboard, -1)) applyPedal(pt, true);
+            }
             // Controllers (any number): notes with their own velocity; "all notes off" lets go of everything.
             MidiEvent me;
             while (midiIn.popEvent(me)) {
@@ -1405,21 +1432,13 @@ int main(int argc, char** argv) {
                 } else if (t != nullptr && t->input.acceptsMidi(midiSourceOf(me.source), me.channel)) {
                     // The pedal, the pitch wheel and the mod wheel go to the track's synth (live only: not recorded as data).
                     if (me.type == MidiEventType::ControlChange && me.data1 == 64) {
-                        const bool down = me.data2 >= 64;
-                        t->midi->liveSustain(down);
-                        if (down != sustainDown) {
-                            sustainDown = down;
-                            if (!down) {   // pedal up: the notes it held end now
-                                for (int p = 0; p < 128; ++p) {
-                                    if (pedalHeld[static_cast<std::size_t>(p)]) midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), p);
-                                }
-                                pedalHeld.fill(false);
-                            }
-                        }
+                        applyPedal(t, me.data2 >= 64);
                     } else if (me.type == MidiEventType::ControlChange && me.data1 == 1) {
+                        uiMod = me.data2;
                         t->midi->liveModWheel(me.data2);
                     } else if (me.type == MidiEventType::PitchBend) {
-                        t->midi->livePitchBend(static_cast<int>(me.data1) | (static_cast<int>(me.data2) << 7));
+                        uiBend = static_cast<int>(me.data1) | (static_cast<int>(me.data2) << 7);
+                        t->midi->livePitchBend(uiBend);
                     }
                 }
             }

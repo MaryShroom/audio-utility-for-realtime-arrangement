@@ -56,7 +56,8 @@ public:
     [[nodiscard]] bool textInputActive() const noexcept { return textInputOn_; }
 
     // The computer keyboard plays notes (MouseInputState::pianoKeys): the letter and number keys of the piano
-    // (ui/PianoKeys.hpp) are no longer shortcuts (S, U). Ctrl / Alt combinations stay shortcuts.
+    // (ui/PianoKeys.hpp) are no longer shortcuts (S, U). Ctrl / Alt combinations stay shortcuts. Tab is the sustain
+    // pedal (MouseInputState::pianoPedal); its release is always reported, so a pedal never stays down.
     void setPianoKeys(bool on) noexcept;
 
     // The system clipboard (text only).
@@ -91,6 +92,7 @@ private:
     bool shouldClose_{false};
     bool textInputOn_{false};
     bool pianoKeysOn_{false};
+    bool pedalDown_{false};              // the pedal key (Tab) went down and has not come up
     std::array<bool, 29> pianoDown_{};   // piano keys that went down and have not come up (kPianoKeyCount)
 
     MouseInputState mouse_{};

@@ -5,6 +5,7 @@
 #include "SynthSettings.hpp"
 #include "Transport.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -136,10 +137,18 @@ public:
     // Pitch 0..127, velocity 1..127. If the queue is ever full the track cuts its voices instead of hanging a note.
     void liveNoteOn(std::uint8_t pitch, std::uint8_t velocity) noexcept;
     void liveNoteOff(std::uint8_t pitch) noexcept;
-    void liveAllNotesOff() noexcept;   // also: pedal up, wheels centred
-    void liveSustain(bool down) noexcept;
-    void livePitchBend(int value14) noexcept;   // 0..16383, 8192 = centre
-    void liveModWheel(std::uint8_t value) noexcept;   // 0..127
+    void liveAllNotesOff() noexcept;
+    // The pedal and the wheels. Each is a plain value that the hand (UI thread, these calls), an automation lane
+    // (Mixer::applyAutomation) or the stop of the song sets; the synth reads them at the start of every block.
+    void liveSustain(bool down) noexcept { control(MidiControl::Sustain).store(down ? 1.0f : 0.0f, std::memory_order_release); }
+    void livePitchBend(int value14) noexcept {   // 0..16383, 8192 = centre
+        control(MidiControl::PitchBend).store(std::clamp(static_cast<float>(value14 - 8192) / 8192.0f, -1.0f, 1.0f), std::memory_order_release);
+    }
+    void liveModWheel(std::uint8_t value) noexcept {   // 0..127
+        control(MidiControl::ModWheel).store(static_cast<float>(value & 0x7Fu) / 127.0f, std::memory_order_release);
+    }
+    enum class MidiControl : std::uint8_t { Sustain, PitchBend, ModWheel };
+    [[nodiscard]] std::atomic<float>& control(MidiControl c) noexcept { return controls_[static_cast<std::size_t>(c)]; }
 
     // Audio thread, transport stopped: plays only the live notes into `outMono` (overwritten, `numFrames` long).
     void renderLive(std::size_t numFrames, bool audible, std::span<float> outMono) noexcept;
@@ -193,6 +202,9 @@ private:
     std::array<std::uint32_t, kLiveCap> liveBuf_{};
     std::atomic<std::uint32_t> liveHead_{0};
     std::atomic<std::uint32_t> liveTail_{0};
+    std::array<std::atomic<float>, 3> controls_{};   // MidiControl: 0 / 1, -1..1, 0..1 (all 0 = pedal up, wheels centred)
+    void applyControls() noexcept;
+    bool wasPlaying_{false};                     // the last block was the song: the first stopped block puts the pedal and wheels back
     std::atomic<bool> liveLost_{false};          // a push did not fit: cut the voices
     std::atomic<bool> sounding_{false};          // audio thread: a voice is active
     bool lastAudible_{false};

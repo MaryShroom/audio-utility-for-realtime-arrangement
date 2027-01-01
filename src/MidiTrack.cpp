@@ -53,6 +53,8 @@ void MidiTrack::prepare(double sampleRate) noexcept {
 
 void MidiTrack::silence() noexcept {
     synth_.reset();
+    for (auto& c : controls_) c.store(0.0f, std::memory_order_relaxed);   // pedal up, wheels centred
+    wasPlaying_ = false;
     sounding_.store(false, std::memory_order_relaxed);
     expectedNextFrame_ = static_cast<std::size_t>(-1);
     lastBpm_ = 0.0;
@@ -72,6 +74,8 @@ void MidiTrack::renderBlock(
     std::fill_n(outMono.begin(), n, 0.0f);
 
     applySynthWanted();
+    wasPlaying_ = true;
+    applyControls();
 
     const double bpm = transport.bpm();
     const bool tempoChanged = bpm != lastBpm_;
@@ -144,23 +148,17 @@ void MidiTrack::liveAllNotesOff() noexcept {
     (void)pushLive(3u);
 }
 
-// (kinds 4..6: the pedal, the pitch wheel, the mod wheel. A lost one only means a stale wheel position until the next move;
-// a lost pedal-up is the bad one, so the pedal also comes up when the queue overflows, see applyLive.)
-void MidiTrack::liveSustain(bool down) noexcept {
-    (void)pushLive(4u | (down ? (127u << 16) : 0u));
-}
-
-void MidiTrack::livePitchBend(int value14) noexcept {
-    (void)pushLive(5u | (static_cast<std::uint32_t>(std::clamp(value14, 0, 16383)) << 8));
-}
-
-void MidiTrack::liveModWheel(std::uint8_t value) noexcept {
-    (void)pushLive(6u | (static_cast<std::uint32_t>(value & 0x7Fu) << 16));
+// Audio thread, start of a block: the pedal and the wheels as they are now.
+void MidiTrack::applyControls() noexcept {
+    const bool pedal = controls_[0].load(std::memory_order_acquire) >= 0.5f;
+    if (pedal != synth_.sustainDown()) synth_.setSustain(pedal);
+    synth_.setPitchBendNorm(controls_[1].load(std::memory_order_acquire));
+    synth_.setModWheel(controls_[2].load(std::memory_order_acquire));
 }
 
 // Audio thread. `play` false: the events are thrown away.
 void MidiTrack::applyLive(bool play) noexcept {
-    if (liveLost_.exchange(false, std::memory_order_acq_rel)) { synth_.allNotesOff(); synth_.resetControllers(); }
+    if (liveLost_.exchange(false, std::memory_order_acq_rel)) synth_.allNotesOff();
     std::uint32_t tail = liveTail_.load(std::memory_order_relaxed);
     const std::uint32_t head = liveHead_.load(std::memory_order_acquire);
     while (tail != head) {
@@ -171,10 +169,7 @@ void MidiTrack::applyLive(bool play) noexcept {
         switch (e & 0xFFu) {
             case 1: synth_.noteOn(0, pitch, static_cast<std::uint8_t>((e >> 16) & 0x7Fu)); break;
             case 2: synth_.noteOff(0, pitch); break;
-            case 3: synth_.allNotesOff(); synth_.resetControllers(); break;
-            case 4: synth_.setSustain(((e >> 16) & 0x7Fu) != 0u); break;
-            case 5: synth_.setPitchBend14(static_cast<int>((e >> 8) & 0x3FFFu)); break;
-            case 6: synth_.setModWheel(static_cast<float>((e >> 16) & 0x7Fu) / 127.0f); break;
+            case 3: synth_.allNotesOff(); break;
             default: break;
         }
     }
@@ -185,6 +180,11 @@ void MidiTrack::renderLive(std::size_t numFrames, bool audible, std::span<float>
     const std::size_t n = std::min(numFrames, outMono.size());
     std::fill_n(outMono.begin(), n, 0.0f);
     applySynthWanted();
+    if (wasPlaying_) {   // the song just stopped: a lane may have left the pedal down or a wheel off centre
+        wasPlaying_ = false;
+        for (auto& c : controls_) c.store(0.0f, std::memory_order_release);
+    }
+    applyControls();
     // A muted track keeps playing its live notes, only silently: unmuting while a key is held brings the note back.
     lastAudible_ = audible;
     applyLive(true);

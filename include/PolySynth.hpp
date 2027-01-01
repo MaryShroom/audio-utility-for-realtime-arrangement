@@ -261,10 +261,12 @@ public:
             }
         }
     }
-    // Pitch wheel, 0..16383 (8192 = centre): +-2 semitones. Glides over a few ms so it does not click.
-    void setPitchBend14(int value) noexcept {
-        bendTarget_ = std::clamp(static_cast<float>(value - 8192) / 8192.0f, -1.0f, 1.0f) * kBendSemitones;
+    [[nodiscard]] bool sustainDown() const noexcept { return sustainDown_; }
+    // Pitch wheel, -1..1 (or 0..16383 with 8192 = centre): +-2 semitones. Glides over a few ms so it does not click.
+    void setPitchBendNorm(float norm) noexcept {
+        bendTarget_ = std::isfinite(norm) ? std::clamp(norm, -1.0f, 1.0f) * kBendSemitones : 0.0f;
     }
+    void setPitchBend14(int value) noexcept { setPitchBendNorm(static_cast<float>(value - 8192) / 8192.0f); }
     // Mod wheel, 0..1: depth of a gentle vibrato (up to +-0.5 semitone at 5.5 Hz).
     void setModWheel(float norm) noexcept {
         modTarget_ = std::clamp(norm, 0.0f, 1.0f);

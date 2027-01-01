@@ -159,6 +159,9 @@ void autoValueText(const AutomationTarget& t, float v, char* out, std::size_t ca
             break;
         }
         case Kind::Mute: std::snprintf(out, cap, v >= 0.5f ? "Muted" : "On"); break;
+        case Kind::Sustain: std::snprintf(out, cap, v >= 0.5f ? "Pedal down" : "Pedal up"); break;
+        case Kind::PitchBend: std::snprintf(out, cap, "%+.1f semitones", static_cast<double>(v * 2.0f)); break;
+        case Kind::ModWheel: std::snprintf(out, cap, "%d%%", static_cast<int>(std::lround(v * 100.0f))); break;
         default: std::snprintf(out, cap, "%.2f", static_cast<double>(v)); break;
     }
 }
@@ -663,6 +666,11 @@ std::vector<AutoCandidate> autoCandidates(const Mixer& mixer, std::size_t owner)
     add(AutomationTarget::simple(AutomationTarget::Kind::Gain), "");
     add(AutomationTarget::simple(AutomationTarget::Kind::Pan), "");
     add(AutomationTarget::simple(AutomationTarget::Kind::Mute), "");
+    if (!bus && mixer.trackAt(owner).isMidi()) {   // (a MIDI track's pedal and wheels)
+        add(AutomationTarget::simple(AutomationTarget::Kind::Sustain), "");
+        add(AutomationTarget::simple(AutomationTarget::Kind::PitchBend), "");
+        add(AutomationTarget::simple(AutomationTarget::Kind::ModWheel), "");
+    }
     if (!bus) {   // (a return bus has no sends)
         const MixerTrack& t = mixer.trackAt(owner);
         for (std::size_t i = 0; i < std::min(t.sendSlots, kMaxSendsPerTrack); ++i) add(AutomationTarget::sendLevel(static_cast<int>(i)), "");

@@ -13,6 +13,7 @@ struct ReturnBus;
 // return bus.
 //
 //   track.gain  track.pan  track.mute        the fader, pan and mute button (a bus lane: bus.gain ...)
+//   midi.sustain  midi.bend  midi.mod         a MIDI track's sustain pedal (0 / 1), pitch wheel (-1..1 = +-2 semitones) and mod wheel (0..1)
 //   send.<n>.level                           level of send slot n (0 based), tracks only
 //   fx.<slot>.<type>.<name>                  a built-in effect's knob: slot 0..7, the effect's typeKey()
 //                                            ("delay"), the knob's name as in project files ("Feedback")
@@ -22,7 +23,7 @@ struct ReturnBus;
 // Effects can be moved, so the slot alone is not enough: the type is part of the id, and a lane whose slot
 // holds another effect type (or nothing) is not valid, it is kept and does nothing.
 struct AutomationTarget {
-    enum class Kind : std::uint8_t { Unknown, Gain, Pan, Mute, SendLevel, EffectParam, ClapParam };
+    enum class Kind : std::uint8_t { Unknown, Gain, Pan, Mute, SendLevel, EffectParam, ClapParam, Sustain, PitchBend, ModWheel };
 
     Kind kind{Kind::Unknown};
     int index{0};               // SendLevel: the send slot. EffectParam / ClapParam: the effect slot.
@@ -39,7 +40,7 @@ struct AutomationTarget {
     [[nodiscard]] static AutomationTarget fxParam(int slot, std::string type, std::string name);
     [[nodiscard]] static AutomationTarget sendLevel(int slot);
     [[nodiscard]] static AutomationTarget clapParam(int slot, std::string pluginId, std::uint32_t paramId);
-    [[nodiscard]] static AutomationTarget simple(Kind kind);   // Gain, Pan or Mute
+    [[nodiscard]] static AutomationTarget simple(Kind kind);   // Gain, Pan, Mute, Sustain, PitchBend or ModWheel
 
     // The same knob after its effect moved to another slot (a lane follows its effect when the chain is
     // reordered). Other kinds come back unchanged.

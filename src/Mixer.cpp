@@ -266,7 +266,8 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
     };
     const bool autoRec = autoRecord_.load(std::memory_order_relaxed);
     const auto watchOwner = [&](KnobWatch& w, AutomationRig& rig, FxChain& fx, std::uint16_t owner, bool isBus, float gain, float pan,
-                                bool mute, const std::array<SendSlot, kMaxSendsPerTrack>* sends, const WatchDelays& d) noexcept {
+                                bool mute, const std::array<SendSlot, kMaxSendsPerTrack>* sends, const WatchDelays& d,
+                                const float* midiNow) noexcept {   // midiNow: pedal, pitch wheel, mod wheel of a MIDI track (else nullptr)
         using Kd = AutomationTarget::Kind;
         // Which knobs a lane already drives.
         std::bitset<KnobWatch::kCount> driven;
@@ -296,6 +297,9 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
                     if (e.target.index >= 0 && drivenClapCount < drivenClap.size())
                         drivenClap[drivenClapCount++] = DrivenClap{static_cast<std::uint8_t>(e.target.index), e.target.clapParamId};
                     break;
+                case Kd::Sustain: driven.set(KnobWatch::kMidiBase); break;
+                case Kd::PitchBend: driven.set(KnobWatch::kMidiBase + 1); break;
+                case Kd::ModWheel: driven.set(KnobWatch::kMidiBase + 2); break;
                 case Kd::Unknown: break;
             }
         });
@@ -324,6 +328,11 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
         look(2, mute ? 1.0f : 0.0f, Kd::Mute, 0, 0, d.mute);
         if (sends != nullptr) {
             for (std::size_t s = 0; s < kMaxSendsPerTrack; ++s) look(3 + s, (*sends)[s].level.load(std::memory_order_acquire), Kd::SendLevel, s, 0, d.send);
+        }
+        if (midiNow != nullptr) {
+            look(KnobWatch::kMidiBase, midiNow[0], Kd::Sustain, 0, 0, d.mute);   // (they work on the synth, at the track's input)
+            look(KnobWatch::kMidiBase + 1, midiNow[1], Kd::PitchBend, 0, 0, d.mute);
+            look(KnobWatch::kMidiBase + 2, midiNow[2], Kd::ModWheel, 0, 0, d.mute);
         }
         for (std::size_t slot = 0; slot < kMaxFxSlots; ++slot) {
             const std::size_t n = std::min(fx.paramCountAt(slot), KnobWatch::kFxKnobs);
@@ -380,6 +389,24 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
                     if (drive(st, t->isMuted() ? 1.0f : 0.0f, [&] { t->setMute(valueAt(e.lane, 0) >= 0.5f); return t->isMuted() ? 1.0f : 0.0f; }))
                         record(owner, e, st, t->isMuted() ? 1.0f : 0.0f, 0);
                     break;
+                case Kind::Sustain:    // a MIDI track's pedal and wheels: values the synth reads at the start of its block
+                case Kind::PitchBend:
+                case Kind::ModWheel:
+                    if (t->isMidi()) {
+                        const auto which = e.target.kind == Kind::Sustain ? MidiTrack::MidiControl::Sustain
+                                         : e.target.kind == Kind::PitchBend ? MidiTrack::MidiControl::PitchBend
+                                                                            : MidiTrack::MidiControl::ModWheel;
+                        std::atomic<float>& ctl = t->midi->control(which);
+                        const float lo = which == MidiTrack::MidiControl::PitchBend ? -1.0f : 0.0f;
+                        if (drive(st, ctl.load(std::memory_order_acquire), [&] {
+                                float v = std::clamp(valueAt(e.lane, 0), lo, 1.0f);
+                                if (which == MidiTrack::MidiControl::Sustain) v = v >= 0.5f ? 1.0f : 0.0f;
+                                ctl.store(v, std::memory_order_release);
+                                return ctl.load(std::memory_order_acquire);
+                            }))
+                            record(owner, e, st, ctl.load(std::memory_order_acquire), 0);
+                    }
+                    break;
                 case Kind::SendLevel:
                     if (e.target.index >= 0 && static_cast<std::size_t>(e.target.index) < kMaxSendsPerTrack) {
                         auto& level = t->sends[static_cast<std::size_t>(e.target.index)].level;
@@ -411,8 +438,11 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
             }
         });
         if (autoRec) {
+            const float midiNow[3] = {t->isMidi() ? t->midi->control(MidiTrack::MidiControl::Sustain).load(std::memory_order_acquire) : 0.0f,
+                                      t->isMidi() ? t->midi->control(MidiTrack::MidiControl::PitchBend).load(std::memory_order_acquire) : 0.0f,
+                                      t->isMidi() ? t->midi->control(MidiTrack::MidiControl::ModWheel).load(std::memory_order_acquire) : 0.0f};
             watchOwner(t->watch, t->automation, t->fx, owner, false, t->getGain(), t->getPan(), t->isMuted(), &t->sends,
-                       WatchDelays{plan.slowestTrack, plan.slowestTrack, 0, plan.slowestTrack, 0});
+                       WatchDelays{plan.slowestTrack, plan.slowestTrack, 0, plan.slowestTrack, 0}, t->isMidi() ? midiNow : nullptr);
         }
         t->fx.clearClapMoves();   // (every lane has looked at them)
     }
@@ -455,12 +485,13 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
                         clapLane(bus.fx, owner, e, st, plan.slowestTrack + bus.fx.latencyBeforeSlot(static_cast<std::size_t>(e.target.index)));
                     break;
                 case Kind::SendLevel:   // buses have no sends
+                case Kind::Sustain: case Kind::PitchBend: case Kind::ModWheel:   // (nor a pedal or wheels)
                 case Kind::Unknown: break;
             }
         });
         if (autoRec) {
             watchOwner(bus.watch, bus.automation, bus.fx, owner, true, bus.getGain(), bus.getPan(), bus.isMuted(), nullptr,
-                       WatchDelays{plan.total, plan.total, plan.slowestTrack, 0, plan.slowestTrack});
+                       WatchDelays{plan.total, plan.total, plan.slowestTrack, 0, plan.slowestTrack}, nullptr);
         }
         bus.fx.clearClapMoves();
     }
@@ -480,7 +511,7 @@ void Mixer::applyAutomation(std::size_t startFrame, std::size_t numFrames, std::
         });
         if (autoRec) {
             watchOwner(master_.watch, master_.automation, master_.fx, owner, true, now(), 0.0f, false, nullptr,
-                       WatchDelays{plan.total, plan.total, plan.total, 0, 0});
+                       WatchDelays{plan.total, plan.total, plan.total, 0, 0}, nullptr);
         }
     }
 }
