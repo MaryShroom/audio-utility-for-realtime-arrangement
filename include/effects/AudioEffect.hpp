@@ -1,5 +1,8 @@
 #pragma once
 
+// Base of every FX-chain effect. typeKey() and parameter names are stored in project files and automation
+// ids: renaming one breaks saved projects.
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -64,7 +67,7 @@ public:
     virtual void reset() noexcept = 0;
 
     // Real-time audio thread entry point: processes left/right spans in place.
-    // Must perform zero heap allocations and zero locks.
+    // Must perform zero heap allocations and zero locks. Also called while bypassed: check isBypassed().
     virtual void process(std::span<float> left, std::span<float> right) noexcept = 0;
 
     void setBypassed(bool bypassed) noexcept {

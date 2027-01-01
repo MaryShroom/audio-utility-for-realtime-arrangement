@@ -64,7 +64,13 @@ std::size_t StereoDelay::delaySamples() const noexcept {
 }
 
 void StereoDelay::process(std::span<float> left, std::span<float> right) noexcept {
-    if (isBypassed() || leftBuffer_.empty() || rightBuffer_.empty()) return;
+    if (isBypassed()) {
+        if (!wasBypassed_) reset();   // drop the tail so it can't replay later
+        wasBypassed_ = true;
+        return;
+    }
+    wasBypassed_ = false;
+    if (leftBuffer_.empty() || rightBuffer_.empty()) return;
 
     const std::size_t frames = effectiveFrameCount(left, right);
     if (frames == 0) return;

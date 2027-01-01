@@ -1,5 +1,7 @@
 #pragma once
 
+// Stereo 6 dB/octave low-pass or high-pass. The coefficient is recomputed once per block.
+
 #include "effects/AudioEffect.hpp"
 
 #include <atomic>

@@ -1,5 +1,7 @@
 #pragma once
 
+// Stereo feedback delay. The line is allocated in prepare(); a new time applies at the next block, unsmoothed.
+
 #include "effects/AudioEffect.hpp"
 
 #include <atomic>
@@ -36,6 +38,7 @@ private:
 
     float maxDelaySeconds_{2.0f};
     double sampleRate_{48000.0};
+    bool wasBypassed_{false};   // audio thread only
 
     std::vector<float> leftBuffer_;
     std::vector<float> rightBuffer_;
