@@ -77,3 +77,6 @@ Where to change what:
 - Prefer simple, readable code, with a comment where the reason is not obvious.
 - Keep `TODO.md` current. Tick an item only when it works in the real app.
 - Do not claim something works unless it was run. Say what was checked and what was not.
+- When you add a new engine/UI `.hpp` or `.cpp` under `include/` or `src/` that isn’t a one-off local helper, update the Layout module map (or the “Where to change what” list) in the same change.
+- New headers get a 1–2 line file-top summary only; no Doxygen noise. Comment non-obvious contracts (RT, ownership, units), not obvious getters.
+- Rename or remove a mapped type — update the same row.
