@@ -15,7 +15,7 @@ namespace aura::ui {
     // Things the timeline remembers between frames. main.cpp owns one of these.
     struct TimelineState {
         enum class Drag : std::uint8_t { None, Ruler, VScroll, HScroll, ClipMove, ClipTrimStart, ClipTrimEnd, FadeIn, FadeOut,
-                          Region, LoopStart, LoopEnd, LaneResize, AutoPoint, AutoItem, VScrollBus };
+                          Region, LoopStart, LoopEnd, LaneResize, AutoPoint, AutoItem, VScrollBus, PaneSplit };
 
         float pxPerBeat{20.0f};   // horizontal zoom: width of one beat in pixels
         float scrollX{0.0f};      // pixels scrolled to the right
@@ -25,6 +25,8 @@ namespace aura::ui {
         // The pane under the tracks that holds the return buses and the master (it scrolls on its own).
         float scrollYb{0.0f};
         float targetScrollYb{0.0f};
+        // Height the user dragged the bus pane to (0 = automatic). Not saved with the project.
+        float busPaneH{0.0f};
         Drag drag{Drag::None};    // what the mouse is currently dragging
         float grabOffset{0.0f};   // where on the scrollbar handle the mouse grabbed it
 

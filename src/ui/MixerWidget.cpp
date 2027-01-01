@@ -753,6 +753,12 @@ void MixerWidget::render(
                     viewportH,
                     glyphScratch
                 );
+                const float mTop = masterBox.y + 28.0f;
+                const float mBottom = masterBox.y + masterBox.h - 10.0f;
+                if (snapshot.masterGainDriven && mBottom - mTop > 14.0f) {
+                    const float faderH = mBottom - mTop - 12.0f;
+                    drawDrivenMark(clippedBatch, masterBox.x + masterBox.w - 18.0f, mTop + 6.0f + (1.0f - normMasterGain) * faderH - 2.5f, snapshot.masterGainHand, masterBox, viewportW, viewportH);
+                }
             }
 
             // Pass 2: Container, strip divider, scrollbar, and master borders above scrolled knobs

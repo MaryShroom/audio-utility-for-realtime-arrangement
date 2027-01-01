@@ -82,6 +82,8 @@ void populateSnapshot(
 ) noexcept {
     snap = engine.buildUiSnapshot();
     snap.masterGain = engine.masterGain();
+    snap.masterGainDriven = laneDrives(mixer.masterStrip().automation, AutomationTarget::Kind::Gain);
+    snap.masterGainHand = laneHanded(mixer.masterStrip().automation, AutomationTarget::Kind::Gain);
 
     const std::size_t count = std::min(mixer.trackCount(), aura::ui::kMaxSnapshotTracks);
     snap.trackCount = count;

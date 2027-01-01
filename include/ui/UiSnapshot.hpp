@@ -47,6 +47,9 @@ struct UiSnapshot {
     float masterPeakLeft{0.0f};
     float masterPeakRight{0.0f};
     float masterGain{1.0f};
+    // The master lane drives the master fader (red square); hollow when a hand move took over.
+    bool masterGainDriven{false};
+    bool masterGainHand{false};
     std::size_t trackCount{0};
     std::array<TrackSnapshot, kMaxSnapshotTracks> tracks{};
     std::size_t busCount{0};   // the return buses in use; their strips come after the tracks
