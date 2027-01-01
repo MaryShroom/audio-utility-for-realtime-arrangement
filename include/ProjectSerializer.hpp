@@ -1,5 +1,7 @@
 #pragma once
 
+// On-disk project model and JSON I/O. Audio clip positions are frames; MIDI and automation are beats.
+
 #include "AudioClip.hpp"
 #include "AudioClipData.hpp"
 #include "AutomationLane.hpp"

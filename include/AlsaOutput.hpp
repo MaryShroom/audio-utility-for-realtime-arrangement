@@ -1,5 +1,7 @@
 #pragma once
 
+// ALSA playback device. The audio thread writes and recovers; rtStats() may be read from any thread.
+
 #include <alsa/asoundlib.h>
 
 #include <cstddef>

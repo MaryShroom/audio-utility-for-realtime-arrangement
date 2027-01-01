@@ -1,5 +1,8 @@
 #pragma once
 
+// Curve of one automated knob, in beats. valueAtBeat() / evaluateBlock() do not allocate;
+// edits are UI thread only and reach the audio thread through AutomationRig::publish().
+
 #include "AutomationTarget.hpp"
 
 #include <algorithm>

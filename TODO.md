@@ -158,6 +158,14 @@
   - [x] Separate voices per track: no voice stealing, and a NoteOff on one track can't cut a note on another
   - [x] Per-track synth settings (waveform, ADSR) stored with the track and in the project file; TRACK tab of a MIDI track, undo, save/open and duplicate tried and working
   - [x] Release a track's own notes on stop or mute without touching other tracks
+- [ ] **MIDI effects (notes in, notes out, before the track's synth)**
+  - [ ] Design the hook first: an effect gets the block's events (sorted by `sampleOffset`) and writes its own, on the audio thread with no allocation and no locks (the old `MidiEffect.hpp` sketch is in git history: `prepare`, `reset`, `process(in, out)`, output sorted with NoteOff first at equal offsets). Decide where it runs in `MidiTrack::renderBlock`: clip events and live notes both go through it
+  - [ ] A chain of MIDI effects per MIDI track (a slot list like the FX chain), saved in the project, undo, Duplicate track copies it, a small panel or the FX tab to edit it
+  - [ ] Transpose (semitones), the simplest one: a good first effect to prove the hook
+  - [ ] Chord (one note in, a chord out: pick from a list or set the intervals)
+  - [ ] Arpeggiator (rate, direction up / down / up-down / random, octaves, gate; it steps a held chord with no new input, and needs the transport for its rate; a note-off must always come, also when the track is muted or the song stops)
+  - [ ] Other ideas, later: velocity scale or curve, note length, note filter by range, humanize, scale lock, MIDI delay
+  - [ ] Automation lanes for their knobs (a new `AutomationTarget` kind, see the "new automatable control" steps in `AGENTS.md`)
 - [ ] **Pattern store limits**
   - [x] Replace the per-pattern 3 x 4096-note reserve in `MidiPatternBridge` (384 KB each) with snapshots sized to the pattern's real note count, built on the UI thread and swapped in the way `MidiTrack` swaps its clip list
   - [x] Raise `kMaxPatterns` (256 or 999, as in FL Studio) once memory per pattern follows its note count; the store itself is only an array of pointers

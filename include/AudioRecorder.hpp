@@ -21,6 +21,7 @@ class SpscRingBuffer {
 public:
     SpscRingBuffer() = default;
 
+    // Only while neither producer nor consumer is running.
     void clear() noexcept {
         head_.store(0, std::memory_order_relaxed);
         tail_.store(0, std::memory_order_release);
@@ -300,6 +301,7 @@ private:
         dataBuf[2] = static_cast<std::uint8_t>((dataSize >> 16) & 0xFFu);
         dataBuf[3] = static_cast<std::uint8_t>((dataSize >> 24) & 0xFFu);
 
+        out_.clear();   // a failed write would otherwise make seekp/write do nothing
         out_.seekp(4);
         out_.write(reinterpret_cast<const char*>(riffBuf), 4);
         out_.seekp(40);
@@ -308,14 +310,16 @@ private:
     }
 
     void writeChunk(std::span<const float> chunk) {
-        if (chunk.empty() || !out_.good()) return;
-        const std::streamsize bytes = static_cast<std::streamsize>(chunk.size() * sizeof(float));
-        out_.write(reinterpret_cast<const char*>(chunk.data()), bytes);
+        if (chunk.empty()) return;
         if (out_.good()) {
-            const std::uint64_t added = static_cast<std::uint64_t>(chunk.size() * sizeof(float));
-            const std::uint64_t prev = dataBytesWritten_.load(std::memory_order_relaxed);
-            dataBytesWritten_.store(prev + added, std::memory_order_release);
+            out_.write(reinterpret_cast<const char*>(chunk.data()),
+                       static_cast<std::streamsize>(chunk.size() * sizeof(float)));
         }
+        if (!out_.good()) {
+            droppedSamples_.fetch_add(chunk.size(), std::memory_order_relaxed);
+            return;
+        }
+        dataBytesWritten_.fetch_add(chunk.size() * sizeof(float), std::memory_order_release);
     }
 
     void drainRemainingSamples() {

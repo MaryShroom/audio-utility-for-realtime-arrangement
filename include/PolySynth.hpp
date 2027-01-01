@@ -1,5 +1,7 @@
 #pragma once
 
+// Polyphonic synth with ADSR. Not thread-safe: only the rendering thread may drive it.
+
 #include "MidiInput.hpp"
 
 #include <algorithm>

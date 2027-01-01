@@ -1,5 +1,8 @@
 #pragma once
 
+// One placement of AudioClipData on a track. Positions and lengths are in frames;
+// `data` is not owned and must outlive the clip.
+
 #include "AudioClipData.hpp"
 
 #include <cstddef>

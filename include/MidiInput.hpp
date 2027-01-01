@@ -1,5 +1,7 @@
 #pragma once
 
+// ALSA sequencer input. Its reader thread is the only producer of the SPSC MidiEventQueue.
+
 #include <alsa/asoundlib.h>
 
 #include <array>
@@ -107,6 +109,7 @@ public:
         return true;
     }
 
+    // Only while neither producer nor consumer is running.
     void clear() noexcept {
         head_.store(0, std::memory_order_relaxed);
         tail_.store(0, std::memory_order_release);

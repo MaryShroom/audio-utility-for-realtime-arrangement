@@ -1,5 +1,7 @@
 #pragma once
 
+// Song clock: controlled from the UI thread, advanced by the audio thread. Position is in frames.
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>

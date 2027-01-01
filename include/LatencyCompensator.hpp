@@ -1,5 +1,7 @@
 #pragma once
 
+// Stereo delay line used for plugin delay compensation. prepare() allocates; processing does not.
+
 #include <cstddef>
 #include <span>
 #include <vector>

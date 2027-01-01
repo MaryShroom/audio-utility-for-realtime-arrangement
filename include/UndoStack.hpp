@@ -1,5 +1,7 @@
 #pragma once
 
+// Undo / redo history. execute() runs the command first, then merges it or pushes it.
+
 #include <cstddef>
 #include <memory>
 #include <string>

@@ -1,5 +1,8 @@
 #pragma once
 
+// MIDI notes, clip placements and block scheduling, in quarter-note beats. The UI edits MidiPattern;
+// the audio thread reads MidiPatternSnapshot through MidiPatternBridge.
+
 #include "MidiInput.hpp"
 #include "Transport.hpp"
 
@@ -59,7 +62,7 @@ private:
 inline constexpr int kMaxTranspose = 48;
 
 struct MidiClipInstance {
-    std::uint32_t patternId{0};   // which pattern; 0 until patterns are kept in a list
+    std::uint32_t patternId{0};   // the pattern's id in MidiPatternStore
     double startBeat{0.0};        // timeline beat where the clip begins
     double lengthBeats{4.0};      // how long the clip is on the timeline
     double offsetBeats{0.0};      // pattern beat that plays at startBeat (trimming the clip's start)

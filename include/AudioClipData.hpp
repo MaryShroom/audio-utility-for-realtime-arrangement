@@ -1,5 +1,7 @@
 #pragma once
 
+// Decoded interleaved float PCM (move-only). loadFromWavFile() throws; a sample-rate mismatch only warns.
+
 #include <cstddef>
 #include <cstdint>
 #include <span>

@@ -1,5 +1,7 @@
 #pragma once
 
+// Click generator for playback and count-in. Setters are atomic; rendering belongs to one thread at a time.
+
 #include "Transport.hpp"
 
 #include <algorithm>

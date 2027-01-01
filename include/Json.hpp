@@ -1,5 +1,7 @@
 #pragma once
 
+// Minimal JSON tree, parser and writer for project files. Every number is a double.
+
 #include <cstddef>
 #include <cstdint>
 #include <map>

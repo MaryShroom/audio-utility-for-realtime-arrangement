@@ -1,5 +1,7 @@
 #pragma once
 
+// ALSA capture device, independent of the playback AudioEngine.
+
 #include <alsa/asoundlib.h>
 
 #include <cstddef>
