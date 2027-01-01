@@ -25,8 +25,8 @@ namespace aura::ui {
         // The pane under the tracks that holds the return buses and the master (it scrolls on its own).
         float scrollYb{0.0f};
         float targetScrollYb{0.0f};
-        // Height the user dragged the bus pane to (0 = automatic). Not saved with the project.
-        float busPaneH{0.0f};
+        // Share of the room (0.1 .. 0.9) the user dragged the bus pane to; 0 = automatic. Not saved with the project.
+        float busPaneFrac{0.0f};
         Drag drag{Drag::None};    // what the mouse is currently dragging
         float grabOffset{0.0f};   // where on the scrollbar handle the mouse grabbed it
 

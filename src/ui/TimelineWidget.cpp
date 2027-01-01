@@ -210,7 +210,7 @@ int laneNearest(const Mixer* mixer, std::size_t n, float y) noexcept {
     return k >= 0 ? k : (y < 0.0f ? 0 : static_cast<int>(n) - 1);
 }
 
-// busPaneH: the height the user dragged the bus pane to (0 = automatic: its rows, at most half of the room).
+// busPaneFrac: the share of the room the user dragged the bus pane to (0 = automatic: its rows, at most half of the room).
 // The strip between the two panes that can be grabbed to move it (a little wider than the gap itself).
 RectPx splitterZone(const Geo& g) noexcept {
     if (g.busLanes.h <= 0.0f) return RectPx{};
@@ -219,7 +219,7 @@ RectPx splitterZone(const Geo& g) noexcept {
     return RectPx{g.heads.x, y, g.outer.x + g.outer.w - g.heads.x, TimelineWidget::kPaneGap + 2.0f * extra};
 }
 
-Geo computeGeo(RectPx b, std::size_t trackCount, float beatPx, const Mixer* mixer, float busPaneH = 0.0f) noexcept {
+Geo computeGeo(RectPx b, std::size_t trackCount, float beatPx, const Mixer* mixer, float busPaneFrac = 0.0f) noexcept {
     constexpr float sb = TimelineWidget::kScrollbarSize;
     Geo g{};
 
@@ -243,11 +243,10 @@ Geo computeGeo(RectPx b, std::size_t trackCount, float beatPx, const Mixer* mixe
     const float viewH = std::max(0.0f, g.outer.h - (g.hasH ? sb : 0.0f));
 
     // The bus pane is as tall as its rows, but never more than half of the room: then it scrolls.
-    // (dragged: the track pane keeps at least kMinPaneH, the bus pane at least one row)
-    constexpr float kMinPaneH = 48.0f;
-    float busCap = std::max(0.0f, std::floor((viewH - TimelineWidget::kPaneGap) * 0.5f));
-    if (busPaneH > 0.0f) busCap = std::max(std::min(kMinPaneH, g.busTotalH), std::min(busPaneH, viewH - TimelineWidget::kPaneGap - kMinPaneH));
-    const float busH = g.busTotalH > 0.0f ? std::min(g.busTotalH, std::max(0.0f, busCap)) : 0.0f;
+    // (dragged: the bus pane is exactly that share of the room, whatever its rows need, so it follows a window resize)
+    const float room = std::max(0.0f, viewH - TimelineWidget::kPaneGap);
+    float busH = g.busTotalH > 0.0f ? std::min(g.busTotalH, std::floor(room * 0.5f)) : 0.0f;
+    if (busPaneFrac > 0.0f && g.busTotalH > 0.0f) busH = std::floor(room * std::clamp(busPaneFrac, TimelineWidget::kMinPaneFrac, 1.0f - TimelineWidget::kMinPaneFrac));
     const float tracksH = busH > 0.0f ? viewH - busH - TimelineWidget::kPaneGap : viewH;
 
     g.lanes = RectPx{g.outer.x, g.outer.y, viewW, tracksH};
@@ -975,7 +974,7 @@ void TimelineWidget::update(
     s.pxPerBeat = std::clamp(s.pxPerBeat, kMinBeatPx, kMaxBeatPx);
     {
         float factor = 1.0f;
-        if (m.ctrlHeld && m.wheelY != 0.0f && pointInRect(computeGeo(bounds, trackCount, s.pxPerBeat, mixer, s.busPaneH).outer, m.x, m.y)) {
+        if (m.ctrlHeld && m.wheelY != 0.0f && pointInRect(computeGeo(bounds, trackCount, s.pxPerBeat, mixer, s.busPaneFrac).outer, m.x, m.y)) {
             factor *= std::pow(kZoomStep, m.wheelY);
         }
         if (m.zoomInPressed) factor *= kZoomStep;
@@ -1001,7 +1000,7 @@ void TimelineWidget::update(
         }
 
         if (s.drag == TimelineState::Drag::None && target != s.pxPerBeat) {
-            const Geo before = computeGeo(bounds, trackCount, s.pxPerBeat, mixer, s.busPaneH);
+            const Geo before = computeGeo(bounds, trackCount, s.pxPerBeat, mixer, s.busPaneFrac);
             const float oldScroll = std::clamp(s.scrollX, 0.0f, before.maxScrollX);
             float anchorX = 0.0f;       // offset inside the lanes
             double anchorBeat = 0.0;
@@ -1020,7 +1019,7 @@ void TimelineWidget::update(
                 }
             }
             s.pxPerBeat = target;
-            const Geo after = computeGeo(bounds, trackCount, s.pxPerBeat, mixer, s.busPaneH);
+            const Geo after = computeGeo(bounds, trackCount, s.pxPerBeat, mixer, s.busPaneFrac);
             s.scrollX = std::clamp(static_cast<float>(anchorBeat * static_cast<double>(target)) - anchorX,
                                    0.0f, after.maxScrollX);
             s.targetScrollX = s.scrollX;
@@ -1061,7 +1060,7 @@ void TimelineWidget::update(
                       s.hasLoop && s.loopOn);
 
     const float beatPx = s.pxPerBeat;
-    const Geo g = computeGeo(bounds, trackCount, beatPx, mixer, s.busPaneH);
+    const Geo g = computeGeo(bounds, trackCount, beatPx, mixer, s.busPaneFrac);
 
     const std::size_t editTracks = (mixer != nullptr) ? std::min(trackCount, mixer->trackCount()) : 0;
     const float scrollXc = std::clamp(s.scrollX, 0.0f, g.maxScrollX);
@@ -1386,7 +1385,7 @@ void TimelineWidget::update(
 
     // What did the click land on?
     if (m.leftPressed && g.busLanes.h > 0.0f && pointInRect(splitterZone(g), m.x, m.y)) {
-        if (m.leftDoubleClicked) s.busPaneH = 0.0f;   // double-click: back to automatic
+        if (m.leftDoubleClicked) s.busPaneFrac = 0.0f;   // double-click: back to automatic
         else s.drag = Drag::PaneSplit;
     } else if (m.leftPressed) {
         const bool inTrackHeads = pointInRect(g.heads, m.x, m.y);
@@ -1929,7 +1928,11 @@ void TimelineWidget::update(
             }
         } else if (s.drag == Drag::PaneSplit) {
             // the middle of the gap follows the mouse: the bus pane is what is left below it
-            s.busPaneH = std::max(1.0f, g.busLanes.y + g.busLanes.h - m.y - TimelineWidget::kPaneGap * 0.5f);
+            const float room = g.busLanes.y + g.busLanes.h - g.outer.y - TimelineWidget::kPaneGap;
+            if (room > 1.0f) {
+                const float frac = (g.busLanes.y + g.busLanes.h - m.y - TimelineWidget::kPaneGap * 0.5f) / room;
+                s.busPaneFrac = std::clamp(frac, TimelineWidget::kMinPaneFrac, 1.0f - TimelineWidget::kMinPaneFrac);
+            }
         } else if (s.drag == Drag::VScrollBus && g.busMaxScrollY > 0.0f) {
             const Thumb t = thumbFor(g.busVbar.y, g.busVbar.h, s.scrollYb, g.busMaxScrollY, g.busLanes.h, g.busTotalH);
             const float range = g.busVbar.h - t.len;
@@ -2444,7 +2447,7 @@ void TimelineWidget::render(
             const std::size_t tracks = (mixer != nullptr) ? mixer->trackCount() : 0;
             const std::size_t owners = ownerCountOf(mixer);   // the tracks, then the return buses
             const float beatPx = std::clamp(state.pxPerBeat, kMinBeatPx, kMaxBeatPx);
-            const Geo g = computeGeo(bounds, tracks, beatPx, mixer, state.busPaneH);
+            const Geo g = computeGeo(bounds, tracks, beatPx, mixer, state.busPaneFrac);
             const float scrollX = std::clamp(state.scrollX, 0.0f, g.maxScrollX);
             const float scrollY = std::clamp(state.scrollY, 0.0f, g.maxScrollY);
             const float scrollYb = std::clamp(state.scrollYb, 0.0f, g.busMaxScrollY);
@@ -3152,7 +3155,7 @@ TimelineWidget::DropTarget TimelineWidget::dropTargetAt(const TimelineState& sta
     DropTarget t;
     if (mixer == nullptr) return t;
     const std::size_t n = std::min(trackCount, mixer->trackCount());
-    const Geo g = computeGeo(bounds, n, state.pxPerBeat, mixer, state.busPaneH);
+    const Geo g = computeGeo(bounds, n, state.pxPerBeat, mixer, state.busPaneFrac);
     if (!pointInRect(g.lanes, x, y)) return t;
     const int row = laneAt(mixer, n, y - g.lanes.y + state.scrollY);
     if (row < 0) return t;
