@@ -8,6 +8,7 @@
 
 #include "Transport.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -24,6 +25,9 @@ struct OfflineRenderConfig {
     bool renderTracks{true};
     bool renderSynth{true};
     bool renderMetronome{false};
+    // The master fader: its level (and the master lane, which moves it: attach the same atomic to the mixer with
+    // Mixer::attachMasterGain) is applied to the whole mix, block by block with a glide. nullptr = no master gain.
+    std::atomic<float>* masterGain{nullptr};
 };
 
 struct OfflineRenderResult {
@@ -89,6 +93,8 @@ private:
     std::size_t skip_{0};
     SampleDelayLine heldBack_;
     bool heldBackHot_{false};
+    float lastMasterGain_{1.0f};   // the master fader at the end of the last block (for the glide)
+    bool haveMasterGain_{false};
     std::vector<float> extraLeft_, extraRight_;
     std::size_t rendered_{0};
     std::size_t total_{0};

@@ -713,6 +713,7 @@ int main(int argc, char** argv) {
     // this thread, so nothing else touches the mixer meanwhile (input is blocked, see blockInput).
     std::unique_ptr<OfflineRenderJob> renderJob;
     Transport renderTransport;   // the clock the MIDI tracks read during a render
+    std::atomic<float> renderMasterGain{1.0f};   // the master fader during a render (see toggleRender)
     std::string renderFile;      // the file name shown in the messages
     const auto restoreLiveAudio = [&]() {
         mixer.setMidiSource(&patternStore, &transport);
@@ -751,7 +752,10 @@ int main(int argc, char** argv) {
         transport.stop();
         engine.stop();
         mixer.silenceMidiTracks();
-        mixer.attachMasterGain(nullptr);   // a render does not use the master fader: its lane must not move it either
+        // The render uses the master fader too: a copy of its level that the master lane drives (the live fader stays as it is).
+        renderMasterGain.store(engine.masterGain(), std::memory_order_release);
+        mixer.attachMasterGain(&renderMasterGain);
+        cfg.masterGain = &renderMasterGain;
         mixer.setMidiSource(&patternStore, &renderTransport);
         auto job = std::make_unique<OfflineRenderJob>();
         if (!job->start(session, mixer, cfg, &renderTransport)) {
@@ -959,8 +963,30 @@ int main(int argc, char** argv) {
         const std::size_t lat = static_cast<std::size_t>(engine.bufferFrames());
         return transport.framesToBeats(pos > lat ? pos - lat : 0, sr);
     };
+    const auto midiTakeNoteOff = [&](std::size_t track, int pitch) {
+        if (!mtake.active || track != mtake.track || pitch < 0 || pitch > 127) return;
+        int& slot = mtake.open[static_cast<std::size_t>(pitch)];
+        if (slot < 0) return;
+        MidiNote& n = mtake.notes[static_cast<std::size_t>(slot)];
+        n.durationBeats = std::max(0.03125, std::max(0.0, midiTakeBeatNow() - mtake.startBeat) - n.startBeat);
+        slot = -1;
+    };
+    bool sustainDown = false;
+    std::array<bool, 128> pedalHeld{};
+    // A key comes up: the note ends now, or (pedal down) when the pedal comes up.
+    const auto midiTakeRelease = [&](std::size_t track, int pitch) {
+        if (!mtake.active || track != mtake.track || pitch < 0 || pitch > 127) return;
+        if (sustainDown) { if (mtake.open[static_cast<std::size_t>(pitch)] >= 0) pedalHeld[static_cast<std::size_t>(pitch)] = true; }
+        else midiTakeNoteOff(track, pitch);
+    };
+    // The sustain pedal: while it is down, a key that comes up does not end its recorded note (the note lasts until the
+    // pedal comes up, as it sounds); `pedalHeld[p]` = that note's key is up and only the pedal holds it.
     const auto midiTakeNoteOn = [&](std::size_t track, int pitch, int velocity) {
         if (!mtake.active || track != mtake.track || pitch < 0 || pitch > 127) return;
+        if (pedalHeld[static_cast<std::size_t>(pitch)]) {   // struck again under the pedal: the old note ends, a new one starts
+            pedalHeld[static_cast<std::size_t>(pitch)] = false;
+            midiTakeNoteOff(track, pitch);
+        }
         if (mtake.open[static_cast<std::size_t>(pitch)] >= 0) return;
         MidiNote n;
         n.pitch = static_cast<std::uint8_t>(pitch);
@@ -970,20 +996,14 @@ int main(int argc, char** argv) {
         mtake.open[static_cast<std::size_t>(pitch)] = static_cast<int>(mtake.notes.size());
         mtake.notes.push_back(n);
     };
-    const auto midiTakeNoteOff = [&](std::size_t track, int pitch) {
-        if (!mtake.active || track != mtake.track || pitch < 0 || pitch > 127) return;
-        int& slot = mtake.open[static_cast<std::size_t>(pitch)];
-        if (slot < 0) return;
-        MidiNote& n = mtake.notes[static_cast<std::size_t>(slot)];
-        n.durationBeats = std::max(0.03125, std::max(0.0, midiTakeBeatNow() - mtake.startBeat) - n.startBeat);
-        slot = -1;
-    };
     const auto midiTakeCloseAll = [&]() {
         for (int p = 0; p < 128; ++p) midiTakeNoteOff(mtake.track, p);
+        pedalHeld.fill(false);
     };
     // Every held piano key lets go (another track, piano off, typing): the notes end here, also in a MIDI take.
     const auto pianoReleaseAll = [&]() {
         midiTakeCloseAll();
+        sustainDown = false;   // (liveAllNotesOff also lifts the pedal in the synth and centres the wheels)
         if (MixerTrack* t = pianoMidiTrack(pianoTrack)) t->midi->liveAllNotesOff();
         pianoPressed.fill(-1);
         midiHeld.fill(0);
@@ -1358,7 +1378,7 @@ int main(int argc, char** argv) {
                     }
                 } else if (pianoPressed[idx] >= 0) {
                     if (t != nullptr) t->midi->liveNoteOff(static_cast<std::uint8_t>(pianoPressed[idx]));
-                    midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), pianoPressed[idx]);
+                    midiTakeRelease(static_cast<std::size_t>(pianoTrack), pianoPressed[idx]);
                     pianoPressed[idx] = -1;
                 }
             }
@@ -1378,10 +1398,29 @@ int main(int argc, char** argv) {
                     if (midiHeld[pitch] != 0 && (midiHeld[pitch] == 0xFFFF || me.source == 0 || midiHeld[pitch] == me.source)) {
                         midiHeld[pitch] = 0;
                         if (t != nullptr) t->midi->liveNoteOff(static_cast<std::uint8_t>(pitch));
-                        midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), static_cast<int>(pitch));
+                        midiTakeRelease(static_cast<std::size_t>(pianoTrack), static_cast<int>(pitch));
                     }
                 } else if (me.type == MidiEventType::ControlChange && (me.data1 == 123 || me.data1 == 120)) {
                     pianoReleaseAll();
+                } else if (t != nullptr && t->input.acceptsMidi(midiSourceOf(me.source), me.channel)) {
+                    // The pedal, the pitch wheel and the mod wheel go to the track's synth (live only: not recorded as data).
+                    if (me.type == MidiEventType::ControlChange && me.data1 == 64) {
+                        const bool down = me.data2 >= 64;
+                        t->midi->liveSustain(down);
+                        if (down != sustainDown) {
+                            sustainDown = down;
+                            if (!down) {   // pedal up: the notes it held end now
+                                for (int p = 0; p < 128; ++p) {
+                                    if (pedalHeld[static_cast<std::size_t>(p)]) midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), p);
+                                }
+                                pedalHeld.fill(false);
+                            }
+                        }
+                    } else if (me.type == MidiEventType::ControlChange && me.data1 == 1) {
+                        t->midi->liveModWheel(me.data2);
+                    } else if (me.type == MidiEventType::PitchBend) {
+                        t->midi->livePitchBend(static_cast<int>(me.data1) | (static_cast<int>(me.data2) << 7));
+                    }
                 }
             }
         }

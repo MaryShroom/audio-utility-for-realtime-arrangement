@@ -141,6 +141,7 @@ struct SynthVoice {
     float velocityGain{0.0f};
     float phase{0.0f};       // [0.0, 1.0)
     float phaseDelta{0.0f};  // cycles per sample
+    bool sustained{false};   // the key is up but the pedal holds the note: released when the pedal goes up
     std::uint64_t age{0};
     AdsrEnvelope env{};
 };
@@ -154,7 +155,9 @@ public:
 
     void prepare(double sampleRate) noexcept {
         sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
+        smooth_ = 1.0f - std::exp(-1.0f / static_cast<float>(0.005 * sampleRate_));   // ~5 ms
         for (auto& voice : voices_) {
+            voice.sustained = false;
             voice.env.setSampleRate(sampleRate_);
             voice.env.setParameters(attackSec_, decaySec_, sustain_, releaseSec_);
             voice.env.reset();
@@ -203,7 +206,14 @@ public:
                 if (ev.data1 == 7u) {
                     const float norm = static_cast<float>(ev.data2 & 0x7Fu) / 127.0f;
                     setMasterGain(norm);
+                } else if (ev.data1 == 64u) {
+                    setSustain(ev.data2 >= 64u);   // the pedal
+                } else if (ev.data1 == 1u) {
+                    setModWheel(static_cast<float>(ev.data2 & 0x7Fu) / 127.0f);
                 }
+                break;
+            case MidiEventType::PitchBend:   // data1 = low 7 bits, data2 = high 7 bits, 8192 = centre
+                setPitchBend14(static_cast<int>(ev.data1 & 0x7Fu) | (static_cast<int>(ev.data2 & 0x7Fu) << 7));
                 break;
         }
     }
@@ -219,6 +229,7 @@ public:
         voice.channel = safeCh;
         voice.velocityGain = static_cast<float>(safeVel) / 127.0f;
         voice.phase = 0.0f;
+        voice.sustained = false;
         const float freq = midiNoteToFreq(safePitch);
         voice.phaseDelta = freq / static_cast<float>(sampleRate_);
         voice.age = ++ageCounter_;
@@ -233,9 +244,36 @@ public:
         for (auto& voice : voices_) {
             if (voice.active && voice.note == safePitch && voice.channel == safeCh &&
                 voice.env.stage() != AdsrEnvelope::Stage::Release) {
-                voice.env.noteOff();
+                if (sustainDown_) voice.sustained = true;   // the pedal holds it
+                else voice.env.noteOff();
             }
         }
+    }
+
+    // The sustain pedal: while it is down a released key keeps sounding; the pedal going up lets those notes go.
+    void setSustain(bool down) noexcept {
+        sustainDown_ = down;
+        if (down) return;
+        for (auto& voice : voices_) {
+            if (voice.sustained) {
+                voice.sustained = false;
+                if (voice.active && voice.env.stage() != AdsrEnvelope::Stage::Release) voice.env.noteOff();
+            }
+        }
+    }
+    // Pitch wheel, 0..16383 (8192 = centre): +-2 semitones. Glides over a few ms so it does not click.
+    void setPitchBend14(int value) noexcept {
+        bendTarget_ = std::clamp(static_cast<float>(value - 8192) / 8192.0f, -1.0f, 1.0f) * kBendSemitones;
+    }
+    // Mod wheel, 0..1: depth of a gentle vibrato (up to +-0.5 semitone at 5.5 Hz).
+    void setModWheel(float norm) noexcept {
+        modTarget_ = std::clamp(norm, 0.0f, 1.0f);
+    }
+    // Pedal up, wheels centred (the notes are not touched).
+    void resetControllers() noexcept {
+        setSustain(false);
+        bendTarget_ = 0.0f;
+        modTarget_ = 0.0f;
     }
 
     // Any voice still making sound (held, or ringing out its release).
@@ -248,6 +286,7 @@ public:
 
     void allNotesOff() noexcept {
         for (auto& voice : voices_) {
+            voice.sustained = false;
             if (voice.active && voice.env.stage() != AdsrEnvelope::Stage::Release) {
                 voice.env.noteOff();
             }
@@ -263,9 +302,13 @@ public:
             voice.velocityGain = 0.0f;
             voice.phase = 0.0f;
             voice.phaseDelta = 0.0f;
+            voice.sustained = false;
             voice.age = 0;
         }
         ageCounter_ = 0;
+        sustainDown_ = false;
+        bendTarget_ = bendCur_ = 0.0f;
+        modTarget_ = modCur_ = 0.0f;
     }
 
     // Renders mono samples into `outMono` for `numFrames`.
@@ -289,6 +332,19 @@ public:
                 ++nextEventIdx;
             }
 
+            // Pitch wheel and vibrato: one factor for all voices, smoothed per sample.
+            bendCur_ += (bendTarget_ - bendCur_) * smooth_;
+            modCur_ += (modTarget_ - modCur_) * smooth_;
+            if (bendTarget_ == 0.0f && std::fabs(bendCur_) < 1e-4f) bendCur_ = 0.0f;
+            if (modTarget_ == 0.0f && modCur_ < 1e-4f) modCur_ = 0.0f;
+            float pitchFactor = 1.0f;
+            if (bendCur_ != 0.0f || modCur_ != 0.0f) {
+                lfoPhase_ += kVibratoHz / static_cast<float>(sampleRate_);
+                if (lfoPhase_ >= 1.0f) lfoPhase_ -= 1.0f;
+                const float semis = bendCur_ + modCur_ * kVibratoSemitones * std::sin(2.0f * std::numbers::pi_v<float> * lfoPhase_);
+                pitchFactor = std::exp2(semis / 12.0f);
+            }
+
             float frameSum = 0.0f;
             for (auto& voice : voices_) {
                 if (!voice.active) continue;
@@ -300,7 +356,7 @@ public:
                 }
 
                 const float oscSample = evalWaveform(waveform_, voice.phase);
-                voice.phase += voice.phaseDelta;
+                voice.phase += voice.phaseDelta * pitchFactor;
                 if (voice.phase >= 1.0f)
                     voice.phase -= std::floor(voice.phase);
 
@@ -363,6 +419,14 @@ private:
     float sustain_{0.7f};
     float releaseSec_{0.2f};
     float masterGain_{0.25f};
+    static constexpr float kBendSemitones = 2.0f;
+    static constexpr float kVibratoSemitones = 0.5f;
+    static constexpr float kVibratoHz = 5.5f;
+    bool sustainDown_{false};
+    float bendTarget_{0.0f}, bendCur_{0.0f};   // semitones
+    float modTarget_{0.0f}, modCur_{0.0f};     // 0..1
+    float lfoPhase_{0.0f};
+    float smooth_{0.004f};
 
     SynthWaveform waveform_{SynthWaveform::Sawtooth};
     std::array<SynthVoice, MaxVoices> voices_{};

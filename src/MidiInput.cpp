@@ -1,6 +1,7 @@
 #include "MidiInput.hpp"
 
 #include <poll.h>
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -130,6 +131,18 @@ void MidiInput::handleSeqEvent(const snd_seq_event_t* ev) noexcept {
                 .channel = ch,
                 .data1 = cc,
                 .data2 = val,
+                .sampleOffset = 0,
+                .source = static_cast<std::uint16_t>((ev->source.client << 8) | ev->source.port)
+            });
+            break;
+        }
+        case SND_SEQ_EVENT_PITCHBEND: {   // ALSA: -8192..8191; as a 14-bit value 0..16383
+            const int v = std::clamp(static_cast<int>(ev->data.control.value), -8192, 8191) + 8192;
+            queue_.push(MidiEvent{
+                .type = MidiEventType::PitchBend,
+                .channel = static_cast<std::uint8_t>(ev->data.control.channel & 0x0Fu),
+                .data1 = static_cast<std::uint8_t>(v & 0x7F),
+                .data2 = static_cast<std::uint8_t>((v >> 7) & 0x7F),
                 .sampleOffset = 0,
                 .source = static_cast<std::uint16_t>((ev->source.client << 8) | ev->source.port)
             });

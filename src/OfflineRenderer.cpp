@@ -154,6 +154,7 @@ bool OfflineRenderJob::start(
     skip_ = config.renderTracks ? static_cast<std::size_t>(mixer_->totalLatencySamples()) : 0;
     heldBack_.prepare(skip_);
     heldBackHot_ = false;
+    haveMasterGain_ = false;
     extraLeft_.assign(config.periodFrames, 0.0f);
     extraRight_.assign(config.periodFrames, 0.0f);
     total_ += skip_;
@@ -215,9 +216,19 @@ bool OfflineRenderJob::step(double budgetSeconds) {
             heldBack_.processDelayed(skip_, heldBackHot_, std::span<float>(extraLeft_).first(nFrames),
                                      std::span<float>(extraRight_).first(nFrames));
         }
+        // The master fader (and its lane), like the live output: a glide from last block's level to this block's.
+        float gainFrom = 1.0f, gainTo = 1.0f;
+        if (config_.masterGain != nullptr) {
+            gainTo = std::clamp(config_.masterGain->load(std::memory_order_acquire), 0.0f, kMasterGainMax);
+            gainFrom = haveMasterGain_ ? lastMasterGain_ : gainTo;
+            lastMasterGain_ = gainTo;
+            haveMasterGain_ = true;
+        }
+        const float gainStep = (gainTo - gainFrom) / static_cast<float>(nFrames);
         for (std::size_t i = 0; i < nFrames; ++i) {
-            interleaved_[i * 2] = std::clamp(extraLeft_[i] + mixLeft_[i], -1.0f, 1.0f);
-            interleaved_[i * 2 + 1] = std::clamp(extraRight_[i] + mixRight_[i], -1.0f, 1.0f);
+            const float gain = gainFrom + gainStep * static_cast<float>(i + 1);
+            interleaved_[i * 2] = std::clamp((extraLeft_[i] + mixLeft_[i]) * gain, -1.0f, 1.0f);
+            interleaved_[i * 2 + 1] = std::clamp((extraRight_[i] + mixRight_[i]) * gain, -1.0f, 1.0f);
         }
         // The first skip_ frames of the render are the mixer catching up (silence): not written.
         const std::size_t drop = rendered_ < skip_ ? std::min(nFrames, skip_ - rendered_) : 0;

@@ -15,7 +15,8 @@
 enum class MidiEventType : std::uint8_t {
     NoteOff,
     NoteOn,
-    ControlChange
+    ControlChange,
+    PitchBend      // data1 = low 7 bits, data2 = high 7 bits of the 14-bit value (8192 = centre)
 };
 
 struct MidiEvent {
@@ -62,6 +63,16 @@ struct MidiEvent {
     if (msgType == 0xB0u) {
         return MidiEvent{
             .type = MidiEventType::ControlChange,
+            .channel = channel,
+            .data1 = d1,
+            .data2 = d2,
+            .sampleOffset = sampleOffset
+        };
+    }
+
+    if (msgType == 0xE0u) {
+        return MidiEvent{
+            .type = MidiEventType::PitchBend,
             .channel = channel,
             .data1 = d1,
             .data2 = d2,

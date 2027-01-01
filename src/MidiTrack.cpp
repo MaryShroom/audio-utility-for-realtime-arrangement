@@ -144,9 +144,23 @@ void MidiTrack::liveAllNotesOff() noexcept {
     (void)pushLive(3u);
 }
 
+// (kinds 4..6: the pedal, the pitch wheel, the mod wheel. A lost one only means a stale wheel position until the next move;
+// a lost pedal-up is the bad one, so the pedal also comes up when the queue overflows, see applyLive.)
+void MidiTrack::liveSustain(bool down) noexcept {
+    (void)pushLive(4u | (down ? (127u << 16) : 0u));
+}
+
+void MidiTrack::livePitchBend(int value14) noexcept {
+    (void)pushLive(5u | (static_cast<std::uint32_t>(std::clamp(value14, 0, 16383)) << 8));
+}
+
+void MidiTrack::liveModWheel(std::uint8_t value) noexcept {
+    (void)pushLive(6u | (static_cast<std::uint32_t>(value & 0x7Fu) << 16));
+}
+
 // Audio thread. `play` false: the events are thrown away.
 void MidiTrack::applyLive(bool play) noexcept {
-    if (liveLost_.exchange(false, std::memory_order_acq_rel)) synth_.allNotesOff();
+    if (liveLost_.exchange(false, std::memory_order_acq_rel)) { synth_.allNotesOff(); synth_.resetControllers(); }
     std::uint32_t tail = liveTail_.load(std::memory_order_relaxed);
     const std::uint32_t head = liveHead_.load(std::memory_order_acquire);
     while (tail != head) {
@@ -157,7 +171,10 @@ void MidiTrack::applyLive(bool play) noexcept {
         switch (e & 0xFFu) {
             case 1: synth_.noteOn(0, pitch, static_cast<std::uint8_t>((e >> 16) & 0x7Fu)); break;
             case 2: synth_.noteOff(0, pitch); break;
-            case 3: synth_.allNotesOff(); break;
+            case 3: synth_.allNotesOff(); synth_.resetControllers(); break;
+            case 4: synth_.setSustain(((e >> 16) & 0x7Fu) != 0u); break;
+            case 5: synth_.setPitchBend14(static_cast<int>((e >> 8) & 0x3FFFu)); break;
+            case 6: synth_.setModWheel(static_cast<float>((e >> 16) & 0x7Fu) / 127.0f); break;
             default: break;
         }
     }

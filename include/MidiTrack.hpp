@@ -136,7 +136,10 @@ public:
     // Pitch 0..127, velocity 1..127. If the queue is ever full the track cuts its voices instead of hanging a note.
     void liveNoteOn(std::uint8_t pitch, std::uint8_t velocity) noexcept;
     void liveNoteOff(std::uint8_t pitch) noexcept;
-    void liveAllNotesOff() noexcept;
+    void liveAllNotesOff() noexcept;   // also: pedal up, wheels centred
+    void liveSustain(bool down) noexcept;
+    void livePitchBend(int value14) noexcept;   // 0..16383, 8192 = centre
+    void liveModWheel(std::uint8_t value) noexcept;   // 0..127
 
     // Audio thread, transport stopped: plays only the live notes into `outMono` (overwritten, `numFrames` long).
     void renderLive(std::size_t numFrames, bool audible, std::span<float> outMono) noexcept;
