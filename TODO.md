@@ -16,9 +16,7 @@
 - [x] **Sample Rate & Buffer Loop / Callback**
   - [x] Configure sample rate (`48000` Hz), stereo channels, and frame-based period buffers
   - [x] Refactor blocking write loop into a dedicated audio engine thread / callback abstraction
-- [x] **Basic Oscillators**
-  - [x] Implement `SineOscillator`
-  - [x] Add `SquareOscillator`, `SawtoothOscillator`, and `TriangleOscillatorF` (or a unified `Oscillator` base/waveform enum)
+- [x] **Basic Oscillators** (now the waveforms inside `PolySynth`: sine, saw, square, triangle; the separate `Oscillator` class was unused and was removed)
 - [x] **Master Gain & Clipping Protection**
   - [x] Clamp sample output to `[-1.0f, 1.0f]`
   - [x] Add a dedicated master gain / limiter stage before writing to ALSA

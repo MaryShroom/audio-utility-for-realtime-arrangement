@@ -70,7 +70,6 @@ find_package(Threads REQUIRED)
 set(AURA_ENGINE_SOURCES
     src/AlsaOutput.cpp
     src/AudioEngine.cpp
-    src/Oscillator.cpp
     src/DrWavImpl.cpp
     src/AudioClipData.cpp
     src/Transport.cpp
