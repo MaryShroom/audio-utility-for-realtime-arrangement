@@ -65,7 +65,7 @@ std::vector<AudioProgram> parseSinkInputs(const std::string& json) {
 
 std::vector<AudioProgram> listAudioPrograms() {
     std::string text;
-    if (FILE* pipe = ::popen("pactl --format=json list sink-inputs 2>/dev/null", "r")) {
+    if (FILE* pipe = ::popen("LC_ALL=C.UTF-8 pactl --format=json list sink-inputs 2>/dev/null", "r")) {
         std::array<char, 4096> buf{};
         std::size_t n = 0;
         while ((n = std::fread(buf.data(), 1, buf.size(), pipe)) > 0) text.append(buf.data(), n);

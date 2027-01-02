@@ -74,6 +74,8 @@ private:
     void stopChild() noexcept;
     void watchLoop(std::stop_token st);
 
+    // pid_, the fds and config_.streamIndex belong to the caller of open() / readFrames() / close(); watcher_ only
+    // talks to it through the atomics.
     ProgramCaptureConfig config_;
     std::jthread watcher_;
     std::atomic<unsigned int> stream_{0};    // the stream being recorded
