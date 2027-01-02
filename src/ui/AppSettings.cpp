@@ -25,6 +25,7 @@ namespace {
 const char* const kFloatNames[AppSettings::kFloatSlots] = {"mixer", "roll", "left", "right", "osmixer", "osroll"};
 }
 
+// A new saved setting needs a line here and in save(), or it is lost on restart.
 AppSettings AppSettings::load(const std::filesystem::path& path) {
     AppSettings out{};
     std::ifstream in(path);
@@ -101,7 +102,9 @@ bool AppSettings::save(const std::filesystem::path& path) const {
     std::filesystem::create_directories(path.parent_path(), ec);
     if (ec) return false;
 
-    std::ofstream out(path, std::ios::trunc);
+    // Write beside the real file and rename over it, so a failed write keeps the old settings.
+    const std::filesystem::path tmp = path.string() + ".tmp";
+    std::ofstream out(tmp, std::ios::trunc);
     out << "max_fps=" << maxFps << '\n'
         << "idle_wait_ms=" << idleWaitMs << '\n'
         << "left_width=" << leftWidth << '\n'
@@ -134,7 +137,13 @@ bool AppSettings::save(const std::filesystem::path& path) const {
             << base << "_h=" << f.h << '\n'
             << base << "_pin=" << (f.pinned ? 1 : 0) << '\n';
     }
-    return static_cast<bool>(out.flush());
+    out.close();   // flushes: a full disk often shows only here
+    if (!out) {
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    std::filesystem::rename(tmp, path, ec);
+    return !ec;
 }
 
 } // namespace aura::ui

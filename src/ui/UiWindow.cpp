@@ -125,6 +125,7 @@ bool UiWindow::pollEvents(int timeoutMs) noexcept {
         return false;
     }
 
+    // One-frame events are cleared here: a new one in MouseInputState must be added to this list.
     mouse_.leftPressed = false;
     mouse_.leftReleased = false;
     mouse_.wheelX = 0.0f;
