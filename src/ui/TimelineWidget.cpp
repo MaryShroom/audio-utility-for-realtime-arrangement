@@ -867,7 +867,7 @@ void drawHeaderButton(const Painter& paint, const TextPainter& words, RectPx r, 
 void drawRecordDot(const Painter& paint, const IconAtlas& icons, RectPx r, const RectPx& clip, bool armed) noexcept {
     paint.fill(r, clip, theme::kPaper);
     paint.outline(r, clip, armed ? theme::kInk : theme::kSoft);
-    icons.drawInSlot(paint.batch, IconId::Record, r, paint.vw, paint.vh, armed ? theme::kLoud : theme::kSoft);
+    icons.drawInSlot(paint.batch, IconId::Record, r, clip, paint.vw, paint.vh, armed ? theme::kLoud : theme::kSoft);   // (cut at the clip, else it shows above a scrolled list)
 }
 
 // Track header button geometry, shared by render() and update() so clicks match the drawing.
@@ -1266,8 +1266,9 @@ void TimelineWidget::update(
     s.targetScrollY = std::clamp(s.targetScrollY, 0.0f, g.maxScrollY);
     s.targetScrollYb = std::clamp(s.targetScrollYb, 0.0f, g.busMaxScrollY);
 
-    // Mouse wheel over the lanes: wheel scrolls up/down (the pane under the mouse), shift + wheel scrolls left/right
-    if (!m.ctrlHeld && s.autoPickTrack < 0 && pointInRect(g.outer, m.x, m.y)) {
+    // Mouse wheel over the lanes or the names column: wheel scrolls up/down (the pane under the mouse), shift + wheel scrolls left/right
+    const bool overNames = pointInRect(g.heads, m.x, m.y) || (g.busHeads.h > 0.0f && pointInRect(g.busHeads, m.x, m.y));
+    if (!m.ctrlHeld && s.autoPickTrack < 0 && (pointInRect(g.outer, m.x, m.y) || overNames)) {
         // A notch moves at most a quarter of what is visible, so small windows don't jump.
         const float stepX = scrollStep(kWheelStepX, g.lanes.w);
         const bool overBusPane = g.busLanes.h > 0.0f && m.y >= g.busLanes.y - kPaneGap;

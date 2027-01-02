@@ -35,7 +35,7 @@ The window is a transport bar, a timeline, a browser, an inspector, and a bottom
 
 Transport: play, pause, stop, seek, BPM, time signature, bar:beat display, metronome toggle, follow-playhead, undo and redo buttons. Settings store theme, max FPS, idle frame pacing, snap, and follow.
 
-Timeline: waveforms, MIDI note previews, snap (off / bar / 1/4 / 1/8 / 1/16), zoom slider and wheel, scrollbars, ruler scrub, playhead. Clips select, move, trim, split (`S`), duplicate (`Ctrl+D`), delete, and drag between tracks of the same kind. Fades have handles. Undo covers clip edits, piano-roll edits, and track add, duplicate, remove, rename, and colour. Lanes fold. Collapse-all, expand-all, and per-lane height are in the code and not yet tried in the app.
+Timeline: waveforms, MIDI note previews, snap (off / bar / 1/4 / 1/8 / 1/16), zoom slider and wheel (the wheel also scrolls over the track names), scrollbars, ruler scrub, playhead. Clips select, move, trim, split (`S`), duplicate (`Ctrl+D`), delete, and drag between tracks of the same kind. Fades have handles. Undo covers clip edits, piano-roll edits, and track add, duplicate, remove, rename, and colour. Lanes fold. Collapse-all, expand-all, and per-lane height are in the code and not yet tried in the app.
 
 Loop: drag a range, loop on or off, drag the edges. The loop is stored in the project. Loop edits are not undoable, and the wrap has no crossfade.
 
