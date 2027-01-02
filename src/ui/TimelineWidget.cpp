@@ -743,13 +743,30 @@ RectPx autoPickPanel(const TimelineState& s, RectPx bounds, int visible) noexcep
 void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const AutomationTargetInfo& info,
                         RectPx row, const RectPx& view, float originX, float beatPx, ColorRgb tint, int hotPoint, int hotHandle,
                         int hotItem, std::uint32_t hotPattern,
-                        const std::vector<std::vector<AutomationRecorder::Sample>>* takes) noexcept {
+                        const std::vector<std::vector<AutomationRecorder::Sample>>* takes, int beatsPerBar) noexcept {
     paint.fill(row, view, theme::kPaper);
     const RectPx plot = autoPlot(row);
     for (int k = 0; k <= 4; ++k) {   // 100, 75, 50, 25, 0 %
         const float y = std::floor(plot.y + plot.h * static_cast<float>(k) / 4.0f);
         fillHairlineH(paint, row.x, y, row.w, view, k == 4 || k == 0 ? theme::kSoft : theme::kGrid);
     }
+    // Beat lines over the whole height of the row, the same as in the clip lanes (bar lines stronger, only bars when zoomed
+    // far out), so a point can be placed on a beat by eye.
+    const int perBar = std::max(1, beatsPerBar);
+    const auto beatLineColour = [&](int beat, bool& draw) -> ColorRgb {
+        draw = !(beatPx < 8.0f && beat % perBar != 0);
+        return beat % perBar == 0 ? theme::kSoft : theme::kGrid;
+    };
+    const auto drawBeatLines = [&] {
+        const int first = std::max(0, static_cast<int>(std::floor((view.x - originX) / beatPx)));
+        const int last = std::min(TimelineWidget::kBeats, static_cast<int>(std::ceil((view.x + view.w - originX) / beatPx)));
+        for (int beat = first; beat <= last; ++beat) {
+            bool draw = true;
+            const ColorRgb c = beatLineColour(beat, draw);
+            if (draw) fillHairlineV(paint, originX + static_cast<float>(beat) * beatPx, row.y, row.h, view, c);
+        }
+    };
+    drawBeatLines();
     if (info.valid && info.maxValue > info.minValue && plot.h > 4.0f) {
         const float range = info.maxValue - info.minValue;
         // Items: a tinted band behind the curve where one plays, and a strip along the top of the row with a tick
@@ -769,6 +786,7 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
                 }
             }
         }
+        if (!lane.items().empty()) drawBeatLines();   // (the item bands above cover the first ones)
         const auto yOf = [&](float v) {
             const float f = std::clamp((v - info.minValue) / range, 0.0f, 1.0f);
             return std::floor(plot.y + plot.h * (1.0f - f));
@@ -780,7 +798,15 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
         for (float px = std::floor(x0); px < x1; px += 1.0f) {
             const double beat = static_cast<double>((px - originX) / beatPx);
             const float y = yOf(lane.valueAtBeat(beat));
-            paint.fill(RectPx{px, y, 1.0f, plot.y + plot.h - y}, view, fillCol);                 // under the curve
+            // (a beat line keeps showing through the fill under the curve)
+            const int nearBeat = static_cast<int>(std::lround((px - originX) / beatPx));
+            bool drawLine = false;
+            ColorRgb under = fillCol;
+            if (nearBeat >= 0 && std::floor(originX + static_cast<float>(nearBeat) * beatPx) == px) {
+                const ColorRgb lc = beatLineColour(nearBeat, drawLine);
+                if (drawLine) under = mixColour(fillCol, lc, 0.6f);
+            }
+            paint.fill(RectPx{px, y, 1.0f, plot.y + plot.h - y}, view, under);                   // under the curve
             const float top = std::min(y, prevY);
             paint.fill(RectPx{px, top, 1.0f, std::fabs(y - prevY) + 2.0f}, view, theme::kInk);   // the line, 2 px thick
             prevY = y;
@@ -2738,7 +2764,7 @@ void TimelineWidget::render(
                         }
                         const auto* takes = state.recorder != nullptr
                             ? state.recorder->takesFor(recorderOwnerAt(*mixer, i), lanes[j].lane.id()) : nullptr;
-                        drawAutomationLane(paint, lanes[j].lane, infoAt(*mixer, i, lanes[j].target), row, view, originX, beatPx, tint, hot, hotHandle, hotItem, hotPattern, takes);
+                        drawAutomationLane(paint, lanes[j].lane, infoAt(*mixer, i, lanes[j].target), row, view, originX, beatPx, tint, hot, hotHandle, hotItem, hotPattern, takes, beatsPerBar);
                     }
                 }
                 };
