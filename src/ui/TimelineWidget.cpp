@@ -46,6 +46,7 @@ const ColorRgb& kScrollGrabActive = theme::kScrollGrabActive;
 
 constexpr float kClipInsetY = 2.0f;     // gap between a clip and its lane edges
 constexpr float kClipHeaderH = 12.0f;   // title bar at the top of a clip
+constexpr float kClipBodyAlpha = 0.5f;   // how solid a clip's body is (1 = hides the grid behind it, 0 = nothing)
 constexpr float kClipTextPad = 5.0f;
 
 using Drag = TimelineState::Drag;
@@ -314,6 +315,18 @@ struct Painter {
         if (!intersect(RectPx{x0, y0, x1 - x0, y1 - y0}, clip, cut)) return;
         const RectNdc ndc = toNdc(cut, vw, vh);
         batch.addQuad(ndc.left, ndc.bottom, ndc.right, ndc.top, c.r, c.g, c.b);
+    }
+
+    // The same, see-through: `alpha` 1 = solid, 0 = nothing (the quad batch blends it).
+    void fillAlpha(RectPx r, const RectPx& clip, ColorRgb c, float alpha) const noexcept {
+        const float x0 = std::floor(r.x);
+        const float y0 = std::floor(r.y);
+        const float x1 = std::floor(r.x + r.w + 0.5f);
+        const float y1 = std::floor(r.y + r.h + 0.5f);
+        RectPx cut{};
+        if (!intersect(RectPx{x0, y0, x1 - x0, y1 - y0}, clip, cut)) return;
+        const RectNdc ndc = toNdc(cut, vw, vh);
+        batch.addQuad(ndc.left, ndc.bottom, ndc.right, ndc.top, c.r, c.g, c.b, alpha);
     }
 
     // Rectangle border, 1 pixel. Each edge is cut separately, so a box that is half
@@ -2579,8 +2592,9 @@ void TimelineWidget::render(
 
                             const RectPx box{x1, top + kClipInsetY, x2 - x1, laneH - 2.0f * kClipInsetY};
                             const RectPx header{box.x, box.y, box.w, clipHeaderH};
-                            paint.fill(box, view, theme::kPaper);
                             paint.fill(header, view, selected ? theme::kInk : trackHeaderColour(*mixer, i));
+                            // The body is half paper: the beat lines, the selected range and the loop show through, dimmed.
+                            paint.fillAlpha(RectPx{box.x, header.y + header.h, box.w, box.y + box.h - header.y - header.h}, view, theme::kPaper, kClipBodyAlpha);
                             paint.outline(box, view, theme::kInk);
                             if (selected && box.w > 4.0f && box.h > 4.0f) {
                                 paint.outline(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, view, theme::kInk);
@@ -2633,8 +2647,9 @@ void TimelineWidget::render(
 
                         const RectPx box{x1, top + kClipInsetY, x2 - x1, laneH - 2.0f * kClipInsetY};
                         const RectPx header{box.x, box.y, box.w, clipHeaderH};
-                        paint.fill(box, view, theme::kPaper);
                         paint.fill(header, view, selected ? theme::kInk : trackHeaderColour(*mixer, i));
+                        // The body is half paper: the beat lines, the selected range and the loop show through, dimmed.
+                        paint.fillAlpha(RectPx{box.x, header.y + header.h, box.w, box.y + box.h - header.y - header.h}, view, theme::kPaper, kClipBodyAlpha);
                         paint.outline(box, view, theme::kInk);
                         if (selected && box.w > 4.0f && box.h > 4.0f) {
                             paint.outline(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, view, theme::kInk);
