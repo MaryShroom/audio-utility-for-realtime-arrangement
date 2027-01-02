@@ -28,7 +28,7 @@ Headers are in `include/`, sources in `src/`; a bare name means its `.hpp` and `
 | Mixing and FX | Tracks, buses, sends, FX chains, latency compensation | `Mixer`, `FxChain`, `LatencyCompensator`, `effects/` |
 | CLAP hosting | Plugin scan, instances, plugin windows | `ClapScanner`, `ClapHost`, `effects/ClapEffect`, `ui/PluginWindow` |
 | Audio clips | WAV data, loading, audio track clip lists | `AudioTrack`, `AudioClip`, `AudioClipData`, `AudioLoader`, `DrWavImpl.cpp` |
-| MIDI and synth | Patterns, scheduling, controller input, synth | `MidiTrack`, `MidiClip`, `MidiInput`, `MidiPorts`, `PolySynth`, `SynthSettings`, `TrackInput` |
+| MIDI and synth | Patterns, scheduling, controller input, synth | `MidiTrack`, `MidiClip`, `MidiInput`, `MidiPorts`, `PolySynth`, `SynthSettings`, `TrackInput`, `HeldNotes` |
 | Time and automation | Transport, metronome, lanes, knob recording | `Transport`, `Metronome`, `Automation*` |
 | Recording | Capture, WAV writer thread, input monitoring | `RecordSession`, `AudioCapture`, `AudioRecorder`, `MonitorRing` |
 | Project and render | `.aura` JSON, load/save glue, offline bounce | `ProjectSerializer`, `ProjectIO`, `Json`, `OfflineRenderer` |

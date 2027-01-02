@@ -29,7 +29,26 @@ bool RecordSession::beginFileOnly(const std::string& wavPath, unsigned int sampl
     return true;
 }
 
-bool RecordSession::start(const std::string& wavPath, const RecordConfig& config, std::string& error) {
+bool RecordSession::beginFiles(const std::string& wavPath, unsigned int sampleRate, RecordInput input,
+                               std::span<const Follower> followers, std::string& error) {
+    if (!beginFileOnly(wavPath, sampleRate, input)) {
+        error = "Cannot write " + wavPath;
+        return false;
+    }
+    for (const Follower& f : followers) {
+        if (f.session == nullptr || f.session == this) continue;
+        if (!f.session->beginFileOnly(f.wavPath, sampleRate, f.input)) {
+            error = "Cannot write " + f.wavPath;
+            stop();   // (also ends the followers begun so far)
+            return false;
+        }
+        followers_.push_back(f.session);
+    }
+    return true;
+}
+
+bool RecordSession::start(const std::string& wavPath, const RecordConfig& config, std::string& error,
+                          std::span<const Follower> followers) {
     stop();
     CaptureConfig cc;
     cc.deviceName = config.device.empty() ? std::string("default") : config.device;
@@ -55,10 +74,7 @@ bool RecordSession::start(const std::string& wavPath, const RecordConfig& config
                 std::to_string(config.sampleRate) + " Hz.";
         return false;
     }
-    if (!beginFileOnly(wavPath, config.sampleRate, config.input)) {
-        error = "Cannot write " + wavPath;
-        return false;
-    }
+    if (!beginFiles(wavPath, config.sampleRate, config.input, followers, error)) return false;
     capture_ = std::move(cap);
     thread_ = std::jthread([this](std::stop_token st) { threadLoop(st); });
     return true;
@@ -69,6 +85,8 @@ void RecordSession::stop() noexcept {
         thread_.request_stop();
         thread_.join();
     }
+    for (RecordSession* f : followers_) f->stop();   // (the thread is gone: nobody feeds them any more)
+    followers_.clear();
     if (capture_) {
         capture_->close();
         capture_.reset();
@@ -127,6 +145,7 @@ void RecordSession::feed(std::span<const float> in, std::size_t frames, unsigned
     cur = peakR_.load(std::memory_order_relaxed);
     while (blockR > cur && !peakR_.compare_exchange_weak(cur, blockR, std::memory_order_relaxed)) {}
     frames_.fetch_add(frames, std::memory_order_release);
+    for (RecordSession* f : followers_) f->feed(in, frames, deviceChannels);
 }
 
 void RecordSession::threadLoop(std::stop_token st) noexcept {
@@ -167,6 +186,7 @@ void RecordSession::threadLoop(std::stop_token st) noexcept {
                 lost = framesLostInOverrun(std::chrono::duration<double>(Clock::now() - t0).count(), rate, fed, period);
             }
             overrunFrames_.fetch_add(lost, std::memory_order_relaxed);
+            for (RecordSession* f : followers_) f->overrunFrames_.fetch_add(lost, std::memory_order_relaxed);
             for (std::uint64_t left = lost; left > 0;) {
                 const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(left, period));
                 feed(std::span<const float>(silence.data(), n * ch), n, ch);
@@ -180,6 +200,7 @@ void RecordSession::threadLoop(std::stop_token st) noexcept {
         }
         if (++quiet > 400) {   // about two seconds of errors: the device is gone
             failed_.store(true, std::memory_order_release);
+            for (RecordSession* f : followers_) f->failed_.store(true, std::memory_order_release);
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));

@@ -2747,10 +2747,11 @@ void TimelineWidget::render(
                     boxOut = box;
                     foldedOut = foldedLane;
                 };
-                if (state.recTrack >= 0 && static_cast<std::size_t>(state.recTrack) < tracks && state.recPeakBeats > 0.0) {
+                for (const TimelineState::RecTake& rec : state.recTakes) {
+                    if (rec.track < 0 || static_cast<std::size_t>(rec.track) >= tracks || rec.peakBeats <= 0.0) continue;
                     RectPx box{};
                     bool foldedLane = false;
-                    drawRecBox(static_cast<std::size_t>(state.recTrack), state.recStartBeat, box, foldedLane);
+                    drawRecBox(static_cast<std::size_t>(rec.track), rec.startBeat, box, foldedLane);
                     const float x1 = box.x;
                     const float x2 = box.x + box.w;
                     if (!foldedLane) {
@@ -2758,32 +2759,33 @@ void TimelineWidget::render(
                         const float middle = (areaTop + box.y + box.h) * 0.5f;
                         const float half = (box.y + box.h - areaTop) * 0.5f - 4.0f;
                         constexpr float kColStepPx = 3.0f;
-                        const float pxPerPeak = static_cast<float>(state.recPeakBeats * static_cast<double>(beatPx));
+                        const float pxPerPeak = static_cast<float>(rec.peakBeats * static_cast<double>(beatPx));
                         const float firstX = x1 + 2.0f;
                         const float lastX = std::min(x2 - 2.0f, view.x + view.w);
                         int k = static_cast<int>(std::max(0.0f, std::floor((view.x - firstX) / kColStepPx)));
                         for (float x = firstX + kColStepPx * static_cast<float>(k); x < lastX; x += kColStepPx) {
-                            const std::size_t idx = state.recPeakSkip + static_cast<std::size_t>(std::max(0.0f, (x - x1) / std::max(pxPerPeak, 1.0e-3f)));
-                            if (idx >= state.recPeaks.size()) break;
+                            const std::size_t idx = rec.peakSkip + static_cast<std::size_t>(std::max(0.0f, (x - x1) / std::max(pxPerPeak, 1.0e-3f)));
+                            if (idx >= rec.peaks.size()) break;
                             // (a column is wider than one value when zoomed out: take the loudest of the values under it)
-                            const std::size_t idx2 = std::min(state.recPeaks.size(), state.recPeakSkip + static_cast<std::size_t>((x + kColStepPx - x1) / std::max(pxPerPeak, 1.0e-3f)) + 1);
+                            const std::size_t idx2 = std::min(rec.peaks.size(), rec.peakSkip + static_cast<std::size_t>((x + kColStepPx - x1) / std::max(pxPerPeak, 1.0e-3f)) + 1);
                             float peak = 0.0f;
-                            for (std::size_t q = idx; q < idx2; ++q) peak = std::max(peak, state.recPeaks[q]);
+                            for (std::size_t q = idx; q < idx2; ++q) peak = std::max(peak, rec.peaks[q]);
                             const float h = std::pow(std::min(peak, 1.0f), 0.85f) * std::max(0.0f, half - 1.0f) + 0.5f;
                             fillHairlineV(paint, x, middle - h, 2.0f * h, view, theme::kShade);
                         }
                     }
                 }
-                if (state.midiRecTrack >= 0 && static_cast<std::size_t>(state.midiRecTrack) < tracks) {
+                for (const TimelineState::MidiRecTake& mrec : state.midiRecTakes) {
+                    if (mrec.track < 0 || static_cast<std::size_t>(mrec.track) >= tracks) continue;
                     RectPx box{};
                     bool foldedLane = false;
-                    drawRecBox(static_cast<std::size_t>(state.midiRecTrack), state.midiRecStartBeat, box, foldedLane);
-                    if (!foldedLane && !state.midiRecNotes.empty()) {
+                    drawRecBox(static_cast<std::size_t>(mrec.track), mrec.startBeat, box, foldedLane);
+                    if (!foldedLane && !mrec.notes.empty()) {
                         const RectPx area{box.x, box.y + kClipHeaderH, box.w, box.h - kClipHeaderH};
                         const double nowBeats = static_cast<double>(box.w) / std::max(1.0e-3, static_cast<double>(beatPx));
                         int lowest = 127;
                         int highest = 0;
-                        for (const MidiNote& n : state.midiRecNotes) {
+                        for (const MidiNote& n : mrec.notes) {
                             lowest = std::min(lowest, static_cast<int>(n.pitch));
                             highest = std::max(highest, static_cast<int>(n.pitch));
                         }
@@ -2796,7 +2798,7 @@ void TimelineWidget::render(
                         const float usableH = std::max(1.0f, area.h - 4.0f);
                         const float rowH = std::clamp(std::floor(usableH / static_cast<float>(span)), 1.0f, 4.0f);
                         const float bottom = area.y + area.h - 2.0f;
-                        for (const MidiNote& n : state.midiRecNotes) {
+                        for (const MidiNote& n : mrec.notes) {
                             const double end = n.durationBeats < 0.0 ? std::max(nowBeats, n.startBeat) : n.startBeat + n.durationBeats;
                             const float nx = box.x + static_cast<float>(n.startBeat) * beatPx;
                             const float nw = std::max(1.0f, static_cast<float>(end - n.startBeat) * beatPx - 1.0f);

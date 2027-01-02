@@ -99,17 +99,24 @@ namespace aura::ui {
         int snapIndex{4};
         // Audio recording. The header's red dot asks (UiMain arms the track, one at a time, and says why when it cannot).
         int armRequest{-1};
-        // The take being recorded, drawn on its track as a clip that grows (UiMain fills these while recording).
-        int recTrack{-1};
-        double recStartBeat{0.0};
-        double recPeakBeats{0.0};          // how many beats one value of recPeaks covers
-        std::vector<float> recPeaks;       // 0..1, one value per RecordSession::kPeakFrames frames
-        std::size_t recPeakSkip{0};        // values at the start of recPeaks that were heard before the song started (count-in)
-        // The MIDI take being recorded: a red clip that grows with the playhead, with the notes so far
-        // (start beats relative to midiRecStartBeat; durationBeats < 0 = the key is still held).
-        int midiRecTrack{-1};
-        double midiRecStartBeat{0.0};
-        std::vector<MidiNote> midiRecNotes;
+        // The audio takes being recorded (one per armed audio track), each drawn on its track as a clip that grows
+        // (UiMain fills these while recording).
+        struct RecTake {
+            int track{-1};
+            double startBeat{0.0};
+            double peakBeats{0.0};         // how many beats one value of peaks covers
+            std::vector<float> peaks;      // 0..1, one value per RecordSession::kPeakFrames frames
+            std::size_t peakSkip{0};       // values at the start of peaks that were heard before the song started (count-in)
+        };
+        std::vector<RecTake> recTakes;
+        // The MIDI takes being recorded (one per armed MIDI track): a red clip that grows with the playhead, with the
+        // notes so far (start beats relative to startBeat; durationBeats < 0 = the key is still held).
+        struct MidiRecTake {
+            int track{-1};
+            double startBeat{0.0};
+            std::vector<MidiNote> notes;
+        };
+        std::vector<MidiRecTake> midiRecTakes;
         bool autoRecord{false};    // the AUTO button (in the transport bar): knobs without a lane are recorded into new lanes (not saved)
         bool follow{false};        // scroll along with the playhead while playing
         bool snapOpen{false};      // the SNAP list under its button is showing

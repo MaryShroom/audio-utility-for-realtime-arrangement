@@ -1,6 +1,7 @@
 #include "AudioEngine.hpp"
 #include "AudioLoader.hpp"
 #include "RecordSession.hpp"
+#include "HeldNotes.hpp"
 #include "Mixer.hpp"
 #include "Transport.hpp"
 #include "AudioClip.hpp"
@@ -57,6 +58,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <span>
 #include <exception>
@@ -149,6 +151,8 @@ AudioClipData loadClipOrEmpty(const std::string& path) {
     }
 }
 
+static constexpr std::size_t kMaxAudioTakes = 8;   // audio tracks that can record at once
+
 struct RtAudioContext {
     Transport* transport{nullptr};
     Mixer* mixer{nullptr};
@@ -183,8 +187,10 @@ struct RtAudioContext {
     std::size_t countInBeatFrames{0};
     int countInBeatsPerBar{4};
     std::size_t countInPos{0};          // audio thread: frames played so far
-    const std::atomic<std::uint64_t>* captureFrames{nullptr};   // RecordSession::framesCounter() while a take is open
-    std::atomic<std::uint64_t> captureFramesAtPlay{0};          // its value when the song started
+    // RecordSession::framesCounter() of each audio take being recorded (nullptr = none in that slot), written before
+    // countInActive is set, and their values when the song started.
+    std::array<const std::atomic<std::uint64_t>*, kMaxAudioTakes> captureFrames{};
+    std::array<std::atomic<std::uint64_t>, kMaxAudioTakes> captureFramesAtPlay{};
 };
 
 static void renderSong(RtAudioContext* ctx, float* interleavedSamples, snd_pcm_uframes_t frames) noexcept;
@@ -202,8 +208,10 @@ static void addInputsAndCountIn(RtAudioContext* ctx, float* out, snd_pcm_uframes
         }
         ctx->countInPos += n;
         if (ctx->countInPos >= ctx->countInTotal) {   // the last click has been played: the song starts with the next block
-            if (ctx->captureFrames != nullptr) {
-                ctx->captureFramesAtPlay.store(ctx->captureFrames->load(std::memory_order_acquire), std::memory_order_relaxed);
+            for (std::size_t i = 0; i < ctx->captureFrames.size(); ++i) {
+                if (ctx->captureFrames[i] != nullptr) {
+                    ctx->captureFramesAtPlay[i].store(ctx->captureFrames[i]->load(std::memory_order_acquire), std::memory_order_relaxed);
+                }
             }
             ctx->transport->play();
             ctx->countInActive.store(false, std::memory_order_release);
@@ -371,8 +379,19 @@ int main(int argc, char** argv) {
         std::size_t startFrame{0};
         std::size_t skipFrames{0};
         std::uint64_t lostFrames{0};
+        std::uint64_t group{0};             // the takes of one Record press share a group: they land as one undo step
     };
     std::vector<PendingDrop> pendingDrops;
+    struct RecordedTake {
+        PendingDrop drop;
+        const AudioClipData* data{nullptr};
+    };
+    struct RecordGroup {
+        std::size_t waiting{0};               // takes still loading
+        std::vector<RecordedTake> ready;      // takes loaded and worth a clip
+    };
+    std::map<std::uint64_t, RecordGroup> recordGroups;
+    std::uint64_t recordGroupCounter = 0;
     // Bumped when tracks may have moved or gone (remove, open): a file that finishes loading after
     // that is not put on "track N" any more, which could be another track by now.
     std::uint64_t projectGeneration = 0;
@@ -611,11 +630,11 @@ int main(int argc, char** argv) {
     clapScanner.start(settings.clapFolders);
     bool browserTyping = false;   // the pattern-name box has the keyboard (text input is on)
 
-    // The computer keyboard as a MIDI keyboard (the piano button in the transport bar): it plays the selected MIDI
-    // track live, also while nothing plays. Not saved with the project.
+    // The computer keyboard as a MIDI keyboard (the piano button in the transport bar): it plays the armed MIDI tracks
+    // (else the selected one) live, also while nothing plays. Not saved with the project.
     bool pianoKeysOn = false;
     int pianoBase = 48;                 // MIDI note of the lowest key (Z): C3 here, C4 = 60 = middle C
-    int pianoTrack = -1;                // the track the held notes went to
+    std::vector<int> pianoTargets;      // the tracks the keys and controllers play now (armed MIDI tracks, else the selected one)
     std::array<int, aura::ui::kPianoKeyCount> pianoPressed{};   // key index -> the note it started, -1 = up
     pianoPressed.fill(-1);
 
@@ -625,7 +644,7 @@ int main(int argc, char** argv) {
     // idle timeout.
     MidiInput midiIn;
     MidiPorts midiPorts;
-    std::array<std::uint16_t, 128> midiHeld{};   // pitch -> the input (client << 8 | port, see midiIdOf) that holds this note, 0 = none, 0xFFFF = not known
+    HeldNotes held;   // which track holds which note, and who holds it (a controller: client << 8 | port, see midiIdOf)
     std::vector<MidiSource> midiSources;         // what was found at the last scan
     std::vector<std::string> midiPrevChosen = settings.midiControllers;
     std::uint64_t midiScanMs = 0;
@@ -664,11 +683,6 @@ int main(int argc, char** argv) {
         if (names != settings.midiFound.names) settings.midiFound.names = std::move(names);
     };
     scanMidi();
-    const auto pianoMidiTrack = [&](int index) -> MixerTrack* {
-        if (index < 0 || static_cast<std::size_t>(index) >= mixer.trackCount()) return nullptr;
-        MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(index));
-        return (!t.isRemoved() && t.isMidi()) ? &t : nullptr;
-    };
 
 
     // The inspector (right panel): the selected track and clip.
@@ -912,14 +926,18 @@ int main(int argc, char** argv) {
     std::uint64_t seenXruns = 0;
     int reportedAudioError = 0;
 
-    // ---- Audio recording: the armed track's red dot, the Record button, one take at a time ----
-    RecordSession recSession;
+    // ---- Audio recording: the armed tracks' red dots and the Record button; one take per armed audio track ----
+    // recSessions[i] records takes[i]. Made when first needed and kept (a session holds a 2 MB ring, and the audio thread
+    // keeps a pointer to its frame counter).
+    std::array<std::unique_ptr<RecordSession>, kMaxAudioTakes> recSessions;
+    const auto sessionAt = [&](std::size_t k) -> RecordSession& {
+        if (!recSessions[k]) recSessions[k] = std::make_unique<RecordSession>();
+        return *recSessions[k];
+    };
     rtAudioCtx.monitor = &monitorRing;
-    recSession.setMonitorRing(&monitorRing);
-    float inMeterL = 0.0f;   // input level meter while a take runs (shown in the track's header meter)
-    float inMeterR = 0.0f;
     struct ActiveTake {
         bool active{false};
+        bool primary{false};              // opened the device; the takes on the same device follow this one
         std::string path;
         std::size_t track{0};
         const AudioTrack* trackPtr{nullptr};
@@ -929,17 +947,24 @@ int main(int argc, char** argv) {
         std::size_t lastPos{0};           // the playhead last frame: a jump back (loop, seek) ends the take
         bool waitingPlay{false};          // a count-in is playing: the song (and skipFrames) is not known yet
         std::size_t roundTrip{0};
-    } take;
-    const auto armedAudioTrack = [&]() -> int {
+        float meterL{0.0f};               // the input level (shown in the track's header meter)
+        float meterR{0.0f};
+    };
+    std::array<ActiveTake, kMaxAudioTakes> takes;
+    const auto anyAudioTake = [&]() {
+        return std::any_of(takes.begin(), takes.end(), [](const ActiveTake& t) { return t.active; });
+    };
+    const auto armedTracks = [&](bool midi) {
+        std::vector<int> list;
         for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
             const MixerTrack& t = mixer.trackAt(i);
-            if (t.recArm && !t.isRemoved() && !t.isMidi()) return static_cast<int>(i);
+            if (t.recArm && !t.isRemoved() && t.isMidi() == midi) list.push_back(static_cast<int>(i));
         }
-        return -1;
+        return list;
     };
-    // ---- MIDI recording: notes played on the armed MIDI track (computer keyboard) while Record runs ----
+    // ---- MIDI recording: notes played on the armed MIDI tracks (computer keyboard, controllers) while Record runs ----
     struct MidiTake {
-        bool active{false};
+        MidiTake() { open.fill(-1); }
         std::size_t track{0};
         std::uint64_t generation{0};
         double startBeat{0.0};          // timeline beat where the take began = where its clip starts
@@ -947,14 +972,12 @@ int main(int argc, char** argv) {
         std::size_t lastPos{0};
         std::vector<MidiNote> notes;    // start beats relative to the clip start
         std::array<int, 128> open{};    // pitch -> index in `notes` of the note still held, -1 = none
-    } mtake;
-    mtake.open.fill(-1);
-    const auto armedMidiTrack = [&]() -> int {
-        for (std::size_t i = 0; i < mixer.trackCount(); ++i) {
-            const MixerTrack& t = mixer.trackAt(i);
-            if (t.recArm && !t.isRemoved() && t.isMidi()) return static_cast<int>(i);
-        }
-        return -1;
+        std::array<bool, 128> pedalHeld{};   // the key is up and only the pedal holds the note
+    };
+    std::vector<MidiTake> mtakes;       // one per armed MIDI track, while recording
+    const auto mtakeFor = [&](std::size_t track) -> MidiTake* {
+        for (MidiTake& m : mtakes) if (m.track == track) return &m;
+        return nullptr;
     };
     // Where the playhead is, in beats, for a note the player hears now: the song is heard about one output buffer
     // late, so the player is that much behind the playhead.
@@ -965,88 +988,107 @@ int main(int argc, char** argv) {
         return transport.framesToBeats(pos > lat ? pos - lat : 0, sr);
     };
     const auto midiTakeNoteOff = [&](std::size_t track, int pitch) {
-        if (!mtake.active || track != mtake.track || pitch < 0 || pitch > 127) return;
-        int& slot = mtake.open[static_cast<std::size_t>(pitch)];
+        MidiTake* m = mtakeFor(track);
+        if (m == nullptr || pitch < 0 || pitch > 127) return;
+        int& slot = m->open[static_cast<std::size_t>(pitch)];
         if (slot < 0) return;
-        MidiNote& n = mtake.notes[static_cast<std::size_t>(slot)];
-        n.durationBeats = std::max(0.03125, std::max(0.0, midiTakeBeatNow() - mtake.startBeat) - n.startBeat);
+        MidiNote& n = m->notes[static_cast<std::size_t>(slot)];
+        n.durationBeats = std::max(0.03125, std::max(0.0, midiTakeBeatNow() - m->startBeat) - n.startBeat);
         slot = -1;
     };
-    bool sustainDown = false;
-    std::array<bool, 128> pedalHeld{};
+    // The sustain pedal and the wheels of each MIDI track, as the hand last set them (to put them back, see pianoReleaseAll).
+    struct LiveCtl {
+        bool sustain{false};
+        int bend{8192};
+        int mod{0};
+    };
+    std::array<LiveCtl, kMaxTracks> liveCtl{};
     // A key comes up: the note ends now, or (pedal down) when the pedal comes up.
     const auto midiTakeRelease = [&](std::size_t track, int pitch) {
-        if (!mtake.active || track != mtake.track || pitch < 0 || pitch > 127) return;
-        if (sustainDown) { if (mtake.open[static_cast<std::size_t>(pitch)] >= 0) pedalHeld[static_cast<std::size_t>(pitch)] = true; }
+        MidiTake* m = mtakeFor(track);
+        if (m == nullptr || track >= kMaxTracks || pitch < 0 || pitch > 127) return;
+        if (liveCtl[track].sustain) { if (m->open[static_cast<std::size_t>(pitch)] >= 0) m->pedalHeld[static_cast<std::size_t>(pitch)] = true; }
         else midiTakeNoteOff(track, pitch);
     };
-    // The sustain pedal: while it is down, a key that comes up does not end its recorded note (the note lasts until the
-    // pedal comes up, as it sounds); `pedalHeld[p]` = that note's key is up and only the pedal holds it.
     const auto midiTakeNoteOn = [&](std::size_t track, int pitch, int velocity) {
-        if (!mtake.active || track != mtake.track || pitch < 0 || pitch > 127) return;
-        if (pedalHeld[static_cast<std::size_t>(pitch)]) {   // struck again under the pedal: the old note ends, a new one starts
-            pedalHeld[static_cast<std::size_t>(pitch)] = false;
+        MidiTake* m = mtakeFor(track);
+        if (m == nullptr || pitch < 0 || pitch > 127) return;
+        if (m->pedalHeld[static_cast<std::size_t>(pitch)]) {   // struck again under the pedal: the old note ends, a new one starts
+            m->pedalHeld[static_cast<std::size_t>(pitch)] = false;
             midiTakeNoteOff(track, pitch);
         }
-        if (mtake.open[static_cast<std::size_t>(pitch)] >= 0) return;
+        if (m->open[static_cast<std::size_t>(pitch)] >= 0) return;
         MidiNote n;
         n.pitch = static_cast<std::uint8_t>(pitch);
         n.velocity = static_cast<std::uint8_t>(std::clamp(velocity, 1, 127));
-        n.startBeat = std::max(0.0, midiTakeBeatNow() - mtake.startBeat);
+        n.startBeat = std::max(0.0, midiTakeBeatNow() - m->startBeat);
         n.durationBeats = -1.0;   // still held
-        mtake.open[static_cast<std::size_t>(pitch)] = static_cast<int>(mtake.notes.size());
-        mtake.notes.push_back(n);
+        m->open[static_cast<std::size_t>(pitch)] = static_cast<int>(m->notes.size());
+        m->notes.push_back(n);
     };
     const auto midiTakeCloseAll = [&]() {
-        for (int p = 0; p < 128; ++p) midiTakeNoteOff(mtake.track, p);
-        pedalHeld.fill(false);
-    };
-    // The pedal, from a controller or the computer keyboard: the track's synth, and the recorded notes.
-    const auto applyPedal = [&](MixerTrack* t, bool down) {
-        if (down == sustainDown) return;
-        sustainDown = down;
-        if (t != nullptr) t->midi->liveSustain(down);
-        if (!down) {   // pedal up: the notes it held end now
-            for (int p = 0; p < 128; ++p) {
-                if (pedalHeld[static_cast<std::size_t>(p)]) midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), p);
-            }
-            pedalHeld.fill(false);
+        for (MidiTake& m : mtakes) {
+            for (int p = 0; p < 128; ++p) midiTakeNoteOff(m.track, p);
+            m.pedalHeld.fill(false);
         }
     };
-    int uiBend = 8192;   // the last pitch wheel / mod wheel values the hand sent (to put them back, see pianoReleaseAll)
-    int uiMod = 0;
-    // Every held piano key lets go (another track, piano off, typing): the notes end here, also in a MIDI take.
+    const auto pianoMidiTrack = [&](int index) -> MixerTrack* {
+        if (index < 0 || static_cast<std::size_t>(index) >= mixer.trackCount()) return nullptr;
+        MixerTrack& t = mixer.trackAt(static_cast<std::size_t>(index));
+        return (!t.isRemoved() && t.isMidi()) ? &t : nullptr;
+    };
+    // The pedal of one track, from a controller or the computer keyboard: its synth, and its recorded notes. While it is
+    // down, a key that comes up does not end its recorded note (the note lasts until the pedal comes up, as it sounds).
+    const auto applyPedal = [&](std::size_t track, bool down) {
+        if (track >= kMaxTracks || down == liveCtl[track].sustain) return;
+        liveCtl[track].sustain = down;
+        if (MixerTrack* t = pianoMidiTrack(static_cast<int>(track))) t->midi->liveSustain(down);
+        if (!down) {   // pedal up: the notes it held end now
+            if (MidiTake* m = mtakeFor(track)) {
+                for (int p = 0; p < 128; ++p) {
+                    if (m->pedalHeld[static_cast<std::size_t>(p)]) midiTakeNoteOff(track, p);
+                }
+                m->pedalHeld.fill(false);
+            }
+        }
+    };
+    // Every held piano key lets go (other tracks, piano off, typing): the notes end here, also in a MIDI take.
     const auto pianoReleaseAll = [&]() {
         midiTakeCloseAll();
-        MixerTrack* const pt = pianoMidiTrack(pianoTrack);
-        applyPedal(pt, false);   // the pedal and the wheels the hand moved go back (a lane's value is left alone)
-        if (pt != nullptr) {
-            if (uiBend != 8192) pt->midi->livePitchBend(8192);
-            if (uiMod != 0) pt->midi->liveModWheel(0);
+        std::array<bool, kMaxTracks> touched{};
+        for (std::size_t k = 0; k < kMaxTracks; ++k) {   // the pedal and the wheels the hand moved go back (a lane's value is left alone)
+            applyPedal(k, false);
+            MixerTrack* const pt = pianoMidiTrack(static_cast<int>(k));
+            if (pt != nullptr) {
+                if (liveCtl[k].bend != 8192) pt->midi->livePitchBend(8192);
+                if (liveCtl[k].mod != 0) pt->midi->liveModWheel(0);
+            }
+            liveCtl[k].bend = 8192;
+            liveCtl[k].mod = 0;
         }
-        uiBend = 8192;
-        uiMod = 0;
-        if (pt != nullptr) pt->midi->liveAllNotesOff();
+        held.releaseWhere([](std::uint32_t) { return true; }, [&](std::size_t track, int pitch) {
+            if (track < kMaxTracks) touched[track] = true;
+            if (MixerTrack* t = pianoMidiTrack(static_cast<int>(track))) t->midi->liveNoteOff(static_cast<std::uint8_t>(pitch));
+        });
+        for (const int ti : pianoTargets) if (ti >= 0 && static_cast<std::size_t>(ti) < kMaxTracks) touched[static_cast<std::size_t>(ti)] = true;
+        for (std::size_t k = 0; k < kMaxTracks; ++k) {
+            if (touched[k]) if (MixerTrack* t = pianoMidiTrack(static_cast<int>(k))) t->midi->liveAllNotesOff();
+        }
         pianoPressed.fill(-1);
-        midiHeld.fill(0);
     };
     // A controller that is gone (unplugged, or switched off) can no longer send its note-offs: its held notes end here.
     // (`id` = 0: every note held by an input that is not in `midiSources` any more.)
     releaseMidiHeldBy = [&](int id) {
-        for (std::size_t p = 0; p < midiHeld.size(); ++p) {
-            if (midiHeld[p] == 0) continue;
-            bool gone = false;
-            if (id != 0) {
-                gone = midiHeld[p] == id;
-            } else {
-                gone = midiHeld[p] != 0xFFFF;
-                for (const MidiSource& s : midiSources) if (midiIdOf(s) == midiHeld[p]) gone = false;
-            }
-            if (!gone) continue;
-            midiHeld[p] = 0;
-            if (MixerTrack* t = pianoMidiTrack(pianoTrack)) t->midi->liveNoteOff(static_cast<std::uint8_t>(p));
-            midiTakeNoteOff(static_cast<std::size_t>(pianoTrack), static_cast<int>(p));
-        }
+        const auto gone = [&](std::uint32_t h) {
+            if (h == HeldNotes::kKeyboard || h == HeldNotes::kUnknown) return false;
+            if (id != 0) return h == static_cast<std::uint32_t>(id);
+            for (const MidiSource& s : midiSources) if (midiIdOf(s) == h) return false;
+            return true;
+        };
+        held.releaseWhere(gone, [&](std::size_t track, int pitch) {
+            if (MixerTrack* t = pianoMidiTrack(static_cast<int>(track))) t->midi->liveNoteOff(static_cast<std::uint8_t>(pitch));
+            midiTakeNoteOff(track, pitch);
+        });
     };
     // The sources a MIDI track can pick, in the order the source button steps through them: every input, the computer
     // keyboard, then the controllers found. A source saved in the project that is not here now stays last.
@@ -1084,124 +1126,180 @@ int main(int argc, char** argv) {
         return std::string();
     };
     const auto finishMidiRecording = [&]() {
-        if (!mtake.active) return;
+        if (mtakes.empty()) return;
         midiTakeCloseAll();
-        mtake.active = false;
-        std::vector<MidiNote> notes = std::move(mtake.notes);
-        mtake.notes.clear();
-        mtake.open.fill(-1);
-        if (notes.empty()) {
+        std::vector<MidiTake> done = std::move(mtakes);
+        mtakes.clear();
+        std::vector<SetMidiTracksInstancesCommand::Entry> entries;
+        std::vector<std::string> saved;      // patterns made
+        int lastTrack = -1;
+        int lastClip = -1;
+        bool playedAny = false;
+        for (MidiTake& take : done) {
+            if (take.notes.empty()) continue;   // (an armed track that took nothing: another source or channel)
+            playedAny = true;
+            MixerTrack* const mt = pianoMidiTrack(static_cast<int>(take.track));
+            if (take.generation != projectGeneration || mt == nullptr) {
+                toastState.push("The tracks changed during the take: the notes were thrown away.", aura::ui::ToastLevel::Warning);
+                continue;
+            }
+            double end = 0.0;
+            for (const MidiNote& n : take.notes) end = std::max(end, n.startBeat + n.durationBeats);
+            const double stopBeat = std::max(0.0, midiTakeBeatNow() - take.startBeat);
+            const double wantLen = std::max(1.0, std::ceil(std::max(end, stopBeat) - 1e-9));
+            const std::uint32_t pid = patternStore.add(mt->track->name() + " take " + std::to_string(patternStore.count() + 1));
+            if (pid == kNoPattern) {
+                toastState.push("No room for more patterns: the notes were thrown away.", aura::ui::ToastLevel::Error);
+                continue;
+            }
+            patternStore.pattern(pid).notesMutable() = std::move(take.notes);
+            patternStore.publish(pid);
+            browserState.sinceCards = 1000.0f;
+            const std::vector<MidiClipInstance> before = mt->midi->instances();
+            double room = std::numeric_limits<double>::max();   // up to the next clip
+            bool inside = false;
+            for (const MidiClipInstance& c : before) {
+                if (take.startBeat >= c.startBeat && take.startBeat < c.endBeat()) inside = true;
+                else if (c.startBeat > take.startBeat) room = std::min(room, c.startBeat - take.startBeat);
+            }
+            if (inside || room < 0.25) {
+                toastState.push("A clip is in the way: the notes are saved as " + patternStore.name(pid) + " in the CLIPS list. Drag it onto a track.",
+                                aura::ui::ToastLevel::Warning, 6.0f);
+                continue;
+            }
+            std::vector<MidiClipInstance> after = before;
+            after.push_back(MidiClipInstance{pid, take.startBeat, std::min(wantLen, room), 0.0});
+            lastTrack = static_cast<int>(take.track);
+            lastClip = static_cast<int>(before.size());
+            saved.push_back(patternStore.name(pid));
+            entries.push_back(SetMidiTracksInstancesCommand::Entry{mt->midi.get(), before, std::move(after)});
+        }
+        if (!playedAny) {
             toastState.push("No notes were played.", aura::ui::ToastLevel::Warning);
             return;
         }
-        if (mtake.generation != projectGeneration || mtake.track >= mixer.trackCount() ||
-            !mixer.trackAt(mtake.track).isMidi() || mixer.trackAt(mtake.track).isRemoved()) {
-            toastState.push("The tracks changed during the take: the notes were thrown away.", aura::ui::ToastLevel::Warning);
-            return;
-        }
-        double end = 0.0;
-        for (const MidiNote& n : notes) end = std::max(end, n.startBeat + n.durationBeats);
-        const double stopBeat = std::max(0.0, midiTakeBeatNow() - mtake.startBeat);
-        const double wantLen = std::max(1.0, std::ceil(std::max(end, stopBeat) - 1e-9));
-        const std::uint32_t pid = patternStore.add(mixer.trackAt(mtake.track).track->name() + " take " + std::to_string(patternStore.count() + 1));
-        if (pid == kNoPattern) {
-            toastState.push("No room for more patterns: the notes were thrown away.", aura::ui::ToastLevel::Error);
-            return;
-        }
-        patternStore.pattern(pid).notesMutable() = std::move(notes);
-        patternStore.publish(pid);
-        browserState.sinceCards = 1000.0f;
-        MidiTrack& mt = *mixer.trackAt(mtake.track).midi;
-        const std::vector<MidiClipInstance> before = mt.instances();
-        double room = std::numeric_limits<double>::max();   // up to the next clip
-        bool inside = false;
-        for (const MidiClipInstance& c : before) {
-            if (mtake.startBeat >= c.startBeat && mtake.startBeat < c.endBeat()) inside = true;
-            else if (c.startBeat > mtake.startBeat) room = std::min(room, c.startBeat - mtake.startBeat);
-        }
-        if (inside || room < 0.25) {
-            toastState.push("A clip is in the way: the notes are saved as " + patternStore.name(pid) + " in the CLIPS list. Drag it onto a track.",
-                            aura::ui::ToastLevel::Warning, 6.0f);
-            return;
-        }
-        std::vector<MidiClipInstance> after = before;
-        after.push_back(MidiClipInstance{pid, mtake.startBeat, std::min(wantLen, room), 0.0});
-        undoStack.execute(std::make_unique<SetMidiInstancesCommand>(mt, before, std::move(after), "Record MIDI"));
-        timelineState.selTrack = static_cast<int>(mtake.track);
-        timelineState.selClip = static_cast<int>(before.size());
-        toastState.push("Recorded " + patternStore.name(pid));
+        if (entries.empty()) return;
+        undoStack.execute(std::make_unique<SetMidiTracksInstancesCommand>(std::move(entries), "Record MIDI"));   // (all tracks: one undo step)
+        timelineState.selTrack = lastTrack;
+        timelineState.selClip = lastClip;
+        toastState.push(saved.size() == 1 ? "Recorded " + saved.front() : "Recorded " + std::to_string(saved.size()) + " MIDI takes");
     };
 
-    const auto startAudioTake = [&](int ti, bool countIn) -> bool {
+    // Starts one audio take per track in `tracks` (armed audio tracks). Tracks on the same input device share one
+    // capture (each takes its own channels); the first armed track is the one monitored. Nothing starts when one device fails.
+    const auto startAudioTakes = [&](const std::vector<int>& tracks, bool countIn) -> bool {
         namespace fs = std::filesystem;
+        const std::size_t n = std::min(tracks.size(), kMaxAudioTakes);
         const std::string dirText = projectDir();
         const fs::path dir = dirText.empty() ? fs::path(".") : fs::path(dirText);
         std::error_code ec;
-        fs::path target;
-        for (int n = 1; n < 1000; ++n) {   // never over an earlier take
-            target = fs::absolute(dir / (projectName + " take " + std::to_string(n) + ".wav"));
-            if (!fs::exists(target, ec)) break;
+        std::vector<std::string> paths;
+        for (std::size_t k = 0; k < n; ++k) {
+            fs::path target;
+            for (int i = 1; i < 1000; ++i) {   // never over an earlier take, nor the name of another take of this press
+                target = fs::absolute(dir / (projectName + " take " + std::to_string(i) + ".wav"));
+                if (!fs::exists(target, ec) && std::find(paths.begin(), paths.end(), target.string()) == paths.end()) break;
+            }
+            paths.push_back(target.string());
         }
-        RecordConfig cfg;
-        const std::string& trackDevice = mixer.trackAt(static_cast<std::size_t>(ti)).input.audioDevice;
-        cfg.device = trackDevice.empty() ? settings.captureDevice : trackDevice;   // (the track's own device, else the app's)
-        cfg.sampleRate = engine.sampleRate();
-        cfg.input = static_cast<RecordInput>(std::clamp(mixer.trackAt(static_cast<std::size_t>(ti)).input.audio, 0, 2));   // (the track's own choice)
+        const auto trackInput = [&](std::size_t k) -> const TrackInput& { return mixer.trackAt(static_cast<std::size_t>(tracks[k])).input; };
+        const auto recordInputOf = [&](std::size_t k) { return static_cast<RecordInput>(std::clamp(trackInput(k).audio, 0, 2)); };
+        struct Group {
+            std::string device;
+            std::vector<std::size_t> members;   // indexes into `tracks`, the first opens the device
+        };
+        std::vector<Group> groups;
+        for (std::size_t k = 0; k < n; ++k) {
+            const std::string dev = trackInput(k).audioDevice.empty() ? settings.captureDevice : trackInput(k).audioDevice;   // (the track's own device, else the app's)
+            const auto it = std::find_if(groups.begin(), groups.end(), [&](const Group& g) { return g.device == dev; });
+            if (it != groups.end()) it->members.push_back(k);
+            else groups.push_back(Group{dev, {k}});
+        }
+        for (std::size_t k = 0; k < kMaxAudioTakes; ++k) if (recSessions[k]) recSessions[k]->setMonitorRing(nullptr);
+        sessionAt(0).setMonitorRing(&monitorRing);
+        for (std::size_t k = 1; k < n; ++k) (void)sessionAt(k);
+        std::vector<std::size_t> started;
         std::string err;
-        if (!recSession.start(target.string(), cfg, err)) {
+        bool ok = true;
+        for (const Group& g : groups) {
+            const std::size_t p = g.members.front();
+            RecordConfig cfg;
+            cfg.device = g.device;
+            cfg.sampleRate = engine.sampleRate();
+            cfg.input = recordInputOf(p);
+            std::vector<RecordSession::Follower> followers;
+            for (std::size_t m = 1; m < g.members.size(); ++m) {
+                const std::size_t k = g.members[m];
+                followers.push_back(RecordSession::Follower{recSessions[k].get(), paths[k], recordInputOf(k)});
+            }
+            if (!recSessions[p]->start(paths[p], cfg, err, followers)) { ok = false; break; }
+            started.push_back(p);
+        }
+        if (!ok) {
+            for (const std::size_t p : started) recSessions[p]->stop();
+            for (const std::string& path : paths) fs::remove(path, ec);
             toastState.push(err, aura::ui::ToastLevel::Error);
             return false;
         }
         const double sr = static_cast<double>(engine.sampleRate());
-        take = ActiveTake{};
-        take.active = true;
-        take.path = target.string();
-        take.track = static_cast<std::size_t>(ti);
-        take.trackPtr = mixer.trackAt(take.track).track.get();
-        take.generation = projectGeneration;
-        take.startFrame = transport.positionFrames();
-        take.lastPos = take.startFrame;
+        const std::size_t startFrame = transport.positionFrames();
         // The sound the input hears now was played about one output buffer ago and read about one period late:
         // the take is cut that much later at its start (record_offset_ms= in settings.conf sets it by hand).
         const std::size_t roundTrip = settings.recordOffsetMs >= 0
             ? static_cast<std::size_t>(static_cast<double>(settings.recordOffsetMs) * 0.001 * sr)
             : static_cast<std::size_t>(engine.bufferFrames()) + 256;
-        take.roundTrip = roundTrip;
-        if (countIn) {   // the audio thread starts the song after the clicks and notes how much the input had read by then
-            take.waitingPlay = true;
-            rtAudioCtx.captureFrames = &recSession.framesCounter();
-        } else {
-            if (!transport.isPlaying()) transport.play();
-            take.skipFrames = static_cast<std::size_t>(recSession.frames()) + roundTrip;   // (frames read before Play started)
+        takes = {};
+        timelineState.recTakes.clear();
+        for (std::size_t k = 0; k < n; ++k) {
+            ActiveTake& t = takes[k];
+            t.active = true;
+            t.path = paths[k];
+            t.track = static_cast<std::size_t>(tracks[k]);
+            t.trackPtr = mixer.trackAt(t.track).track.get();
+            t.generation = projectGeneration;
+            t.startFrame = startFrame;
+            t.lastPos = startFrame;
+            t.roundTrip = roundTrip;
+            t.waitingPlay = countIn;
+            rtAudioCtx.captureFrames[k] = countIn ? &recSessions[k]->framesCounter() : nullptr;   // (the audio thread reads them at the end of the count-in)
         }
-        timelineState.recTrack = ti;
-        timelineState.recStartBeat = transport.framesToBeats(take.startFrame, sr);
-        timelineState.recPeakBeats = transport.framesToBeats(RecordSession::kPeakFrames, sr);
-        timelineState.recPeaks.clear();
-        if (!countIn) timelineState.recPeakSkip = take.skipFrames / RecordSession::kPeakFrames;
-        else timelineState.recPeakSkip = 0;
+        for (std::size_t k = n; k < kMaxAudioTakes; ++k) rtAudioCtx.captureFrames[k] = nullptr;
+        for (const Group& g : groups) takes[g.members.front()].primary = true;
+        if (!countIn && !transport.isPlaying()) transport.play();
+        for (std::size_t k = 0; k < n; ++k) {
+            if (!countIn) takes[k].skipFrames = static_cast<std::size_t>(recSessions[k]->frames()) + roundTrip;   // (frames read before Play started)
+            aura::ui::TimelineState::RecTake rec;
+            rec.track = tracks[k];
+            rec.startBeat = transport.framesToBeats(startFrame, sr);
+            rec.peakBeats = transport.framesToBeats(RecordSession::kPeakFrames, sr);
+            rec.peakSkip = countIn ? 0 : takes[k].skipFrames / RecordSession::kPeakFrames;
+            timelineState.recTakes.push_back(std::move(rec));
+        }
         return true;
     };
-    // The Record button: an audio take on the armed audio track and / or a MIDI take on the armed MIDI track.
+    // The Record button: an audio take on every armed audio track and a MIDI take on every armed MIDI track.
     const auto startRecording = [&]() {
-        if (take.active || mtake.active || renderJob != nullptr) return;
-        const int ai = armedAudioTrack();
-        const int mi = armedMidiTrack();
-        if (ai < 0 && mi < 0) {
+        if (anyAudioTake() || !mtakes.empty() || renderJob != nullptr) return;
+        const std::vector<int> ai = armedTracks(false);
+        const std::vector<int> mi = armedTracks(true);
+        if (ai.empty() && mi.empty()) {
             toastState.push("Arm a track first: click the red dot in its header.", aura::ui::ToastLevel::Warning);
             return;
         }
         const bool countIn = settings.countInBars > 0 && !transport.isPlaying();
-        if (ai >= 0 && !startAudioTake(ai, countIn)) return;
-        if (mi >= 0) {
-            mtake = MidiTake{};
-            mtake.open.fill(-1);
-            mtake.active = true;
-            mtake.track = static_cast<std::size_t>(mi);
-            mtake.generation = projectGeneration;
-            mtake.startFrame = transport.positionFrames();
-            mtake.lastPos = mtake.startFrame;
-            mtake.startBeat = transport.framesToBeats(mtake.startFrame, static_cast<double>(engine.sampleRate()));
+        if (!ai.empty() && !startAudioTakes(ai, countIn)) return;
+        if (!mi.empty()) {
+            const double sr = static_cast<double>(engine.sampleRate());
+            const std::size_t startFrame = transport.positionFrames();
+            for (const int ti : mi) {
+                MidiTake m;
+                m.track = static_cast<std::size_t>(ti);
+                m.generation = projectGeneration;
+                m.startFrame = startFrame;
+                m.lastPos = startFrame;
+                m.startBeat = transport.framesToBeats(startFrame, sr);
+                mtakes.push_back(std::move(m));
+            }
             pianoKeysOn = true;   // the keys are how the notes get in
             if (!countIn && !transport.isPlaying()) transport.play();
         }
@@ -1211,8 +1309,12 @@ int main(int argc, char** argv) {
             const int bpb = std::max(1, static_cast<int>(std::lround(transport.beatsPerBar())));
             if (beatFrames == 0) {
                 transport.play();
-                take.waitingPlay = false;
-                if (take.active) take.skipFrames = static_cast<std::size_t>(recSession.frames()) + take.roundTrip;
+                for (std::size_t k = 0; k < kMaxAudioTakes; ++k) {
+                    if (!takes[k].active) continue;
+                    takes[k].waitingPlay = false;
+                    takes[k].skipFrames = static_cast<std::size_t>(recSessions[k]->frames()) + takes[k].roundTrip;
+                    if (k < timelineState.recTakes.size()) timelineState.recTakes[k].peakSkip = takes[k].skipFrames / RecordSession::kPeakFrames;
+                }
             } else {
                 rtAudioCtx.countInBeatFrames = beatFrames;
                 rtAudioCtx.countInBeatsPerBar = bpb;
@@ -1223,31 +1325,44 @@ int main(int argc, char** argv) {
         }
     };
     const auto finishRecording = [&]() {
-        if (!take.active) return;
-        take.active = false;
-        recSession.stop();
-        timelineState.recTrack = -1;
-        timelineState.recPeaks.clear();
+        if (!anyAudioTake()) return;
         namespace fs = std::filesystem;
-        const std::uint64_t inFile = recSession.framesInFile();
-        if (inFile <= take.skipFrames + 64) {
-            std::error_code ec;
-            fs::remove(take.path, ec);
-            toastState.push("Nothing was recorded.", aura::ui::ToastLevel::Warning);
-            return;
+        // The devices first (ending one also ends the takes that follow it), then the takes that followed.
+        for (std::size_t k = 0; k < kMaxAudioTakes; ++k) if (takes[k].active && takes[k].primary) recSessions[k]->stop();
+        for (std::size_t k = 0; k < kMaxAudioTakes; ++k) if (takes[k].active) recSessions[k]->stop();
+        timelineState.recTakes.clear();
+        for (std::size_t k = 0; k < kMaxAudioTakes; ++k) rtAudioCtx.captureFrames[k] = nullptr;
+        const std::uint64_t group = ++recordGroupCounter;
+        std::size_t loading = 0;
+        for (std::size_t k = 0; k < kMaxAudioTakes; ++k) {
+            ActiveTake& take = takes[k];
+            if (!take.active) continue;
+            take.active = false;
+            const std::uint64_t inFile = recSessions[k]->framesInFile();
+            if (inFile <= take.skipFrames + 64) {
+                std::error_code ec;
+                fs::remove(take.path, ec);
+                toastState.push("Nothing was recorded on " + fs::path(take.path).filename().string() + ".", aura::ui::ToastLevel::Warning);
+                continue;
+            }
+            PendingDrop d;
+            d.id = audioLoader.request(audioPool.normalise(take.path), engine.sampleRate());
+            d.generation = take.generation;
+            d.track = take.track;
+            d.trackPtr = take.trackPtr;
+            d.name = fs::path(take.path).filename().string();
+            d.recorded = true;
+            d.startFrame = take.startFrame;
+            d.skipFrames = take.skipFrames;
+            d.lostFrames = recSessions[k]->lostFrames();
+            d.group = group;
+            pendingDrops.push_back(std::move(d));
+            ++loading;
         }
-        PendingDrop d;
-        d.id = audioLoader.request(audioPool.normalise(take.path), engine.sampleRate());
-        d.generation = take.generation;
-        d.track = take.track;
-        d.trackPtr = take.trackPtr;
-        d.name = fs::path(take.path).filename().string();
-        d.recorded = true;
-        d.startFrame = take.startFrame;
-        d.skipFrames = take.skipFrames;
-        d.lostFrames = recSession.lostFrames();
-        pendingDrops.push_back(std::move(d));
-        toastState.push("Loading the take...");
+        if (loading > 0) {
+            recordGroups[group].waiting = loading;
+            toastState.push(loading == 1 ? "Loading the take..." : "Loading the takes...");
+        }
     };
 
     while (window.isValid()) {
@@ -1302,78 +1417,81 @@ int main(int argc, char** argv) {
             latencySeen = lg;
             mixer.updateAllLatencies();   // a plugin changed its latency: add the chains up again
         }
-        // The red dot in a track header: arm that track (one at a time) or disarm it.
+        // The red dot in a track header: arm that track or disarm it (any number of tracks, up to kMaxAudioTakes audio ones).
         if (timelineState.armRequest >= 0) {
             const std::size_t ai = static_cast<std::size_t>(timelineState.armRequest);
             timelineState.armRequest = -1;
             if (ai < mixer.trackCount() && !mixer.trackAt(ai).isRemoved()) {
                 MixerTrack& t = mixer.trackAt(ai);
-                if (take.active || mtake.active) {
+                if (anyAudioTake() || !mtakes.empty()) {
                     toastState.push("Stop recording first.", aura::ui::ToastLevel::Warning);
+                } else if (!t.recArm && !t.isMidi() && armedTracks(false).size() >= kMaxAudioTakes) {
+                    toastState.push("At most " + std::to_string(kMaxAudioTakes) + " audio tracks can record at once.", aura::ui::ToastLevel::Warning);
                 } else {
-                    // One audio track and one MIDI track can be armed at the same time.
-                    const bool on = !t.recArm;
-                    for (std::size_t k = 0; k < mixer.trackCount(); ++k) {
-                        if (mixer.trackAt(k).isMidi() == t.isMidi()) mixer.trackAt(k).recArm = false;
-                    }
-                    t.recArm = on;
-                    if (on && t.isMidi()) pianoKeysOn = true;   // (the keys play the armed MIDI track)
+                    t.recArm = !t.recArm;
+                    if (t.recArm && t.isMidi()) pianoKeysOn = true;   // (the keys play the armed MIDI tracks)
                 }
             }
         }
-        // The count-in is over (the audio thread started the song): now it is known how much of the file to leave out.
+        // The count-in is over (the audio thread started the song): now it is known how much of each file to leave out.
         const bool countingIn = rtAudioCtx.countInActive.load(std::memory_order_acquire);
-        if (take.active && take.waitingPlay && !countingIn) {
-            take.skipFrames = static_cast<std::size_t>(rtAudioCtx.captureFramesAtPlay.load(std::memory_order_relaxed)) + take.roundTrip;
-            take.waitingPlay = false;
-            timelineState.recPeakSkip = take.skipFrames / RecordSession::kPeakFrames;   // (the count-in is not part of the clip)
+        if (!countingIn) {
+            for (std::size_t k = 0; k < kMaxAudioTakes; ++k) {
+                if (!takes[k].active || !takes[k].waitingPlay) continue;
+                takes[k].skipFrames = static_cast<std::size_t>(rtAudioCtx.captureFramesAtPlay[k].load(std::memory_order_relaxed)) + takes[k].roundTrip;
+                takes[k].waitingPlay = false;
+                if (k < timelineState.recTakes.size()) timelineState.recTakes[k].peakSkip = takes[k].skipFrames / RecordSession::kPeakFrames;   // (the count-in is not part of the clip)
+            }
         }
-        // An audio take: the waveform so far for the timeline, and when to end it.
-        if (take.active) {
-            recSession.copyPeaksFrom(timelineState.recPeaks.size(), timelineState.recPeaks);
+        // The audio takes: the waveforms so far for the timeline, and when to end them.
+        if (anyAudioTake()) {
+            bool inputFailed = false;
+            std::size_t first = kMaxAudioTakes;
+            for (std::size_t k = 0; k < kMaxAudioTakes; ++k) {
+                if (!takes[k].active) continue;
+                if (first == kMaxAudioTakes) first = k;
+                if (k < timelineState.recTakes.size()) recSessions[k]->copyPeaksFrom(timelineState.recTakes[k].peaks.size(), timelineState.recTakes[k].peaks);
+                inputFailed = inputFailed || recSessions[k]->failed();
+            }
             const std::size_t pos = transport.positionFrames();
-            if (recSession.failed()) {
-                toastState.push("The input stopped. What was recorded is kept.", aura::ui::ToastLevel::Error);
+            if (inputFailed) {
+                toastState.push("An input stopped. What was recorded is kept.", aura::ui::ToastLevel::Error);
                 finishRecording();
-            } else if (take.generation != projectGeneration || renderJob != nullptr) {
-                finishRecording();   // (tracks moved or another project opened: the take is saved as a file, the clip may not fit)
-            } else if (countingIn || take.waitingPlay) {
+            } else if (takes[first].generation != projectGeneration || renderJob != nullptr) {
+                finishRecording();   // (tracks moved or another project opened: the takes are saved as files, the clips may not fit)
+            } else if (countingIn || takes[first].waitingPlay) {
                 // (the clicks are playing: nothing to end yet)
             } else if (!transport.isPlaying()) {
                 finishRecording();   // Stop or Pause
-            } else if (pos + 2048 < take.lastPos) {
+            } else if (pos + 2048 < takes[first].lastPos) {
                 toastState.push("Recording stopped: the playhead jumped back (loop or seek).", aura::ui::ToastLevel::Info);
                 finishRecording();
             } else {
-                take.lastPos = pos;
+                for (ActiveTake& t : takes) if (t.active) t.lastPos = pos;
             }
         }
 
-        // A MIDI take ends with the playback, like an audio take.
-        if (mtake.active) {
+        // The MIDI takes end with the playback, like the audio takes.
+        if (!mtakes.empty()) {
             const std::size_t pos = transport.positionFrames();
-            if (mtake.generation != projectGeneration || renderJob != nullptr) {
+            if (mtakes.front().generation != projectGeneration || renderJob != nullptr) {
                 finishMidiRecording();
             } else if (countingIn) {
                 // (the clicks are playing)
             } else if (!transport.isPlaying()) {
                 finishMidiRecording();
-            } else if (pos + 2048 < mtake.lastPos) {
+            } else if (pos + 2048 < mtakes.front().lastPos) {
                 toastState.push("Recording stopped: the playhead jumped back (loop or seek).", aura::ui::ToastLevel::Info);
                 finishMidiRecording();
             } else {
-                mtake.lastPos = pos;
+                for (MidiTake& m : mtakes) m.lastPos = pos;
             }
         }
 
-        // The MIDI take as a growing clip on its track.
-        if (mtake.active) {
-            timelineState.midiRecTrack = static_cast<int>(mtake.track);
-            timelineState.midiRecStartBeat = mtake.startBeat;
-            timelineState.midiRecNotes = mtake.notes;
-        } else if (timelineState.midiRecTrack >= 0) {
-            timelineState.midiRecTrack = -1;
-            timelineState.midiRecNotes.clear();
+        // The MIDI takes as growing clips on their tracks.
+        timelineState.midiRecTakes.clear();
+        for (const MidiTake& m : mtakes) {
+            timelineState.midiRecTakes.push_back(aura::ui::TimelineState::MidiRecTake{static_cast<int>(m.track), m.startBeat, m.notes});
         }
 
         // Knob moves recorded into armed lanes: collect them while playing, put them into the lanes when playback stops.
@@ -1393,68 +1511,82 @@ int main(int argc, char** argv) {
         {
             if (pianoKeysOn && window.textInputActive()) pianoReleaseAll();   // typing in a text box: no notes
             {
+                // The armed MIDI tracks get the notes (keys and controllers), otherwise the selected one.
                 const int sel = timelineState.selTrack;
-                // An armed MIDI track gets the notes (keys and controllers), otherwise the selected one.
-                const int armed = armedMidiTrack();
-                const int want = armed >= 0 ? armed : (pianoMidiTrack(sel) != nullptr ? sel : -1);
-                if (want != pianoTrack) { pianoReleaseAll(); pianoTrack = want; }   // another track: the old one lets go
+                std::vector<int> want = armedTracks(true);
+                if (want.empty() && pianoMidiTrack(sel) != nullptr) want.push_back(sel);
+                if (want != pianoTargets) { pianoReleaseAll(); pianoTargets = std::move(want); }   // other tracks: the old ones let go
             }
             if (pianoKeysOn) pianoBase = std::clamp(pianoBase + 12 * mouse.pianoOctave, 12, 96);
             for (int e = 0; e < mouse.pianoKeyCount; ++e) {
                 const int v = mouse.pianoKeys[e];
                 const std::size_t idx = static_cast<std::size_t>(std::abs(v) - 1);
                 if (idx >= pianoPressed.size()) continue;
-                MixerTrack* t = pianoMidiTrack(pianoTrack);
                 if (v > 0) {
                     const int note = pianoBase + static_cast<int>(idx);
-                    if (pianoKeysOn && t != nullptr && pianoPressed[idx] < 0 && note <= 127 &&
-                        t->input.acceptsMidi(TrackInput::kKeyboard, -1)) {   // (the track may take another source only)
-                        pianoPressed[idx] = note;
-                        t->midi->liveNoteOn(static_cast<std::uint8_t>(note), 100);
-                        midiTakeNoteOn(static_cast<std::size_t>(pianoTrack), note, 100);
+                    if (pianoKeysOn && pianoPressed[idx] < 0 && note <= 127) {
+                        for (const int ti : pianoTargets) {
+                            MixerTrack* t = pianoMidiTrack(ti);
+                            if (t == nullptr || !t->input.acceptsMidi(TrackInput::kKeyboard, -1)) continue;   // (a track may take another source only)
+                            if (!held.press(static_cast<std::size_t>(ti), note, HeldNotes::kKeyboard)) continue;
+                            pianoPressed[idx] = note;
+                            t->midi->liveNoteOn(static_cast<std::uint8_t>(note), 100);
+                            midiTakeNoteOn(static_cast<std::size_t>(ti), note, 100);
+                        }
                     }
                 } else if (pianoPressed[idx] >= 0) {
-                    if (t != nullptr) t->midi->liveNoteOff(static_cast<std::uint8_t>(pianoPressed[idx]));
-                    midiTakeRelease(static_cast<std::size_t>(pianoTrack), pianoPressed[idx]);
+                    const int note = pianoPressed[idx];
+                    held.release(note, [](std::uint32_t h) { return h == HeldNotes::kKeyboard; }, [&](std::size_t track) {
+                        if (MixerTrack* t = pianoMidiTrack(static_cast<int>(track))) t->midi->liveNoteOff(static_cast<std::uint8_t>(note));
+                        midiTakeRelease(track, note);
+                    });
                     pianoPressed[idx] = -1;
                 }
             }
             // The Tab key is the sustain pedal of the computer keyboard (its release always counts).
             if (mouse.pianoPedal != 0) {
-                MixerTrack* pt = pianoMidiTrack(pianoTrack);
-                if (mouse.pianoPedal < 0) applyPedal(pt, false);
-                else if (pianoKeysOn && pt != nullptr && pt->input.acceptsMidi(TrackInput::kKeyboard, -1)) applyPedal(pt, true);
+                for (const int ti : pianoTargets) {
+                    const MixerTrack* pt = pianoMidiTrack(ti);
+                    if (mouse.pianoPedal < 0) applyPedal(static_cast<std::size_t>(ti), false);
+                    else if (pianoKeysOn && pt != nullptr && pt->input.acceptsMidi(TrackInput::kKeyboard, -1)) applyPedal(static_cast<std::size_t>(ti), true);
+                }
             }
             // Controllers (any number): notes with their own velocity; "all notes off" lets go of everything.
             MidiEvent me;
             while (midiIn.popEvent(me)) {
-                MixerTrack* t = pianoMidiTrack(pianoTrack);
                 const std::size_t pitch = me.data1 & 0x7Fu;
-                if (me.type == MidiEventType::NoteOn) {
-                    if (t != nullptr && midiHeld[pitch] == 0 && t->input.acceptsMidi(midiSourceOf(me.source), me.channel)) {
-                        midiHeld[pitch] = me.source != 0 ? me.source : 0xFFFF;
-                        t->midi->liveNoteOn(static_cast<std::uint8_t>(pitch), me.data2);
-                        midiTakeNoteOn(static_cast<std::size_t>(pianoTrack), static_cast<int>(pitch), me.data2);
-                    }
+                const std::uint32_t holder = me.source != 0 ? static_cast<std::uint32_t>(me.source) : HeldNotes::kUnknown;
+                if (me.type == MidiEventType::ControlChange && (me.data1 == 123 || me.data1 == 120)) {
+                    pianoReleaseAll();
                 } else if (me.type == MidiEventType::NoteOff) {
                     // (only the controller that holds the note lets go of it)
-                    if (midiHeld[pitch] != 0 && (midiHeld[pitch] == 0xFFFF || me.source == 0 || midiHeld[pitch] == me.source)) {
-                        midiHeld[pitch] = 0;
-                        if (t != nullptr) t->midi->liveNoteOff(static_cast<std::uint8_t>(pitch));
-                        midiTakeRelease(static_cast<std::size_t>(pianoTrack), static_cast<int>(pitch));
-                    }
-                } else if (me.type == MidiEventType::ControlChange && (me.data1 == 123 || me.data1 == 120)) {
-                    pianoReleaseAll();
-                } else if (t != nullptr && t->input.acceptsMidi(midiSourceOf(me.source), me.channel)) {
-                    // The pedal, the pitch wheel and the mod wheel go to the track's synth (live only: not recorded as data).
-                    if (me.type == MidiEventType::ControlChange && me.data1 == 64) {
-                        applyPedal(t, me.data2 >= 64);
-                    } else if (me.type == MidiEventType::ControlChange && me.data1 == 1) {
-                        uiMod = me.data2;
-                        t->midi->liveModWheel(me.data2);
-                    } else if (me.type == MidiEventType::PitchBend) {
-                        uiBend = static_cast<int>(me.data1) | (static_cast<int>(me.data2) << 7);
-                        t->midi->livePitchBend(uiBend);
+                    held.release(static_cast<int>(pitch),
+                                 [&](std::uint32_t h) { return h != HeldNotes::kKeyboard && (h == HeldNotes::kUnknown || me.source == 0 || h == holder); },
+                                 [&](std::size_t track) {
+                                     if (MixerTrack* t = pianoMidiTrack(static_cast<int>(track))) t->midi->liveNoteOff(static_cast<std::uint8_t>(pitch));
+                                     midiTakeRelease(track, static_cast<int>(pitch));
+                                 });
+                } else {
+                    // Every target track whose source and channel settings take this event gets it.
+                    const std::string source = pianoTargets.empty() ? std::string() : midiSourceOf(me.source);
+                    for (const int ti : pianoTargets) {
+                        MixerTrack* t = pianoMidiTrack(ti);
+                        if (t == nullptr || !t->input.acceptsMidi(source, me.channel)) continue;
+                        const std::size_t track = static_cast<std::size_t>(ti);
+                        if (me.type == MidiEventType::NoteOn) {
+                            if (!held.press(track, static_cast<int>(pitch), holder)) continue;
+                            t->midi->liveNoteOn(static_cast<std::uint8_t>(pitch), me.data2);
+                            midiTakeNoteOn(track, static_cast<int>(pitch), me.data2);
+                        } else if (me.type == MidiEventType::ControlChange && me.data1 == 64) {
+                            // The pedal, the pitch wheel and the mod wheel go to the track's synth (live only: not recorded as data).
+                            applyPedal(track, me.data2 >= 64);
+                        } else if (me.type == MidiEventType::ControlChange && me.data1 == 1) {
+                            liveCtl[track].mod = me.data2;
+                            t->midi->liveModWheel(me.data2);
+                        } else if (me.type == MidiEventType::PitchBend) {
+                            liveCtl[track].bend = static_cast<int>(me.data1) | (static_cast<int>(me.data2) << 7);
+                            t->midi->livePitchBend(liveCtl[track].bend);
+                        }
                     }
                 }
             }
@@ -1508,7 +1640,7 @@ int main(int argc, char** argv) {
             mouse.leftPressed = mouse.leftDown = mouse.leftDoubleClicked = false;
         }
         rtAudioCtx.clickFollowsSound.store(settings.clickFollowsSound, std::memory_order_relaxed);
-        monitorRing.setEnabled(settings.monitorInput && take.active);   // (the input is only read while a take is open)
+        monitorRing.setEnabled(settings.monitorInput && anyAudioTake());   // (the input is only read while a take is open)
         const aura::ui::MouseInputState rawMouse = mouse;
         const bool settingsWasOpen = settingsState.open;
         if (aura::ui::SettingsDropdown::update(settingsState, rawMouse, transportButtons.settings,
@@ -2103,7 +2235,7 @@ int main(int argc, char** argv) {
                 transport.stop();
                 if (counting) { finishRecording(); finishMidiRecording(); }
             } else if (aura::ui::pointInRect(transportButtons.record, mouse.x, mouse.y)) {
-                if (take.active || mtake.active) {
+                if (anyAudioTake() || !mtakes.empty()) {
                     rtAudioCtx.countInActive.store(false, std::memory_order_release);
                     transport.stop();
                     finishRecording();
@@ -3145,6 +3277,48 @@ int main(int argc, char** argv) {
                 timelineState.selClip = static_cast<int>(tr.clips().size()) - 1;
                 toastState.push("Added " + name);
             };
+            // A recorded take has loaded (`data`) or failed (nullptr). The takes of one Record press wait for each other,
+            // then go onto their tracks as one undo step.
+            const auto recordedFinished = [&](const PendingDrop& d, const AudioClipData* data) {
+                RecordGroup& grp = recordGroups[d.group];
+                if (data != nullptr) grp.ready.push_back(RecordedTake{d, data});
+                if (grp.waiting > 0) --grp.waiting;
+                if (grp.waiting > 0) return;
+                const std::vector<RecordedTake> ready = std::move(grp.ready);
+                recordGroups.erase(d.group);
+                std::vector<SetTracksClipsCommand::Entry> entries;
+                std::vector<const RecordedTake*> placed;
+                for (const RecordedTake& rt : ready) {
+                    const PendingDrop& rd = rt.drop;
+                    if (rd.generation != projectGeneration || rd.track >= mixer.trackCount() || mixer.trackAt(rd.track).isRemoved() ||
+                        mixer.trackAt(rd.track).isMidi() || mixer.trackAt(rd.track).track.get() != rd.trackPtr) {
+                        toastState.push(rd.name + " was loaded, but its track is gone.", aura::ui::ToastLevel::Warning);
+                        continue;
+                    }
+                    AudioTrack& tr = *mixer.trackAt(rd.track).track;
+                    std::vector<AudioClip> before = tr.clips();
+                    std::vector<AudioClip> after = before;
+                    after.push_back(AudioClip{
+                        .data = rt.data,
+                        .timelineStartFrame = rd.startFrame,
+                        .sourceOffsetFrame = rd.skipFrames,
+                        .lengthFrames = rt.data->frameCount() - rd.skipFrames});
+                    entries.push_back(SetTracksClipsCommand::Entry{&tr, std::move(before), std::move(after)});
+                    placed.push_back(&rt);
+                }
+                if (entries.empty()) return;
+                undoStack.execute(std::make_unique<SetTracksClipsCommand>(std::move(entries), "Record"));   // (all takes: one undo step)
+                const PendingDrop& last = placed.back()->drop;
+                timelineState.selTrack = static_cast<int>(last.track);
+                timelineState.selClip = static_cast<int>(mixer.trackAt(last.track).track->clips().size()) - 1;
+                for (const RecordedTake* rt : placed) {
+                    const PendingDrop& rd = rt->drop;
+                    toastState.push(rd.lostFrames > 0
+                                        ? "Recorded " + rd.name + ", but the input lost some sound (" + std::to_string(rd.lostFrames) + " frames)."
+                                        : "Recorded " + rd.name,
+                                    rd.lostFrames > 0 ? aura::ui::ToastLevel::Warning : aura::ui::ToastLevel::Info);
+                }
+            };
             // Files the worker thread has finished reading.
             for (AudioLoader::Result& r : audioLoader.takeFinished()) {
                 const auto it = std::find_if(pendingDrops.begin(), pendingDrops.end(),
@@ -3157,30 +3331,19 @@ int main(int argc, char** argv) {
                 if (r.data.has_value()) loaded = audioPool.adoptLoaded(r.path, std::move(*r.data), engine.sampleRate(), why);
                 if (loaded == nullptr) {
                     toastState.push(why.empty() ? "Could not load " + d.name : why, aura::ui::ToastLevel::Error);
+                    if (d.recorded) recordedFinished(d, nullptr);
                 } else if (d.generation != projectGeneration || d.track >= mixer.trackCount() ||
                            mixer.trackAt(d.track).isRemoved() || mixer.trackAt(d.track).isMidi() ||
                            mixer.trackAt(d.track).track.get() != d.trackPtr) {
                     toastState.push(d.name + " was loaded, but its track is gone.", aura::ui::ToastLevel::Warning);
+                    if (d.recorded) recordedFinished(d, nullptr);
                 } else if (d.recorded) {
                     const AudioClipData* data = loaded.get();
-                    AudioTrack& tr = *mixer.trackAt(d.track).track;
                     if (data->frameCount() <= d.skipFrames) {
                         toastState.push("Nothing was recorded.", aura::ui::ToastLevel::Warning);
+                        recordedFinished(d, nullptr);
                     } else {
-                        std::vector<AudioClip> before = tr.clips();
-                        std::vector<AudioClip> after = before;
-                        after.push_back(AudioClip{
-                            .data = data,
-                            .timelineStartFrame = d.startFrame,
-                            .sourceOffsetFrame = d.skipFrames,
-                            .lengthFrames = data->frameCount() - d.skipFrames});
-                        undoStack.execute(std::make_unique<SetTrackClipsCommand>(tr, std::move(before), std::move(after), "Record"));
-                        timelineState.selTrack = static_cast<int>(d.track);
-                        timelineState.selClip = static_cast<int>(tr.clips().size()) - 1;
-                        toastState.push(d.lostFrames > 0
-                                            ? "Recorded " + d.name + ", but the input lost some sound (" + std::to_string(d.lostFrames) + " frames)."
-                                            : "Recorded " + d.name,
-                                        d.lostFrames > 0 ? aura::ui::ToastLevel::Warning : aura::ui::ToastLevel::Info);
+                        recordedFinished(d, data);
                     }
                 } else {
                     addDroppedClip(d.track, d.beat, loaded, d.name);
@@ -3614,21 +3777,22 @@ int main(int argc, char** argv) {
         const float decayFactor = std::pow(0.02f, dtSec);
         mixer.decayMeters(decayFactor);   // tracks and return buses
 
-        // The input level while a take runs: the armed track's meter shows what the input hears.
-        if (take.active) {
+        // The input level while takes run: each armed track's meter shows what its input hears.
+        for (ActiveTake& t : takes) {
+            if (!t.active) { t.meterL = t.meterR = 0.0f; continue; }
             float l = 0.0f;
             float r = 0.0f;
-            recSession.takePeaks(l, r);
-            inMeterL = std::max(std::min(l, 1.0f), inMeterL * decayFactor);
-            inMeterR = std::max(std::min(r, 1.0f), inMeterR * decayFactor);
-        } else {
-            inMeterL = inMeterR = 0.0f;
+            recSessions[static_cast<std::size_t>(&t - takes.data())]->takePeaks(l, r);
+            t.meterL = std::max(std::min(l, 1.0f), t.meterL * decayFactor);
+            t.meterR = std::max(std::min(r, 1.0f), t.meterR * decayFactor);
         }
         aura::ui::UiSnapshot snap{};
         populateSnapshot(snap, engine, mixer);
-        if (take.active && take.track < snap.trackCount) {
-            snap.tracks[take.track].peakLeft = inMeterL;
-            snap.tracks[take.track].peakRight = inMeterR;
+        for (const ActiveTake& t : takes) {
+            if (t.active && t.track < snap.trackCount) {
+                snap.tracks[t.track].peakLeft = t.meterL;
+                snap.tracks[t.track].peakRight = t.meterR;
+            }
         }
         bridge.publish(snap);
 
@@ -3656,7 +3820,7 @@ int main(int argc, char** argv) {
 
         aura::ui::TransportExtras transportExtras{undoStack.canUndo(), undoStack.canRedo(),
                                                   renderJob ? renderJob->fraction() : -1.0f,
-                                                  timelineState.autoRecord, take.active || mtake.active, pianoKeysOn};
+                                                  timelineState.autoRecord, anyAudioTake() || !mtakes.empty(), pianoKeysOn};
         {   // the lowest key's note name, for the piano button
             static constexpr const char* kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
             const std::string label = std::string(kNames[pianoBase % 12]) + std::to_string(pianoBase / 12 - 1);

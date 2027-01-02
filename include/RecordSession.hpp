@@ -39,13 +39,23 @@ public:
         return static_cast<std::uint64_t>(expected < lo ? lo : (expected > hi ? hi : expected));
     }
 
+    // Another file fed by the same device: a second armed track on the same input (each takes its own channels).
+    struct Follower {
+        RecordSession* session{nullptr};
+        std::string wavPath;
+        RecordInput input{RecordInput::Stereo};
+    };
+
     RecordSession() = default;
     ~RecordSession() { stop(); }
     RecordSession(const RecordSession&) = delete;
     RecordSession& operator=(const RecordSession&) = delete;
 
     // Opens the device and the file and starts reading. On failure returns false with a sentence in `error`.
-    [[nodiscard]] bool start(const std::string& wavPath, const RecordConfig& config, std::string& error);
+    // `followers` also get everything the device gives (their own files, their own channel choice); stopping this
+    // session stops them too, and their own numbers (frames, peaks, lost frames) work as if each had its own device.
+    [[nodiscard]] bool start(const std::string& wavPath, const RecordConfig& config, std::string& error,
+                             std::span<const Follower> followers = {});
 
     // Ends the take: waits for the thread, writes the rest of the ring to the file and fixes the WAV header.
     void stop() noexcept;
@@ -78,6 +88,9 @@ public:
 
     // The part the thread repeats, public so a test can drive it without a sound card: opens the file only.
     [[nodiscard]] bool beginFileOnly(const std::string& wavPath, unsigned int sampleRate, RecordInput input);
+    // Same, and the followers' files too (a test drives feed() itself).
+    [[nodiscard]] bool beginFiles(const std::string& wavPath, unsigned int sampleRate, RecordInput input,
+                                  std::span<const Follower> followers, std::string& error);
     // `in` holds `frames` frames of `deviceChannels` interleaved channels.
     void feed(std::span<const float> in, std::size_t frames, unsigned int deviceChannels) noexcept;
 
@@ -88,6 +101,7 @@ private:
     std::unique_ptr<AudioCapture> capture_;
     WavRecorder wav_;
     std::jthread thread_;
+    std::vector<RecordSession*> followers_;   // set before the thread starts, cleared after it ended
     RecordInput input_{RecordInput::Stereo};
     unsigned int sampleRate_{48000};
 
