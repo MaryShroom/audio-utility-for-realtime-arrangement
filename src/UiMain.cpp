@@ -334,7 +334,8 @@ int main(int argc, char** argv) {
     bool deviceMenuRequest = false;      // the device button was clicked: open the list next frame, at the mouse
     float deviceMenuX = 0.0f, deviceMenuY = 0.0f;
     std::size_t deviceMenuTrack = 0;
-    std::vector<std::string> deviceMenuNames;    // what is saved in TrackInput::audioDevice
+    bool deviceMenuMidi = false;                 // the list is a MIDI track's sources (else an audio track's inputs)
+    std::vector<std::string> deviceMenuNames;    // what is saved in TrackInput::audioDevice (MIDI: ::midiSource)
     std::vector<std::string> deviceMenuLabels;   // what the list shows
     std::vector<aura::ui::PopupMenuItem> deviceMenuItems;
     int rollAction = 0;                  // one of the above, 0 = none
@@ -1566,18 +1567,24 @@ int main(int argc, char** argv) {
                 openMainMenu(rollState.menuX, rollState.menuY);
             }
         }
-        // The device button of an audio track was clicked: the list of inputs (and of the programs playing sound) opens at the mouse.
+        // The input button of a track was clicked: the list opens at the mouse (an audio track: the inputs and the programs
+        // playing sound; a MIDI track: all inputs, the computer keyboard and the controllers).
         if (deviceMenuRequest) {
             deviceMenuRequest = false;
-            if (!settingsState.open && deviceMenuTrack < mixer.trackCount() && !mixer.trackAt(deviceMenuTrack).isRemoved() &&
-                !mixer.trackAt(deviceMenuTrack).isMidi()) {
-                const std::string current = mixer.trackAt(deviceMenuTrack).input.audioDevice;
-                audioInputs = listAudioInputs();
-                audioPrograms = listAudioPrograms();
-                deviceMenuNames = audioDeviceChoices(current);
+            if (!settingsState.open && deviceMenuTrack < mixer.trackCount() && !mixer.trackAt(deviceMenuTrack).isRemoved()) {
+                const MixerTrack& mt = mixer.trackAt(deviceMenuTrack);
+                deviceMenuMidi = mt.isMidi();
+                const std::string current = deviceMenuMidi ? mt.input.midiSource : mt.input.audioDevice;
+                if (deviceMenuMidi) {
+                    deviceMenuNames = midiSourceChoices(current);
+                } else {
+                    audioInputs = listAudioInputs();
+                    audioPrograms = listAudioPrograms();
+                    deviceMenuNames = audioDeviceChoices(current);
+                }
                 deviceMenuLabels.clear();
                 deviceMenuLabels.reserve(deviceMenuNames.size());
-                for (const std::string& n : deviceMenuNames) deviceMenuLabels.push_back(audioDeviceText(n));
+                for (const std::string& n : deviceMenuNames) deviceMenuLabels.push_back(deviceMenuMidi ? midiSourceText(n) : audioDeviceText(n));
                 deviceMenuItems.clear();
                 bool firstProgram = true;
                 for (std::size_t i = 0; i < deviceMenuNames.size(); ++i) {
@@ -1585,7 +1592,9 @@ int main(int argc, char** argv) {
                     item.label = deviceMenuLabels[i].c_str();
                     item.checked = deviceMenuNames[i] == current;
                     item.id = kDeviceBase + static_cast<int>(i);
-                    if (isProgramDevice(deviceMenuNames[i]) && firstProgram) {   // a line between the devices and the programs
+                    if (deviceMenuMidi) {
+                        item.separatorAbove = i == 2;   // a line between the two built-in sources and the controllers
+                    } else if (isProgramDevice(deviceMenuNames[i]) && firstProgram) {   // a line between the devices and the programs
                         item.separatorAbove = true;
                         firstProgram = false;
                     }
@@ -1804,10 +1813,12 @@ int main(int argc, char** argv) {
             if (pick >= 0 && static_cast<std::size_t>(pick) < deviceMenuNames.size() && deviceMenuTrack < mixer.trackCount()) {
                 MixerTrack& t = mixer.trackAt(deviceMenuTrack);
                 const std::string& name = deviceMenuNames[static_cast<std::size_t>(pick)];
-                if (!t.isRemoved() && !t.isMidi() && name != t.input.audioDevice) {
+                if (!t.isRemoved() && t.isMidi() == deviceMenuMidi) {
                     TrackInput after = t.input;
-                    after.audioDevice = name;
-                    undoStack.execute(std::make_unique<SetTrackInputCommand>(t, t.input, after, "Record Device"));
+                    (deviceMenuMidi ? after.midiSource : after.audioDevice) = name;
+                    if (after != t.input) {
+                        undoStack.execute(std::make_unique<SetTrackInputCommand>(t, t.input, after, deviceMenuMidi ? "MIDI Input" : "Record Device"));
+                    }
                 }
             }
             trackChoice = -1;   // none of the track menu's business
@@ -2498,12 +2509,11 @@ int main(int argc, char** argv) {
                         after.recordOffsetMs = is.offsetAuto ? -1 : std::clamp((t.input.recordOffsetMs >= 0 ? t.input.recordOffsetMs : defaultOffsetMs()) + is.offsetDelta, 0, 500);
                         what = "Record Offset";
                     }
-                    if (t.isMidi() && is.midiSourceReady) {   // the next source
-                        const std::vector<std::string> list = midiSourceChoices(t.input.midiSource);
-                        const auto it = std::find(list.begin(), list.end(), t.input.midiSource);
-                        const std::size_t next = (static_cast<std::size_t>(it - list.begin()) + 1) % list.size();
-                        after.midiSource = list[next];
-                        what = "MIDI Input";
+                    if (t.isMidi() && is.midiSourceReady) {   // the list of sources opens at the mouse (next frame)
+                        deviceMenuRequest = true;
+                        deviceMenuTrack = static_cast<std::size_t>(iv.track);
+                        deviceMenuX = mouse.x;
+                        deviceMenuY = mouse.y;
                     }
                     if (t.isMidi() && is.midiChannelReady) {
                         after.midiChannel = std::clamp(t.input.midiChannel + is.midiChannelDelta, 0, 16);
