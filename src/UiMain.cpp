@@ -1,3 +1,4 @@
+// UI entry point: the audio callback and its helpers, then main() with the project state and the frame loop.
 #include "AudioEngine.hpp"
 #include "AudioLoader.hpp"
 #include "RecordSession.hpp"
@@ -763,6 +764,7 @@ int main(int argc, char** argv) {
         }
         std::size_t skipped = 0;
         const ProjectSession session = captureNow(&skipped);
+        projectDirty = projectToJson(session) != savedJson;   // for a close during the render
         // Next to the project file (or in the browser's folder), never over an existing file.
         const fs::path base = !projectPath.empty() ? fs::path(projectPath).parent_path()
                             : (browserState.root.empty() ? fs::path(".") : fs::path(browserState.root));
@@ -1397,11 +1399,14 @@ int main(int argc, char** argv) {
         }
     };
 
+    // One UI frame, in order: devices and audio health, recording, live MIDI, layout and menus, panels (their edits
+    // go through undoStack), project save / open, then snapshot and render.
     while (window.isValid()) {
         if (!window.pollEvents(pollTimeoutMs)) {
             // Closing the window with unsaved changes: the first request only warns; closing again
             // within a few seconds quits. (A render in progress is cancelled on the way out.)
-            if (renderJob == nullptr && quitConfirmSec <= 0.0f && projectToJson(captureNow()) != savedJson) {
+            const bool unsaved = renderJob ? projectDirty : projectToJson(captureNow()) != savedJson;
+            if (quitConfirmSec <= 0.0f && unsaved) {
                 quitConfirmSec = 6.0f;
                 window.cancelClose();
                 toastState.push("Unsaved changes. Close the window again to quit without saving, or press Ctrl+S first.",
@@ -2208,6 +2213,7 @@ int main(int argc, char** argv) {
             // Removing only flags the track. Its memory is freed when the audio thread is stopped,
             // so: flag it, stop the engine (that frees it and closes the gap), start it again.
             const std::size_t idx = static_cast<std::size_t>(timelineState.selTrack);
+            pianoReleaseAll();
             mixer.removeTrack(idx);
             engine.stop();
             engine.start();
@@ -3558,6 +3564,7 @@ int main(int argc, char** argv) {
                 toastState.push("Unsaved changes. Open " + name + " again (double-click it, or Ctrl+O) to discard them, or press Ctrl+S first.", aura::ui::ToastLevel::Warning);
             } else {
                 pendingOpen.clear();
+                pianoReleaseAll();
                 const OpenProjectResult opened = openProject(
                     path, mixer, patternStore, transport, audioPool, engine.sampleRate(),
                     [&engine]() { engine.stop(); }, [&engine]() { engine.start(); });

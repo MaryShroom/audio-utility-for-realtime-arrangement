@@ -1,3 +1,4 @@
+// Headless entry point: one audio track playing test_a.wav through the mixer. No UI.
 #include "AudioEngine.hpp"
 #include "Mixer.hpp"
 #include "Transport.hpp"
