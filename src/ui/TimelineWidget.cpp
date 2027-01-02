@@ -751,22 +751,18 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
         fillHairlineH(paint, row.x, y, row.w, view, k == 4 || k == 0 ? theme::kSoft : theme::kGrid);
     }
     // Beat lines over the whole height of the row, the same as in the clip lanes (bar lines stronger, only bars when zoomed
-    // far out), so a point can be placed on a beat by eye.
-    const int perBar = std::max(1, beatsPerBar);
-    const auto beatLineColour = [&](int beat, bool& draw) -> ColorRgb {
-        draw = !(beatPx < 8.0f && beat % perBar != 0);
-        return beat % perBar == 0 ? theme::kSoft : theme::kGrid;
-    };
-    const auto drawBeatLines = [&] {
+    // far out), so a point can be placed on a beat by eye. They are drawn first: the item bands and the fill under the
+    // curve are half see-through, the bar at the top of an item and the curve cover them.
+    {
+        const int perBar = std::max(1, beatsPerBar);
         const int first = std::max(0, static_cast<int>(std::floor((view.x - originX) / beatPx)));
         const int last = std::min(TimelineWidget::kBeats, static_cast<int>(std::ceil((view.x + view.w - originX) / beatPx)));
         for (int beat = first; beat <= last; ++beat) {
-            bool draw = true;
-            const ColorRgb c = beatLineColour(beat, draw);
-            if (draw) fillHairlineV(paint, originX + static_cast<float>(beat) * beatPx, row.y, row.h, view, c);
+            if (beatPx < 8.0f && beat % perBar != 0) continue;
+            fillHairlineV(paint, originX + static_cast<float>(beat) * beatPx, row.y, row.h, view,
+                          beat % perBar == 0 ? theme::kSoft : theme::kGrid);
         }
-    };
-    drawBeatLines();
+    }
     if (info.valid && info.maxValue > info.minValue && plot.h > 4.0f) {
         const float range = info.maxValue - info.minValue;
         // Items: a tinted band behind the curve where one plays, and a strip along the top of the row with a tick
@@ -776,7 +772,7 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
             const float ix0 = std::floor(originX + static_cast<float>(item.start) * beatPx);
             const float ix1 = std::floor(originX + static_cast<float>(lane.itemEnd(k)) * beatPx);
             if (ix1 < view.x || ix0 > view.x + view.w) continue;
-            paint.fill(RectPx{ix0, plot.y, ix1 - ix0, plot.h}, view, mixColour(theme::kPaper, tint, 0.18f));
+            paint.fillAlpha(RectPx{ix0, plot.y, ix1 - ix0, plot.h}, view, tint, 0.18f);
             const RectPx strip{ix0, row.y + 1.0f, std::max(2.0f, ix1 - ix0), kAutoStripH - 1.0f};
             paint.fill(strip, view, mixColour(theme::kPaper, tint, 0.85f));
             paint.outline(strip, view, theme::kInk);
@@ -786,27 +782,18 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
                 }
             }
         }
-        if (!lane.items().empty()) drawBeatLines();   // (the item bands above cover the first ones)
         const auto yOf = [&](float v) {
             const float f = std::clamp((v - info.minValue) / range, 0.0f, 1.0f);
             return std::floor(plot.y + plot.h * (1.0f - f));
         };
-        const ColorRgb fillCol = mixColour(theme::kPaper, tint, 0.45f);
+        constexpr float kFillAlpha = 0.5f;   // the fill under the curve: half see-through, the beat lines show in it
         const float x0 = std::max(view.x, row.x);
         const float x1 = std::min(view.x + view.w, row.x + row.w);
         float prevY = yOf(lane.valueAtBeat(static_cast<double>((std::floor(x0) - originX) / beatPx)));
         for (float px = std::floor(x0); px < x1; px += 1.0f) {
             const double beat = static_cast<double>((px - originX) / beatPx);
             const float y = yOf(lane.valueAtBeat(beat));
-            // (a beat line keeps showing through the fill under the curve)
-            const int nearBeat = static_cast<int>(std::lround((px - originX) / beatPx));
-            bool drawLine = false;
-            ColorRgb under = fillCol;
-            if (nearBeat >= 0 && std::floor(originX + static_cast<float>(nearBeat) * beatPx) == px) {
-                const ColorRgb lc = beatLineColour(nearBeat, drawLine);
-                if (drawLine) under = mixColour(fillCol, lc, 0.6f);
-            }
-            paint.fill(RectPx{px, y, 1.0f, plot.y + plot.h - y}, view, under);                   // under the curve
+            paint.fillAlpha(RectPx{px, y, 1.0f, plot.y + plot.h - y}, view, tint, kFillAlpha);   // under the curve
             const float top = std::min(y, prevY);
             paint.fill(RectPx{px, top, 1.0f, std::fabs(y - prevY) + 2.0f}, view, theme::kInk);   // the line, 2 px thick
             prevY = y;
@@ -912,6 +899,12 @@ void drawRecordDot(const Painter& paint, const IconAtlas& icons, RectPx r, const
 // Track header button geometry, shared by render() and update() so clicks match the drawing.
 // which: 0 = record-arm, 1 = mute, 2 = solo, 3 = automation lanes
 constexpr float kHeadPadLeftC = 10.0f;
+
+// The colour of a clip's body (drawn half see-through): the track's colour, or paper for a track without one.
+ColorRgb clipBodyColour(const Mixer& mixer, std::size_t track) noexcept {
+    const std::uint8_t col = mixer.trackAt(track).colour;
+    return (col > 0 && col < kTrackColourCount) ? kTrackColours[col] : theme::kPaper;
+}
 
 // Fill for a clip's title bar: the track's colour, or grey for a track without one.
 ColorRgb trackHeaderColour(const Mixer& mixer, std::size_t track) noexcept {
@@ -2579,15 +2572,21 @@ void TimelineWidget::render(
                         const float x = originX + static_cast<float>(beat) * beatPx;
                         fillHairlineV(paint, x, lineTop, contentH, pane, (beat % beatsPerBar == 0) ? theme::kSoft : theme::kGrid);
                     }
+                    // The tints are half see-through (so the beat lines show in them); the colour is pushed twice as far from
+                    // the paper, which gives the same look as the solid tint had on the empty lane.
+                    const auto seeThrough = [](ColorRgb t) {
+                        const auto f = [](float tv, float pv) { return std::clamp(pv + (tv - pv) * 2.0f, 0.0f, 1.0f); };
+                        return ColorRgb{f(t.r, theme::kPaper.r), f(t.g, theme::kPaper.g), f(t.b, theme::kPaper.b)};
+                    };
                     if (state.hasSel) {
-                        paint.fill(RectPx{beatToX(state.selStartBeat), pane.y, static_cast<float>((state.selEndBeat - state.selStartBeat) * static_cast<double>(beatPx)), pane.h},
-                                   pane, theme::kSelTint);
+                        paint.fillAlpha(RectPx{beatToX(state.selStartBeat), pane.y, static_cast<float>((state.selEndBeat - state.selStartBeat) * static_cast<double>(beatPx)), pane.h},
+                                        pane, seeThrough(theme::kSelTint), 0.5f);
                     }
                     if (state.hasLoop) {
                         // Whole pixels, 1 px edges: the same rule as the grid lines.
                         const float lx1 = std::floor(beatToX(state.loopStartBeat));
                         const float lx2 = std::floor(beatToX(state.loopEndBeat));
-                        if (state.loopOn) paint.fill(RectPx{lx1, pane.y, lx2 - lx1 + 1.0f, pane.h}, pane, theme::kLoopTint);
+                        if (state.loopOn) paint.fillAlpha(RectPx{lx1, pane.y, lx2 - lx1 + 1.0f, pane.h}, pane, seeThrough(theme::kLoopTint), 0.5f);
                         const ColorRgb edge = state.loopOn ? theme::kInk : theme::kSoft;
                         fillHairlineV(paint, lx1, pane.y, pane.h, pane, edge);
                         fillHairlineV(paint, lx2, pane.y, pane.h, pane, edge);
@@ -2620,7 +2619,7 @@ void TimelineWidget::render(
                             const RectPx header{box.x, box.y, box.w, clipHeaderH};
                             paint.fill(header, view, selected ? theme::kInk : trackHeaderColour(*mixer, i));
                             // The body is half paper: the beat lines, the selected range and the loop show through, dimmed.
-                            paint.fillAlpha(RectPx{box.x, header.y + header.h, box.w, box.y + box.h - header.y - header.h}, view, theme::kPaper, kClipBodyAlpha);
+                            paint.fillAlpha(RectPx{box.x, header.y + header.h, box.w, box.y + box.h - header.y - header.h}, view, clipBodyColour(*mixer, i), kClipBodyAlpha);
                             paint.outline(box, view, theme::kInk);
                             if (selected && box.w > 4.0f && box.h > 4.0f) {
                                 paint.outline(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, view, theme::kInk);
@@ -2675,7 +2674,7 @@ void TimelineWidget::render(
                         const RectPx header{box.x, box.y, box.w, clipHeaderH};
                         paint.fill(header, view, selected ? theme::kInk : trackHeaderColour(*mixer, i));
                         // The body is half paper: the beat lines, the selected range and the loop show through, dimmed.
-                        paint.fillAlpha(RectPx{box.x, header.y + header.h, box.w, box.y + box.h - header.y - header.h}, view, theme::kPaper, kClipBodyAlpha);
+                        paint.fillAlpha(RectPx{box.x, header.y + header.h, box.w, box.y + box.h - header.y - header.h}, view, clipBodyColour(*mixer, i), kClipBodyAlpha);
                         paint.outline(box, view, theme::kInk);
                         if (selected && box.w > 4.0f && box.h > 4.0f) {
                             paint.outline(RectPx{box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f}, view, theme::kInk);
@@ -2740,6 +2739,7 @@ void TimelineWidget::render(
                     if (aTop + ah < view.y || aTop > view.y + view.h) continue;   // off screen
                     const auto& lanes = rigAt(*mixer, i).entries();
                     paint.fill(RectPx{originX, aTop, g.totalW, ah}, view, theme::kPaper);
+                    fillHairlineH(paint, originX, aTop, g.totalW, view, theme::kSoft);   // between the track's lane and its automation
                     fillHairlineH(paint, originX, aTop + ah - 1.0f, g.totalW, view, theme::kSoft);   // under the "+ lane" row
                     const std::uint8_t col = isBusOwner(*mixer, i) ? 0 : mixer->trackAt(i).colour;
                     const ColorRgb tint = (col > 0 && col < kTrackColourCount) ? kTrackColours[col] : theme::kShade;
@@ -3090,6 +3090,7 @@ void TimelineWidget::render(
                 if (aTop + ah < hv.y || aTop > hv.y + hv.h) continue;
                 const auto& lanes = rigAt(*mixer, i).entries();
                 paint.fill(RectPx{hv.x + 1.0f, aTop, kHeadW - 1.0f, ah}, hv, theme::kPaper);
+                fillHairlineH(paint, hv.x, aTop, kHeadW, hv, theme::kSoft);   // between the track's header and its automation
                 const float textX = hv.x + kHeadPadLeftC;
                 const float textW = kHeadW - kHeadPadLeftC - 8.0f - 36.0f;   // (room for the "R" and the "x")
                 drawHeaderButton(paint, smallWords, autoAddRect(hv.x, aTop + static_cast<float>(lanes.size()) * kAutoRowH), hv, "+ lane", false);
