@@ -30,7 +30,7 @@ Headers are in `include/`, sources in `src/`; a bare name means its `.hpp` and `
 | Audio clips | WAV data, loading, audio track clip lists | `AudioTrack`, `AudioClip`, `AudioClipData`, `AudioLoader`, `DrWavImpl.cpp` |
 | MIDI and synth | Patterns, scheduling, controller input, synth | `MidiTrack`, `MidiClip`, `MidiInput`, `MidiPorts`, `PolySynth`, `SynthSettings`, `TrackInput`, `HeldNotes` |
 | Time and automation | Transport, metronome, lanes, knob recording | `Transport`, `Metronome`, `Automation*` |
-| Recording | Capture, WAV writer thread, input monitoring | `RecordSession`, `AudioCapture`, `AudioRecorder`, `MonitorRing` |
+| Recording | Capture, WAV writer thread, input monitoring | `RecordSession`, `AudioCapture`, `ProgramCapture`, `AudioRecorder`, `MonitorRing` |
 | Project and render | `.aura` JSON, load/save glue, offline bounce | `ProjectSerializer`, `ProjectIO`, `Json`, `OfflineRenderer` |
 | Undo | Command stack, clip and track edits | `UndoStack`, `ClipCommands.hpp`, `TrackCommands.hpp` |
 | UI shell | Main loop (owns every widget's `*State` struct, feeds input once per frame, applies what the widgets ask for), windows, settings, engine snapshot | `UiMain.cpp`, `UiWindow`, `OsWindow`, `DetachedMixer`, `OsPopupMenu`, `AppSettings`, `UiSnapshot` |

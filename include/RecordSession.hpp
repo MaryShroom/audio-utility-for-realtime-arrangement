@@ -3,7 +3,9 @@
 #include "AudioCapture.hpp"
 #include "AudioRecorder.hpp"
 #include "MonitorRing.hpp"
+#include "ProgramCapture.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +20,9 @@
 enum class RecordInput { Stereo = 0, Left = 1, Right = 2 };
 
 struct RecordConfig {
-    std::string device{"default"};   // ALSA capture device (`capture_device=` in settings.conf)
+    std::string device{"default"};   // ALSA capture device (`capture_device=` in settings.conf), or "app:<program>" (see ProgramCapture)
+    int programStream{-1};           // a program: the stream number to record, -1 = look the program up by name now
+    std::string programCommand{"parec"};   // (a test puts a stand-in here)
     unsigned int sampleRate{48000};  // the project's rate: a device that gives another rate is refused
     RecordInput input{RecordInput::Stereo};
 };
@@ -39,6 +43,15 @@ public:
         return static_cast<std::uint64_t>(expected < lo ? lo : (expected > hi ? hi : expected));
     }
 
+    // A program's sound arrives in bursts and not at all while it is silent or paused. Frames of silence to put in front
+    // of a block of `got` frames that has just arrived, so the take keeps the timeline's time: the block should start
+    // where the clock (`seconds` at `rate`) says, `fed` frames were passed on so far. 0 when the gap is under 150 ms.
+    [[nodiscard]] static std::uint64_t silenceBeforeData(double seconds, double rate, std::uint64_t fed, std::size_t got) noexcept {
+        const double gap = seconds * rate - static_cast<double>(got) - static_cast<double>(fed);
+        if (gap < 0.15 * rate) return 0;
+        return static_cast<std::uint64_t>(std::min(gap, rate * 3600.0));
+    }
+
     // Another file fed by the same device: a second armed track on the same input (each takes its own channels).
     struct Follower {
         RecordSession* session{nullptr};
@@ -56,6 +69,10 @@ public:
     // session stops them too, and their own numbers (frames, peaks, lost frames) work as if each had its own device.
     [[nodiscard]] bool start(const std::string& wavPath, const RecordConfig& config, std::string& error,
                              std::span<const Follower> followers = {});
+
+    // A program as the input (see ProgramCapture): the same, with parec in place of an ALSA device.
+    [[nodiscard]] bool startProgram(const std::string& wavPath, const RecordConfig& config, std::string& error,
+                                    std::span<const Follower> followers);
 
     // Ends the take: waits for the thread, writes the rest of the ring to the file and fixes the WAV header.
     void stop() noexcept;
@@ -99,6 +116,7 @@ private:
 
     MonitorRing* monitor_{nullptr};
     std::unique_ptr<AudioCapture> capture_;
+    std::unique_ptr<ProgramCapture> program_;   // instead of capture_ when the device is a program
     WavRecorder wav_;
     std::jthread thread_;
     std::vector<RecordSession*> followers_;   // set before the thread starts, cleared after it ended

@@ -2,6 +2,7 @@
 #include "AudioLoader.hpp"
 #include "RecordSession.hpp"
 #include "HeldNotes.hpp"
+#include "ProgramCapture.hpp"
 #include "Mixer.hpp"
 #include "Transport.hpp"
 #include "AudioClip.hpp"
@@ -512,6 +513,16 @@ int main(int argc, char** argv) {
     bool trackMenuRoll = false;
     constexpr int kRollPaste = 400, kRollSelectAll = 401, kRollDeselect = 402,
                   kRollCopy = 403, kRollCut = 404, kRollDelete = 405;
+    // The input device list of an audio track (the inspector's device button): the same menu, with its own items.
+    // Choosing one is one undo step. The labels live here because the menu items only point at them.
+    bool trackMenuDevice = false;
+    constexpr int kDeviceBase = 1000;    // the list returns kDeviceBase + the entry's number
+    bool deviceMenuRequest = false;      // the device button was clicked: open the list next frame, at the mouse
+    float deviceMenuX = 0.0f, deviceMenuY = 0.0f;
+    std::size_t deviceMenuTrack = 0;
+    std::vector<std::string> deviceMenuNames;    // what is saved in TrackInput::audioDevice
+    std::vector<std::string> deviceMenuLabels;   // what the list shows
+    std::vector<aura::ui::PopupMenuItem> deviceMenuItems;
     int rollAction = 0;                  // one of the above, 0 = none
     float rollMenuAtX = 0.0f, rollMenuAtY = 0.0f;   // where the menu was opened, in the roll's own pixels
     bool rollMenuOsReq = false;          // the roll window asked for a menu ...
@@ -1106,16 +1117,23 @@ int main(int argc, char** argv) {
         const bool on = std::find(settings.midiControllers.begin(), settings.midiControllers.end(), src) != settings.midiControllers.end();
         return on ? src : src + " (off in Settings)";
     };
-    // The input devices an audio track can pick, in the order the device button steps through them: the app's own
-    // choice (settings.conf), then the devices found. A device saved in the project that is not here now stays last.
+    // The inputs an audio track can pick, in the order of the device list: the app's own choice (settings.conf), then the
+    // devices found, then the programs that play sound now ("app:Firefox"). An input saved in the project that is not here
+    // now stays last. The lists are asked again each time the device list opens.
     std::vector<AudioInputDevice> audioInputs = listAudioInputs();
+    std::vector<AudioProgram> audioPrograms;
     const auto audioDeviceChoices = [&](const std::string& current) {
         std::vector<std::string> list{std::string()};
         for (const AudioInputDevice& d : audioInputs) list.push_back(d.name);
+        for (const AudioProgram& p : audioPrograms) {
+            const std::string name = std::string(kProgramPrefix) + p.name;
+            if (std::find(list.begin(), list.end(), name) == list.end()) list.push_back(name);
+        }
         if (std::find(list.begin(), list.end(), current) == list.end()) list.push_back(current);
         return list;
     };
     const auto audioDeviceText = [&](const std::string& dev) -> std::string {
+        if (isProgramDevice(dev)) return "Program: " + programNameOf(dev);
         if (dev.empty()) return settings.captureDevice == "default" ? std::string("Default input") : "Default input (" + settings.captureDevice + ")";
         for (const AudioInputDevice& d : audioInputs) if (d.name == dev) return d.name == "default" ? d.label : d.label + " [" + d.name + "]";
         return dev + " (not found)";
@@ -1752,6 +1770,7 @@ int main(int argc, char** argv) {
             if (!settingsState.open) {
                 trackMenuRegion = false;
                 trackMenuRoll = false;
+                trackMenuDevice = false;
                 trackMenuConfirm = false;
                 trackMenuFromMixer = false;
                 openMainMenu(timelineState.menuX, timelineState.menuY);
@@ -1764,6 +1783,7 @@ int main(int argc, char** argv) {
                 timelineState.selTrack = mixerState.menuTrack;
                 trackMenuRegion = false;
                 trackMenuRoll = false;
+                trackMenuDevice = false;
                 trackMenuConfirm = false;
                 trackMenuFromMixer = true;
                 openMainMenu(mixerState.menuX, mixerState.menuY);
@@ -1779,6 +1799,7 @@ int main(int argc, char** argv) {
                 timelineState.selTrack = osTrack;
                 trackMenuRegion = false;
                 trackMenuRoll = false;
+                trackMenuDevice = false;
                 trackMenuConfirm = false;
                 trackMenuInOs = true;
                 trackMenuFromMixer = true;
@@ -1795,6 +1816,7 @@ int main(int argc, char** argv) {
             if (!settingsState.open && rollMenuPattern != nullptr && osPopup.open(rollMenuSX, rollMenuSY)) {
                 trackMenuRegion = false;
                 trackMenuRoll = true;
+                trackMenuDevice = false;
                 trackMenuConfirm = false;
                 trackMenuInOs = true;
                 trackMenuFromMixer = false;
@@ -1809,9 +1831,43 @@ int main(int argc, char** argv) {
                 rollMenuAtY = rollState.menuY;
                 trackMenuRegion = false;
                 trackMenuRoll = true;
+                trackMenuDevice = false;
                 trackMenuConfirm = false;
                 trackMenuFromMixer = false;
                 openMainMenu(rollState.menuX, rollState.menuY);
+            }
+        }
+        // The device button of an audio track was clicked: the list of inputs (and of the programs playing sound) opens at the mouse.
+        if (deviceMenuRequest) {
+            deviceMenuRequest = false;
+            if (!settingsState.open && deviceMenuTrack < mixer.trackCount() && !mixer.trackAt(deviceMenuTrack).isRemoved() &&
+                !mixer.trackAt(deviceMenuTrack).isMidi()) {
+                const std::string current = mixer.trackAt(deviceMenuTrack).input.audioDevice;
+                audioInputs = listAudioInputs();
+                audioPrograms = listAudioPrograms();
+                deviceMenuNames = audioDeviceChoices(current);
+                deviceMenuLabels.clear();
+                deviceMenuLabels.reserve(deviceMenuNames.size());
+                for (const std::string& n : deviceMenuNames) deviceMenuLabels.push_back(audioDeviceText(n));
+                deviceMenuItems.clear();
+                bool firstProgram = true;
+                for (std::size_t i = 0; i < deviceMenuNames.size(); ++i) {
+                    aura::ui::PopupMenuItem item;
+                    item.label = deviceMenuLabels[i].c_str();
+                    item.checked = deviceMenuNames[i] == current;
+                    item.id = kDeviceBase + static_cast<int>(i);
+                    if (isProgramDevice(deviceMenuNames[i]) && firstProgram) {   // a line between the devices and the programs
+                        item.separatorAbove = true;
+                        firstProgram = false;
+                    }
+                    deviceMenuItems.push_back(item);
+                }
+                trackMenuRegion = false;
+                trackMenuRoll = false;
+                trackMenuConfirm = false;
+                trackMenuFromMixer = false;
+                trackMenuDevice = true;
+                openMainMenu(deviceMenuX, deviceMenuY);
             }
         }
         // A right-click on the ruler or empty lane space opens the region menu.
@@ -1819,6 +1875,7 @@ int main(int argc, char** argv) {
             if (!settingsState.open) {
                 trackMenuRegion = true;
                 trackMenuRoll = false;
+                trackMenuDevice = false;
                 trackMenuConfirm = false;
                 trackMenuFromMixer = false;
                 openMainMenu(timelineState.menuX, timelineState.menuY);
@@ -1876,7 +1933,9 @@ int main(int argc, char** argv) {
             menuItems[2] = {"Cancel", true, false, false, {}, false, kRemoveCancel};
             menuCount = 3;
         };
-        if (trackMenuRoll) {
+        if (trackMenuDevice) {
+            menuCount = 0;   // (this menu's items are deviceMenuItems)
+        } else if (trackMenuRoll) {
             bool anySel = false;
             if (rollMenuPattern != nullptr) {
                 for (const MidiNote& n : rollMenuPattern->notes()) anySel = anySel || n.selected;
@@ -1912,7 +1971,9 @@ int main(int argc, char** argv) {
             menuItems[kExpandAll] = {"Expand all tracks", anyTrackFolded};
             menuCount = 8;
         }
-        std::span<const aura::ui::PopupMenuItem> trackMenuItems(menuItems.data(), menuCount);
+        std::span<const aura::ui::PopupMenuItem> trackMenuItems = trackMenuDevice
+            ? std::span<const aura::ui::PopupMenuItem>(deviceMenuItems)
+            : std::span<const aura::ui::PopupMenuItem>(menuItems.data(), menuCount);
         const bool trackMenuWasOpen = trackMenuState.open;
         const bool trackMenuWasAtCursor = trackMenuState.atCursor;
         // "+ Track" with the setting on: the menu hangs under the button as a window of its own. (Without it,
@@ -1922,6 +1983,7 @@ int main(int argc, char** argv) {
             if (addBtn.w > 0.0f && aura::ui::pointInRect(addBtn, mouse.x, mouse.y)) {
                 trackMenuRegion = false;
                 trackMenuRoll = false;
+                trackMenuDevice = false;
                 trackMenuConfirm = false;
                 trackMenuFromMixer = false;
                 if (tryOpenOsMenu(addBtn.x, addBtn.y + addBtn.h)) menuJustOpened = true;
@@ -2008,6 +2070,19 @@ int main(int argc, char** argv) {
             }
         };
 
+        if (trackMenuDevice) {
+            const int pick = trackChoice - kDeviceBase;
+            if (pick >= 0 && static_cast<std::size_t>(pick) < deviceMenuNames.size() && deviceMenuTrack < mixer.trackCount()) {
+                MixerTrack& t = mixer.trackAt(deviceMenuTrack);
+                const std::string& name = deviceMenuNames[static_cast<std::size_t>(pick)];
+                if (!t.isRemoved() && !t.isMidi() && name != t.input.audioDevice) {
+                    TrackInput after = t.input;
+                    after.audioDevice = name;
+                    undoStack.execute(std::make_unique<SetTrackInputCommand>(t, t.input, after, "Record Device"));
+                }
+            }
+            trackChoice = -1;   // none of the track menu's business
+        }
         if (trackMenuRoll) {
             if (trackChoice >= kRollPaste && trackChoice <= kRollDelete) rollAction = trackChoice;
             trackChoice = -1;   // none of the track menu's business
@@ -2100,6 +2175,7 @@ int main(int argc, char** argv) {
                     const aura::ui::RectPx rb = aura::ui::TimelineWidget::removeButtonRect(layout.timeline);
                     trackMenuRegion = false;
                     trackMenuRoll = false;
+                    trackMenuDevice = false;
                     trackMenuFromMixer = false;
                     openMainMenu(rb.x, rb.y + rb.h);
                     trackMenuConfirm = true;
@@ -2132,7 +2208,7 @@ int main(int argc, char** argv) {
             ++projectGeneration;
         }
         if (!trackMenuState.open) {   // picked, cancelled or clicked away
-            trackMenuConfirm = trackMenuRegion = trackMenuRoll = false;
+            trackMenuConfirm = trackMenuRegion = trackMenuRoll = trackMenuDevice = false;
             trackMenuInOs = false;
             osPopup.close();
         }
@@ -2675,13 +2751,11 @@ int main(int argc, char** argv) {
                         after.audio = std::clamp(is.newAudioInput, 0, 2);
                         what = "Record Input";
                     }
-                    if (!t.isMidi() && is.audioDeviceReady) {   // the next input device (the list is asked again now)
-                        audioInputs = listAudioInputs();
-                        const std::vector<std::string> list = audioDeviceChoices(t.input.audioDevice);
-                        const auto it = std::find(list.begin(), list.end(), t.input.audioDevice);
-                        const std::size_t next = (static_cast<std::size_t>(it - list.begin()) + 1) % list.size();
-                        after.audioDevice = list[next];
-                        what = "Record Device";
+                    if (!t.isMidi() && is.audioDeviceReady) {   // the list of inputs opens at the mouse (next frame)
+                        deviceMenuRequest = true;
+                        deviceMenuTrack = static_cast<std::size_t>(iv.track);
+                        deviceMenuX = mouse.x;
+                        deviceMenuY = mouse.y;
                     }
                     if (t.isMidi() && is.midiSourceReady) {   // the next source
                         const std::vector<std::string> list = midiSourceChoices(t.input.midiSource);

@@ -50,6 +50,7 @@ bool RecordSession::beginFiles(const std::string& wavPath, unsigned int sampleRa
 bool RecordSession::start(const std::string& wavPath, const RecordConfig& config, std::string& error,
                           std::span<const Follower> followers) {
     stop();
+    if (isProgramDevice(config.device)) return startProgram(wavPath, config, error, followers);
     CaptureConfig cc;
     cc.deviceName = config.device.empty() ? std::string("default") : config.device;
     cc.sampleRate = config.sampleRate;
@@ -80,6 +81,34 @@ bool RecordSession::start(const std::string& wavPath, const RecordConfig& config
     return true;
 }
 
+bool RecordSession::startProgram(const std::string& wavPath, const RecordConfig& config, std::string& error,
+                                 std::span<const Follower> followers) {
+    ProgramCaptureConfig pc;
+    pc.executable = config.programCommand;
+    pc.sampleRate = config.sampleRate;
+    if (config.programStream >= 0) {
+        pc.streamIndex = static_cast<unsigned int>(config.programStream);
+    } else {
+        const std::string name = programNameOf(config.device);
+        const std::vector<AudioProgram> list = listAudioPrograms();
+        const AudioProgram* p = findProgram(list, name);
+        if (p == nullptr) {
+            error = "\"" + name + "\" is not playing sound now. Start it first, then press Record.";
+            return false;
+        }
+        pc.streamIndex = p->streamIndex;
+    }
+    auto prog = std::make_unique<ProgramCapture>(pc);
+    if (!prog->open()) {
+        error = prog->message();
+        return false;
+    }
+    if (!beginFiles(wavPath, config.sampleRate, config.input, followers, error)) return false;
+    program_ = std::move(prog);
+    thread_ = std::jthread([this](std::stop_token st) { threadLoop(st); });
+    return true;
+}
+
 void RecordSession::stop() noexcept {
     if (thread_.joinable()) {
         thread_.request_stop();
@@ -90,6 +119,10 @@ void RecordSession::stop() noexcept {
     if (capture_) {
         capture_->close();
         capture_.reset();
+    }
+    if (program_) {
+        program_->close();
+        program_.reset();
     }
     wav_.stop();   // (a no-op when nothing was started)
     running_.store(false, std::memory_order_release);
@@ -149,8 +182,9 @@ void RecordSession::feed(std::span<const float> in, std::size_t frames, unsigned
 }
 
 void RecordSession::threadLoop(std::stop_token st) noexcept {
-    const unsigned int ch = capture_->channels();
-    const std::size_t period = static_cast<std::size_t>(capture_->periodFrames());
+    const bool prog = program_ != nullptr;
+    const unsigned int ch = prog ? program_->channels() : capture_->channels();
+    const std::size_t period = prog ? program_->periodFrames() : static_cast<std::size_t>(capture_->periodFrames());
     std::vector<float> buf(period * ch);
     std::vector<float> silence(period * ch, 0.0f);
     // A late thread loses sound when the device's buffer overruns. Priority so it is late less often (no harm when
@@ -161,22 +195,43 @@ void RecordSession::threadLoop(std::stop_token st) noexcept {
         (void)::pthread_setschedparam(::pthread_self(), SCHED_FIFO, &param);
     }
     using Clock = std::chrono::steady_clock;
-    const double rate = static_cast<double>(capture_->sampleRate());
+    const double rate = static_cast<double>(prog ? program_->sampleRate() : capture_->sampleRate());
     Clock::time_point t0{};            // when the frame count `fed` would have been 0 if no sound had been lost
     bool haveT0 = false;
+    if (prog) {   // the take's clock starts now: a program may be silent for a while before its first sound comes
+        t0 = Clock::now();
+        haveT0 = true;
+    }
     std::uint64_t fed = 0;             // frames passed on, real and filled-in
     int quiet = 0;   // reads in a row that gave nothing
     while (!st.stop_requested()) {
-        const std::size_t got = capture_->readFrames(buf, static_cast<snd_pcm_uframes_t>(period));
+        const std::size_t got = prog ? program_->readFrames(buf, period)
+                                     : capture_->readFrames(buf, static_cast<snd_pcm_uframes_t>(period));
         if (got > 0) {
             quiet = 0;
-            if (!haveT0) {
+            if (prog) {   // a program that was silent or paused: the time in between is silence in the take
+                std::uint64_t gap = silenceBeforeData(std::chrono::duration<double>(Clock::now() - t0).count(), rate, fed, got);
+                fed += gap;
+                while (gap > 0) {
+                    const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(gap, period));
+                    feed(std::span<const float>(silence.data(), n * ch), n, ch);
+                    gap -= n;
+                }
+            } else if (!haveT0) {
                 t0 = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(static_cast<double>(got) / rate));
                 haveT0 = true;
             }
             feed(std::span<const float>(buf.data(), got * ch), got, ch);
             fed += got;
             continue;
+        }
+        if (prog) {
+            if (program_->ended()) {   // parec quit: the program closed its stream, or the server went
+                failed_.store(true, std::memory_order_release);
+                for (RecordSession* f : followers_) f->failed_.store(true, std::memory_order_release);
+                break;
+            }
+            continue;   // nothing for a moment: the program is silent or paused (no error)
         }
         if (capture_->lastError() == -EPIPE) {
             // The device overran: what it had is gone. Fill the gap with silence, as long as the clock says it was, so
