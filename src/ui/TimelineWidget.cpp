@@ -585,6 +585,7 @@ int autoPointAt(const AutomationLane& lane, const AutomationTargetInfo& info, Re
 bool autoHandlePos(const AutomationLane& lane, const AutomationTargetInfo& info, RectPx plot, float originX, float beatPx,
                    std::size_t i, float& x, float& y) noexcept {
     const auto& pts = lane.points();
+    if (info.toggle) return false;   // (a switch only steps: no bend, whatever shape a point was saved with)
     if (i + 1 >= pts.size() || pts[i].shape == AutomationShape::Hold || pts[i].value == pts[i + 1].value) return false;
     const double mid = 0.5 * (pts[i].beat + pts[i + 1].beat);
     if (lane.coveredByItem(mid)) return false;
@@ -1590,7 +1591,7 @@ void TimelineWidget::update(
                 const double beat = std::clamp(snapBeat(beatAtX(m.x)), 0.0, static_cast<double>(kBeats));
                 const int under = lane.itemIndexAt(beatAtX(m.x));
                 if (under < 0) {
-                    if (lane.makeItemFromCurve(beat, kAutoItemBeats) >= 0) commitAuto(tr, before, std::move(work), "Add Automation Item");
+                    if (lane.makeItemFromCurve(beat, kAutoItemBeats, autoHit.info.toggle ? AutomationShape::Hold : AutomationShape::Linear) >= 0) commitAuto(tr, before, std::move(work), "Add Automation Item");
                 } else if (lane.patternUsers(lane.items()[static_cast<std::size_t>(under)].pattern) > 1 &&
                            lane.makeItemUnique(static_cast<std::size_t>(under))) {
                     commitAuto(tr, before, std::move(work), "Make Automation Item Unique");

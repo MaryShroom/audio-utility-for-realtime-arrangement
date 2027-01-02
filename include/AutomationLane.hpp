@@ -297,12 +297,13 @@ public:
         prunePatterns();
     }
     // A new item at `start` made from what the lane's own points do there: its pattern is that stretch of curve.
-    // Returns the item's index, or -1.
-    int makeItemFromCurve(double start, double length) {
+    // Returns the item's index, or -1. `edge` is the shape of the point the pattern starts with (Hold for a switch: its
+    // value must step, never ramp).
+    int makeItemFromCurve(double start, double length, AutomationShape edge = AutomationShape::Linear) {
         if (!(length > 0.0) || !std::isfinite(length) || !std::isfinite(start)) return -1;
         start = std::max(0.0, start);
         std::vector<AutomationPoint> pts;
-        pts.push_back(AutomationPoint{0.0, baseValueAtBeat(start), AutomationShape::Linear, 0.0f});
+        pts.push_back(AutomationPoint{0.0, baseValueAtBeat(start), edge, 0.0f});
         for (const AutomationPoint& p : points_) {
             if (p.beat > start && p.beat < start + length) pts.push_back(AutomationPoint{p.beat - start, p.value, p.shape, p.tension});
         }
