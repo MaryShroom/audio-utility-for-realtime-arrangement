@@ -22,7 +22,7 @@ std::filesystem::path AppSettings::defaultPath() {
 }
 
 namespace {
-const char* const kFloatNames[AppSettings::kFloatSlots] = {"mixer", "roll", "left", "right", "osmixer", "osroll"};
+const char* const kFloatNames[AppSettings::kFloatSlots] = {"mixer", "roll", "left", "right", "osmixer", "osroll", "main"};
 }
 
 // A new saved setting needs a line here and in save(), or it is lost on restart.

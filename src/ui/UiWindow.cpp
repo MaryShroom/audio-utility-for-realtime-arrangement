@@ -1,4 +1,5 @@
 #include "ui/UiWindow.hpp"
+#include "ui/OsWindow.hpp"
 #include "ui/PianoKeys.hpp"
 #include "ui/AuraTheme.hpp"
 
@@ -48,14 +49,29 @@ UiWindow::UiWindow(const UiConfig& cfg)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
-    window_ = SDL_CreateWindow(
-        cfg.title.c_str(),
-        SDL_WINDOWPOS_CENTERED,
-        SDL_WINDOWPOS_CENTERED,
-        width_,
-        height_,
-        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
-    );
+    // A saved place is used when it is still on a display (else the window opens centred, as without one).
+    int winX = SDL_WINDOWPOS_CENTERED;
+    int winY = SDL_WINDOWPOS_CENTERED;
+    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    if (cfg.hasPlace) {
+        int x = cfg.x, y = cfg.y, w = std::max(640, cfg.width), h = std::max(400, cfg.height);
+        if (OsWindow::restoreRect(x, y, w, h)) {
+            winX = x;
+            winY = y;
+            width_ = w;
+            height_ = h;
+        }
+        if (cfg.maximized) flags |= SDL_WINDOW_MAXIMIZED;
+    }
+    window_ = SDL_CreateWindow(cfg.title.c_str(), winX, winY, width_, height_, flags);
+    if (cfg.hasPlace && cfg.maximized) {   // the saved normal rect stays until the window reports that it is maximized
+        normX_ = winX == SDL_WINDOWPOS_CENTERED ? 0 : winX;
+        normY_ = winY == SDL_WINDOWPOS_CENTERED ? 0 : winY;
+        normW_ = width_;
+        normH_ = height_;
+        maximized_ = true;
+        waitMaximized_ = 120;
+    }
     if (!window_) {
         shutdown();
         return;
@@ -390,6 +406,21 @@ bool UiWindow::screenPoint(float px, float py, int& screenX, int& screenY) const
     screenX = wx + static_cast<int>(px * static_cast<float>(ww) / static_cast<float>(drawableWidth_));
     screenY = wy + static_cast<int>(py * static_cast<float>(wh) / static_cast<float>(drawableHeight_));
     return true;
+}
+
+void UiWindow::refreshPlacement() noexcept {
+    if (window_ == nullptr) return;
+    const Uint32 f = SDL_GetWindowFlags(window_);
+    maximized_ = (f & SDL_WINDOW_MAXIMIZED) != 0;
+    if (maximized_) waitMaximized_ = 0;
+    if (waitMaximized_ > 0) {   // still opening maximized: keep the saved rect and the saved state
+        --waitMaximized_;
+        maximized_ = true;
+        return;
+    }
+    if (maximized_ || (f & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0) return;   // (keeps the normal rect)
+    SDL_GetWindowPosition(window_, &normX_, &normY_);
+    SDL_GetWindowSize(window_, &normW_, &normH_);
 }
 
 int UiWindow::displayIndex() const noexcept {

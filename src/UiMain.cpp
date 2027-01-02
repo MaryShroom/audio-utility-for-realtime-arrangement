@@ -350,13 +350,21 @@ int main(int argc, char** argv) {
 
 
     aura::ui::SnapshotBridge bridge;
+    const aura::ui::AppSettings::FloatPlace& savedMain = settings.floats[aura::ui::AppSettings::kMainWindow];
     aura::ui::UiWindow window(aura::ui::UiConfig{
         .title = "Audio Utility for Realtime Arrangement - v" AURA_VERSION_STR,
-        .width = 800,
-        .height = 600,
+        .width = savedMain.w > 0 ? savedMain.w : 800,
+        .height = savedMain.w > 0 ? savedMain.h : 600,
         .targetFps = static_cast<std::uint32_t>(settings.maxFps),
         .vsync = true,
+        .hasPlace = savedMain.w > 0 && savedMain.h > 0,
+        .x = savedMain.x,
+        .y = savedMain.y,
+        .maximized = savedMain.floating,   // (floating = maximized for this slot)
     });
+    aura::ui::AppSettings::FloatPlace mainWinPlace = savedMain;   // the main window's place, remembered once it has been still a moment
+    aura::ui::AppSettings::FloatPlace mainWinSeen{};
+    std::uint64_t mainWinMovedMs = 0;
     aura::ui::UiRenderer renderer;
 
     if (!window.isValid()) {
@@ -3300,6 +3308,26 @@ int main(int argc, char** argv) {
             if (detachedMixer.isOpen()) mixerWinPlace.pinned = detachedMixer.alwaysOnTop();
             if (rollWindow.isOpen()) rollWinPlace.pinned = rollWindow.alwaysOnTop();
         }
+        {   // the main window: its normal rect and whether it is maximized (saved, so it opens the same way next time)
+            window.refreshPlacement();
+            aura::ui::AppSettings::FloatPlace cur;
+            bool maximized = false;
+            window.placement(cur.x, cur.y, cur.w, cur.h, maximized);
+            cur.floating = maximized;
+            if (!aura::ui::OsWindow::positionIsReliable()) {   // native Wayland: keep the old position, save the size
+                cur.x = mainWinPlace.x;
+                cur.y = mainWinPlace.y;
+            }
+            const std::uint64_t nowMs = SDL_GetTicks64();
+            if (cur.w > 0 && cur.h > 0) {
+                if (!(cur == mainWinSeen)) {
+                    mainWinSeen = cur;
+                    mainWinMovedMs = nowMs;
+                } else if (nowMs - mainWinMovedMs >= 400) {
+                    mainWinPlace = cur;
+                }
+            }
+        }
         trackWindowRect(detachedMixer.isOpen(), [&](int& x, int& y, int& w, int& h) { detachedMixer.placement(x, y, w, h); },
                         mixerWinPlace, mixerWinSeen, mixerWinMovedMs);
         trackWindowRect(rollWindow.isOpen(), [&](int& x, int& y, int& w, int& h) { rollWindow.placement(x, y, w, h); },
@@ -3334,6 +3362,7 @@ int main(int argc, char** argv) {
                 }
                 now.floats[AS::kOsMixer] = mixerWinPlace;
                 now.floats[AS::kOsMixer].floating = detachedMixer.isOpen();
+                now.floats[AS::kMainWindow] = mainWinPlace;
                 now.floats[AS::kOsRoll] = rollWinPlace;
                 now.floats[AS::kOsRoll].floating = rollWindow.isOpen();
                 now.floats[AS::kFloatLeft] = place(leftPanelState.floating, leftPanelState.floatRect);

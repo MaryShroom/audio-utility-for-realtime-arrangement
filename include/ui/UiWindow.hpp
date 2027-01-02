@@ -18,6 +18,12 @@ struct UiConfig {
     int height{720};
     std::uint32_t targetFps{30};
     bool vsync{true};
+    // Where the window opens (a saved place): `hasPlace` false = centred on the default display. `x`, `y` are ignored by
+    // compositors that do not let a program place its window (native Wayland).
+    bool hasPlace{false};
+    int x{0};
+    int y{0};
+    bool maximized{false};   // open maximized; `width` x `height` is the size it goes back to
 };
 
 class UiWindow {
@@ -43,6 +49,13 @@ public:
 
     // The display most of this window is on (-1: unknown).
     [[nodiscard]] int displayIndex() const noexcept;
+
+    // The window's place for saving: the rect it has when it is not maximized (kept from the last frame it was normal), and
+    // whether it is maximized now. Call refreshPlacement() once a frame first.
+    void refreshPlacement() noexcept;
+    void placement(int& x, int& y, int& w, int& h, bool& maximized) const noexcept {
+        x = normX_; y = normY_; w = normW_; h = normH_; maximized = maximized_;
+    }
 
     // Waits briefly for events when idle; returns false if quitting.
     bool pollEvents(int timeoutMs) noexcept;
@@ -84,6 +97,9 @@ private:
 
     SDL_Window* window_{nullptr};
     SDL_GLContext glContext_{nullptr};
+    int normX_{0}, normY_{0}, normW_{0}, normH_{0};   // the rect while the window was last neither maximized nor minimized
+    bool maximized_{false};
+    int waitMaximized_{0};   // frames to wait for a window opened maximized to say so (until then its size is not its normal one)
     int width_{1280};
     int height_{720};
     int drawableWidth_{1280};

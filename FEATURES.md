@@ -69,7 +69,7 @@ Toasts report save, open, drop, and errors. Themes are Paper, Dark, and Blueprin
 
 ## Extra windows
 
-The mixer and the piano roll can each be a real OS window (Shift+F2 or the pop-out button). Position and size are saved. On Wayland only the size is restored. The roll window has snap buttons. Track menus can be their own windows under X11, including from the mixer window. Native Wayland uses the in-app menu.
+The main window opens where and how it was closed: position, size and maximized or not are saved (a place that is no longer on a display falls back to the centre; on Wayland only the size and the maximized state come back; a window snapped by the desktop comes back as the same rect, not as "snapped"). The mixer and the piano roll can each be a real OS window (Shift+F2 or the pop-out button). Position and size are saved. On Wayland only the size is restored. The roll window has snap buttons. Track menus can be their own windows under X11, including from the mixer window. Native Wayland uses the in-app menu.
 
 Not done: browser and inspector as OS windows, document shortcuts while an extra window is focused, pin-on-top confirmed in the app, drag from a browser window onto the timeline.
 
