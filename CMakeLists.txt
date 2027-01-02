@@ -158,6 +158,7 @@ if(AURA_ENABLE_UI)
         src/ui/IconAtlas.cpp
         src/ui/UiRenderer.cpp
         src/ui/UiWindow.cpp
+        src/ui/UiAudioCallback.cpp
         src/ui/OsWindow.cpp
         src/ui/PluginWindow.cpp
         src/ui/DetachedMixer.cpp
