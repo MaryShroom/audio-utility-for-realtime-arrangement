@@ -32,7 +32,10 @@ void ProjectController::markSaved() {
 }
 
 void ProjectController::noteUnsaved(const ProjectSession& session) {
-    dirty_ = projectToJson(session) != savedJson_;
+    const bool dirty = projectToJson(session) != savedJson_;
+    if (dirty == dirty_) return;
+    dirty_ = dirty;
+    showTitle();   // tick() only redraws it when the flag changes
 }
 
 // Writes the project to `target`. On failure nothing about the project changes.

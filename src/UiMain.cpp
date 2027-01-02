@@ -19,7 +19,6 @@
 #include "ClipCommands.hpp"
 #include "ClapScanner.hpp"
 #include "effects/ClapEffect.hpp"
-#include "OfflineRenderer.hpp"
 #include "ProjectIO.hpp"
 #include "TrackCommands.hpp"
 
@@ -43,6 +42,7 @@
 #include "ui/FxPanelWidget.hpp"
 #include "ui/ProjectDialog.hpp"
 #include "ui/ProjectController.hpp"
+#include "ui/RenderController.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
@@ -529,69 +529,8 @@ int main(int argc, char** argv) {
     bool projectDialogTyping = false;
     aura::ui::ProjectController project({mixer, patternStore, transport, audioPool, engine, timelineState,
                                          browserState, toastState, window});
-    // ---- Render... (bounce the project to a WAV file) ----
-    // The audio engine is stopped while it runs: the job drives the live mixer a slice per frame on
-    // this thread, so nothing else touches the mixer meanwhile (input is blocked, see blockInput).
-    std::unique_ptr<OfflineRenderJob> renderJob;
-    Transport renderTransport;   // the clock the MIDI tracks read during a render
-    std::atomic<float> renderMasterGain{1.0f};   // the master fader during a render (see toggleRender)
-    std::string renderFile;      // the file name shown in the messages
-    const auto restoreLiveAudio = [&]() {
-        mixer.setMidiSource(&patternStore, &transport);
-        mixer.silenceMidiTracks();   // engine is stopped: safe
-        mixer.prepare(kPeriodFrames, static_cast<double>(engine.sampleRate()));
-        mixer.attachMasterGain(engine.masterGainAtomic());   // (the master lane may move the fader again)
-        engine.start();
-    };
-    const auto toggleRender = [&]() {
-        namespace fs = std::filesystem;
-        if (renderJob) {   // the button is "cancel" while it runs
-            renderJob->cancel();
-            renderJob.reset();
-            restoreLiveAudio();
-            toastState.push("Render cancelled.");
-            return;
-        }
-        std::size_t skipped = 0;
-        const ProjectSession session = project.capture(&skipped);
-        project.noteUnsaved(session);   // for a close during the render
-        // Next to the project file (or in the browser's folder), never over an existing file.
-        const fs::path base = !project.path().empty() ? fs::path(project.path()).parent_path()
-                            : (browserState.root.empty() ? fs::path(".") : fs::path(browserState.root));
-        fs::path target = fs::absolute(base / (project.name() + " render.wav"));
-        std::error_code ec;
-        for (int n = 2; fs::exists(target, ec) && n < 1000; ++n) {
-            target = fs::absolute(base / (project.name() + " render " + std::to_string(n) + ".wav"));
-        }
-        OfflineRenderConfig cfg;
-        cfg.outputWavPath = target.string();
-        cfg.sampleRate = engine.sampleRate();
-        cfg.periodFrames = kPeriodFrames;       // the engine's period: the mixer's buffers stay as they are
-        cfg.tailFrames = engine.sampleRate();   // one second for the release of the last notes
-        cfg.renderSynth = false;                // the old single-synth path; MIDI tracks render in the mixer
-        cfg.renderMetronome = false;
-
-        transport.stop();
-        engine.stop();
-        mixer.silenceMidiTracks();
-        // The render uses the master fader too: a copy of its level that the master lane drives (the live fader stays as it is).
-        renderMasterGain.store(engine.masterGain(), std::memory_order_release);
-        mixer.attachMasterGain(&renderMasterGain);
-        cfg.masterGain = &renderMasterGain;
-        mixer.setMidiSource(&patternStore, &renderTransport);
-        auto job = std::make_unique<OfflineRenderJob>();
-        if (!job->start(session, mixer, cfg, &renderTransport)) {
-            restoreLiveAudio();
-            toastState.push("Could not render: " + job->error(), aura::ui::ToastLevel::Error);
-            return;
-        }
-        renderJob = std::move(job);
-        renderFile = target.filename().string();
-        toastState.push("Rendering " + renderFile + "... click Render again to cancel.", aura::ui::ToastLevel::Info, 5.0f);
-        if (skipped > 0) {
-            toastState.push(std::to_string(skipped) + " clip(s) could not be included.", aura::ui::ToastLevel::Warning);
-        }
-    };
+    aura::ui::RenderController render({mixer, patternStore, transport, engine, project, browserState, toastState},
+                                      kPeriodFrames);
     project.markSaved();
     // `aura some.aura` (what a double-click in the file manager runs): open it on the first frame.
     if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
@@ -1098,7 +1037,7 @@ int main(int argc, char** argv) {
     };
     // The Record button: an audio take on every armed audio track and a MIDI take on every armed MIDI track.
     const auto startRecording = [&]() {
-        if (anyAudioTake() || !mtakes.empty() || renderJob != nullptr) return;
+        if (anyAudioTake() || !mtakes.empty() || render.active()) return;
         const std::vector<int> ai = armedTracks(false);
         const std::vector<int> mi = armedTracks(true);
         if (ai.empty() && mi.empty()) {
@@ -1189,7 +1128,7 @@ int main(int argc, char** argv) {
         if (!window.pollEvents(pollTimeoutMs)) {
             // Closing the window with unsaved changes: the first request only warns; closing again
             // within a few seconds quits. (A render in progress is cancelled on the way out.)
-            if (project.confirmClose(renderJob != nullptr)) break;
+            if (project.confirmClose(render.active())) break;
         }
         const std::uint64_t frameStartMs = SDL_GetTicks64();
         if (frameStartMs - midiScanMs >= 2000) {   // a controller plugged in or out shows up within a moment
@@ -1269,7 +1208,7 @@ int main(int argc, char** argv) {
             if (inputFailed) {
                 toastState.push("An input stopped. What was recorded is kept.", aura::ui::ToastLevel::Error);
                 finishRecording();
-            } else if (takes[first].generation != projectGeneration || renderJob != nullptr) {
+            } else if (takes[first].generation != projectGeneration || render.active()) {
                 finishRecording();   // (tracks moved or another project opened: the takes are saved as files, the clips may not fit)
             } else if (countingIn || takes[first].waitingPlay) {
                 // (the clicks are playing: nothing to end yet)
@@ -1286,7 +1225,7 @@ int main(int argc, char** argv) {
         // The MIDI takes end with the playback, like the audio takes.
         if (!mtakes.empty()) {
             const std::size_t pos = transport.positionFrames();
-            if (mtakes.front().generation != projectGeneration || renderJob != nullptr) {
+            if (mtakes.front().generation != projectGeneration || render.active()) {
                 finishMidiRecording();
             } else if (countingIn) {
                 // (the clicks are playing)
@@ -1492,18 +1431,10 @@ int main(int argc, char** argv) {
         // Render...: one click starts it, another cancels it. A click that only closed the dropdown does not count.
         if (rawMouse.leftPressed && !settingsWasOpen && !settingsState.open && transportButtons.render.w > 0.0f &&
             aura::ui::pointInRect(transportButtons.render, rawMouse.x, rawMouse.y)) {
-            toggleRender();
+            render.toggle();
         }
-        if (renderJob && !renderJob->step(0.008)) {   // finished: put the live audio back, say how it went
-            const bool ok = renderJob->ok();
-            const std::string err = renderJob->error();
-            renderJob.reset();
-            restoreLiveAudio();
-            if (ok) toastState.push("Rendered " + renderFile, aura::ui::ToastLevel::Info, 6.0f);
-            else toastState.push("Render failed: " + err, aura::ui::ToastLevel::Error);
-            aura::ui::BrowserWidget::rescan(browserState);
-        }
-        const bool blockInput = renderJob != nullptr || settingsWasOpen || settingsState.open ||
+        render.step();
+        const bool blockInput = render.active() || settingsWasOpen || settingsState.open ||
             projectDialog.mode != aura::ui::ProjectDialogState::Mode::None ||
             (settingsHoldsMouse && (rawMouse.leftDown || rawMouse.leftReleased));
         settingsHoldsMouse = blockInput && rawMouse.leftDown;
@@ -1521,7 +1452,7 @@ int main(int argc, char** argv) {
             const bool typingElsewhere = timelineState.renameTrack >= 0 || browserState.editCard >= 0 || timelineState.autoPickTrack >= 0 ||
                                          inspectorState.editField != aura::ui::InspectorState::None;
             if (projectDialog.mode == PDMode::None) {
-                if (renderJob == nullptr && !settingsState.open && !typingElsewhere) {
+                if (!render.active() && !settingsState.open && !typingElsewhere) {
                     if (rawMouse.saveAsPressed) {
                         PD::openSaveAs(projectDialog, project.dir().empty() ? std::string(".") : project.dir(),
                                        project.path().empty() ? std::string("untitled") : project.name());
@@ -3288,7 +3219,7 @@ int main(int argc, char** argv) {
                 ++projectGeneration;
             });
         }
-        project.tick(dtSec, !rawMouse.leftDown && renderJob == nullptr &&
+        project.tick(dtSec, !rawMouse.leftDown && !render.active() &&
                                 projectDialog.mode == aura::ui::ProjectDialogState::Mode::None);
 
         if (rightPanelState.floating) {
@@ -3606,7 +3537,7 @@ int main(int argc, char** argv) {
             mouse.scrubbingTimeline;
 
         aura::ui::TransportExtras transportExtras{undoStack.canUndo(), undoStack.canRedo(),
-                                                  renderJob ? renderJob->fraction() : -1.0f,
+                                                  render.progress(),
                                                   timelineState.autoRecord, anyAudioTake() || !mtakes.empty(), pianoKeysOn};
         {   // the lowest key's note name, for the piano button
             static constexpr const char* kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
@@ -3708,7 +3639,7 @@ int main(int argc, char** argv) {
         const std::uint64_t nowAfterRenderMs = SDL_GetTicks64();
         const bool keepHighFps =
         transport.isPlaying() ||
-        renderJob != nullptr ||
+        render.active() ||
         anyDragActive ||
         browserState.dragging ||
         !toastState.items.empty() ||   // fading out
@@ -3724,7 +3655,7 @@ int main(int argc, char** argv) {
         prevMouseY = rawMouse.y;
     }
 
-    if (renderJob) renderJob->cancel();   // closing in the middle of a render: no half file left behind
+    render.abandon();   // closing in the middle of a render
     engine.stop();
     engine.setMixer(nullptr);
     engine.setTransport(nullptr);

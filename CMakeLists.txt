@@ -150,6 +150,7 @@ if(AURA_ENABLE_UI)
         src/ui/FxPanelWidget.cpp
         src/ui/ProjectDialog.cpp
         src/ui/ProjectController.cpp
+        src/ui/RenderController.cpp
         src/ui/PianoRollWidget.cpp
         src/ui/QuadBatch.cpp
         src/ui/TimelineWidget.cpp
