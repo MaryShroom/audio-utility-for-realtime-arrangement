@@ -4,8 +4,11 @@
 // answers it too) records one playing stream, `pactl` lists the programs that play sound now. A track's input device
 // "app:Firefox" means the program with that name.
 
+#include <atomic>
 #include <cstddef>
+#include <functional>
 #include <span>
+#include <thread>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,6 +36,12 @@ struct ProgramCaptureConfig {
     unsigned int streamIndex{0};
     unsigned int sampleRate{48000};
     unsigned int latencyMs{30};
+    // Not empty: follow the program. A program closes its stream and opens a new one (a browser does when the sound is
+    // paused), and then the sound server may route parec to the whole system's output: its data is thrown away, and
+    // parec is started again on the program's new stream when there is one. Empty: no watching.
+    std::string programName;
+    std::function<std::vector<AudioProgram>()> lister = listAudioPrograms;   // (a test gives its own)
+    unsigned int pollMs{200};
 };
 
 // Reads stereo float frames from a `parec --monitor-stream` child process. The same reading calls as AudioCapture.
@@ -46,6 +55,8 @@ public:
     // Starts parec. False with a sentence in message() when it is missing or quits at once (no such stream ...).
     [[nodiscard]] bool open();
     void close() noexcept;
+    // True while the program has no stream (paused, closed): what arrives is dropped, and silence is what the take gets.
+    [[nodiscard]] bool waiting() const noexcept { return gone_.load(std::memory_order_relaxed); }
 
     // Up to `frames` interleaved stereo frames. Waits at most 100 ms: 0 = nothing came (the program is silent or
     // paused), see ended() for a parec that quit.
@@ -58,7 +69,17 @@ public:
     [[nodiscard]] const std::string& message() const noexcept { return message_; }
 
 private:
+    bool startChild();     // parec on config_.streamIndex
+    void childQuit() noexcept;   // parec's output ended
+    void stopChild() noexcept;
+    void watchLoop(std::stop_token st);
+
     ProgramCaptureConfig config_;
+    std::jthread watcher_;
+    std::atomic<unsigned int> stream_{0};    // the stream being recorded
+    std::atomic<bool> gone_{false};          // that stream does not exist any more
+    std::atomic<bool> childDead_{false};     // parec quit (its stream was closed, or it failed): it has to be started again
+    std::atomic<long> nextStream_{-1};       // the program's new stream, found by the watcher (-1 = none)
     int pid_{-1};
     int fd_{-1};          // parec's stdout
     int errFd_{-1};       // parec's stderr

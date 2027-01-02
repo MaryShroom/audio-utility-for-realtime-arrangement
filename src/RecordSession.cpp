@@ -86,6 +86,7 @@ bool RecordSession::startProgram(const std::string& wavPath, const RecordConfig&
     ProgramCaptureConfig pc;
     pc.executable = config.programCommand;
     pc.sampleRate = config.sampleRate;
+    if (config.programStream < 0) pc.programName = programNameOf(config.device);   // (found by name: follow the program)
     if (config.programStream >= 0) {
         pc.streamIndex = static_cast<unsigned int>(config.programStream);
     } else {

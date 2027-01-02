@@ -101,6 +101,38 @@ std::string firstLineOf(int fd) {
 bool ProgramCapture::open() {
     close();
     ended_ = false;
+    gone_.store(false, std::memory_order_relaxed);
+    childDead_.store(false, std::memory_order_relaxed);
+    nextStream_.store(-1, std::memory_order_relaxed);
+    stream_.store(config_.streamIndex, std::memory_order_relaxed);
+    if (!startChild()) return false;
+    if (!config_.programName.empty()) watcher_ = std::jthread([this](std::stop_token st) { watchLoop(st); });
+    return true;
+}
+
+void ProgramCapture::watchLoop(std::stop_token st) {
+    while (!st.stop_requested()) {
+        for (unsigned int waited = 0; waited < config_.pollMs && !st.stop_requested(); waited += 10) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (st.stop_requested()) break;
+        const std::vector<AudioProgram> list = config_.lister();
+        const unsigned int cur = stream_.load(std::memory_order_relaxed);
+        const bool exists = std::any_of(list.begin(), list.end(), [&](const AudioProgram& p) { return p.streamIndex == cur; });
+        if (exists) {
+            if (childDead_.load(std::memory_order_relaxed)) nextStream_.store(static_cast<long>(cur), std::memory_order_relaxed);   // parec quit, the stream did not
+            else gone_.store(false, std::memory_order_relaxed);
+            continue;
+        }
+        gone_.store(true, std::memory_order_relaxed);
+        if (const AudioProgram* p = findProgram(list, config_.programName)) {   // it opened a new stream
+            nextStream_.store(static_cast<long>(p->streamIndex), std::memory_order_relaxed);
+        }
+    }
+}
+
+bool ProgramCapture::startChild() {
+    ended_ = false;
     int outPipe[2] = {-1, -1};
     int errPipe[2] = {-1, -1};
     if (::pipe2(outPipe, O_CLOEXEC) != 0 || ::pipe2(errPipe, O_CLOEXEC) != 0) {
@@ -139,7 +171,7 @@ bool ProgramCapture::open() {
     if (r > 0 && (p.revents & POLLIN) == 0 && (p.revents & (POLLHUP | POLLERR)) != 0) {
         const std::string why = firstLineOf(errFd_);
         message_ = "Cannot record the program: " + (why.empty() ? std::string("parec quit at once.") : why);
-        close();
+        stopChild();
         return false;
     }
     pending_.reserve(16384);
@@ -147,6 +179,14 @@ bool ProgramCapture::open() {
 }
 
 void ProgramCapture::close() noexcept {
+    if (watcher_.joinable()) {
+        watcher_.request_stop();
+        watcher_.join();
+    }
+    stopChild();
+}
+
+void ProgramCapture::stopChild() noexcept {
     if (pid_ > 0) {
         ::kill(pid_, SIGTERM);
         bool gone = false;
@@ -168,19 +208,55 @@ void ProgramCapture::close() noexcept {
     pending_.clear();
 }
 
+// parec's output ended. Following a program, that is no failure: its stream was closed, and the watcher starts parec
+// again on the new one. Otherwise the take ends.
+void ProgramCapture::childQuit() noexcept {
+    if (config_.programName.empty()) {
+        ended_ = true;
+        return;
+    }
+    stopChild();
+    childDead_.store(true, std::memory_order_relaxed);
+    gone_.store(true, std::memory_order_relaxed);
+}
+
 std::size_t ProgramCapture::readFrames(std::span<float> out, std::size_t frames) noexcept {
     constexpr std::size_t kFrameBytes = 2 * sizeof(float);
-    if (fd_ < 0) return 0;
     frames = std::min(frames, out.size() / 2);
     if (frames == 0) return 0;
+    const long next = nextStream_.exchange(-1, std::memory_order_relaxed);
+    if (next >= 0) {   // the program opened a new stream (or parec quit on the old one): record it with a new parec
+        stopChild();
+        config_.streamIndex = static_cast<unsigned int>(next);
+        stream_.store(config_.streamIndex, std::memory_order_relaxed);
+        const bool ok = startChild();
+        childDead_.store(!ok, std::memory_order_relaxed);
+        if (ok) gone_.store(false, std::memory_order_relaxed);
+        return 0;
+    }
+    if (fd_ < 0) {
+        if (config_.programName.empty()) return 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));   // (waiting for the watcher to find a stream)
+        return 0;
+    }
+    if (gone_.load(std::memory_order_relaxed)) {   // nothing of the program is playing: what parec gives is not its sound
+        pollfd p{fd_, POLLIN, 0};
+        if (::poll(&p, 1, 50) > 0) {
+            std::array<unsigned char, 8192> sink{};
+            const ssize_t n = ::read(fd_, sink.data(), sink.size());
+            if (n == 0) childQuit();
+        }
+        pending_.clear();
+        return 0;
+    }
     if (pending_.size() < kFrameBytes) {
         pollfd p{fd_, POLLIN, 0};
         if (::poll(&p, 1, 100) <= 0) return 0;   // nothing for now (or a signal)
         std::array<unsigned char, 8192> tmp{};
         const std::size_t want = std::min(tmp.size(), frames * kFrameBytes);
         const ssize_t n = ::read(fd_, tmp.data(), want);
-        if (n == 0) ended_ = true;
-        else if (n < 0) { if (errno != EINTR && errno != EAGAIN) ended_ = true; }
+        if (n == 0) childQuit();
+        else if (n < 0) { if (errno != EINTR && errno != EAGAIN) childQuit(); }
         else pending_.insert(pending_.end(), tmp.begin(), tmp.begin() + n);
     }
     const std::size_t got = std::min(pending_.size() / kFrameBytes, frames);
