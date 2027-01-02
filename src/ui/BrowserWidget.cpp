@@ -142,7 +142,13 @@ void sectionHead(const Painter& paint, const TextPainter& words, const FontAtlas
 void BrowserWidget::rescan(BrowserState& s) noexcept {
     try {
         std::string keep;
-        if (s.selected >= 0 && s.selected < static_cast<int>(s.rows.size())) keep = s.rows[static_cast<std::size_t>(s.selected)].path;
+        if (s.selected >= 0 && s.selected < static_cast<int>(s.rows.size()))
+            keep = s.rows[static_cast<std::size_t>(s.selected)].path;
+            
+        std::string pressed;
+        if (s.pressRow >= 0 && s.pressRow < static_cast<int>(s.rows.size()))
+            pressed = s.rows[static_cast<std::size_t>(s.pressRow)].path;
+            
         std::vector<BrowserRow> rows;
         if (!s.root.empty()) scanDir(s, fs::path(s.root), 0, rows);
         s.rows = std::move(rows);
@@ -153,7 +159,10 @@ void BrowserWidget::rescan(BrowserState& s) noexcept {
             }
         }
         // A press or drag in progress points at a row index: drop it when the rows changed under it.
-        if (s.pressRow >= static_cast<int>(s.rows.size())) s.pressRow = -1;
+        s.pressRow = -1;
+        for (std::size_t i = 0; i < s.rows.size(); ++i) {
+            if (!pressed.empty() && s.rows[i].path == pressed) s.pressRow = static_cast<int>(i);
+        }
     } catch (...) {
         s.rows.clear();
         s.selected = -1;
@@ -201,6 +210,7 @@ void BrowserWidget::rebuildCards(BrowserState& s, const MidiPatternStore& patter
     try {
         s.sinceCards = 0.0f;
         // The selection is remembered by what it is, not by its position: cards come and go.
+        // editCard and pressCard stay plain indices.
         int keepPattern = s.selectPatternId;
         std::string keepPath;
         if (keepPattern < 0 && s.cardSelected >= 0 && static_cast<std::size_t>(s.cardSelected) < s.cards.size()) {

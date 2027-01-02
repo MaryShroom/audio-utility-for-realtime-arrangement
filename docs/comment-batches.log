@@ -120,3 +120,8 @@ DONE src/ui/Toast.cpp  # 2E-1
 DONE src/ui/TransportIndicator.cpp  # 2E-1
 DONE src/ui/UiRenderer.cpp  # 2E-1
 DONE src/ui/UiWindow.cpp  # 2E-1
+DONE src/ui/BottomPanel.cpp  # 2E-2
+DONE src/ui/BrowserWidget.cpp  # 2E-2
+DONE src/ui/SidePanel.cpp  # 2E-2
+DONE src/ui/InspectorWidget.cpp  # 2E-2
+DONE src/ui/PianoRollWidget.cpp  # 2E-2
