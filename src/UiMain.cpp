@@ -1280,8 +1280,10 @@ int main(int argc, char** argv) {
                         for (const int ti : pianoTargets) {
                             MixerTrack* t = pianoMidiTrack(ti);
                             if (t == nullptr || !t->input.acceptsMidi(TrackInput::kKeyboard, -1)) continue;   // (a track may take another source only)
-                            if (!held.press(static_cast<std::size_t>(ti), note, HeldNotes::kKeyboard)) continue;
+                            const HeldNotes::Press pr = held.press(static_cast<std::size_t>(ti), note, HeldNotes::kKeyboard);
+                            if (pr == HeldNotes::Press::Refused) continue;
                             pianoPressed[idx] = note;
+                            if (pr == HeldNotes::Press::Joined) continue;   // (a controller already plays it: the note ends with the last one)
                             t->midi->liveNoteOn(static_cast<std::uint8_t>(note), 100);
                             midiTakeNoteOn(static_cast<std::size_t>(ti), note, 100);
                         }
@@ -1326,7 +1328,7 @@ int main(int argc, char** argv) {
                         if (t == nullptr || !t->input.acceptsMidi(source, me.channel)) continue;
                         const std::size_t track = static_cast<std::size_t>(ti);
                         if (me.type == MidiEventType::NoteOn) {
-                            if (!held.press(track, static_cast<int>(pitch), holder)) continue;
+                            if (held.press(track, static_cast<int>(pitch), holder) != HeldNotes::Press::Started) continue;   // (joined: it plays already)
                             t->midi->liveNoteOn(static_cast<std::uint8_t>(pitch), me.data2);
                             midiTakeNoteOn(track, static_cast<int>(pitch), me.data2);
                         } else if (me.type == MidiEventType::ControlChange && me.data1 == 64) {
