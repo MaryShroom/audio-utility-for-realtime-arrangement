@@ -124,6 +124,13 @@ InspectorWidget::Geo InspectorWidget::geo(RectPx body, const Mode& m, float scro
                     }
                     y += kBtnH + 4.0f;
                     g.audioDevice = RectPx{x, y, w, kBtnH};
+                    y += kBtnH + 4.0f;
+                    g.monitor = RectPx{x, y, w, kBtnH};
+                    y += kBtnH + 4.0f;
+                    const float stepW = std::min(24.0f, w * 0.2f);
+                    g.offDown = RectPx{x, y, stepW, kBtnH};
+                    g.offValue = RectPx{x + stepW + 2.0f, y, std::max(0.0f, w - 2.0f * stepW - 4.0f), kBtnH};
+                    g.offUp = RectPx{x + w - stepW, y, stepW, kBtnH};
                     y += kBtnH;
                 }
             }
@@ -719,6 +726,13 @@ void InspectorWidget::update(InspectorState& s, const MouseInputState& mouse, co
     }
     if (v.hasTrack && !v.midi) {
         if (at(g.audioDevice)) { s.audioDeviceReady = true; return; }
+        if (at(g.monitor)) { s.monitorReady = true; return; }
+        if (at(g.offDown) || at(g.offUp)) {   // a step of 1 ms, Shift: 10 ms
+            s.offsetReady = true;
+            s.offsetDelta = (at(g.offUp) ? 1 : -1) * (mouse.shiftHeld ? 10 : 1);
+            return;
+        }
+        if (at(g.offValue)) { s.offsetReady = true; s.offsetAuto = true; return; }   // a click on the number: the app's value
         for (int i = 0; i < 3; ++i) {
             if (!at(g.audioIn[static_cast<std::size_t>(i)])) continue;
             if (v.audioInput != i) { s.audioInputReady = true; s.newAudioInput = i; }
@@ -905,6 +919,11 @@ void InspectorWidget::render(QuadBatch& batch, const InspectorState& s, const Fo
                 const char* ins[3] = {"Both", "Left", "Right"};
                 for (std::size_t i = 0; i < 3; ++i) button(g.audioIn[i], ins[i], v.audioInput == static_cast<int>(i), true);
                 button(g.audioDevice, fitTextEllipsis(font, v.audioDevice.c_str(), g.audioDevice.w - 8.0f).c_str(), false, true);
+                button(g.monitor, fitTextEllipsis(font, v.monitor ? "Monitor: on (headphones)" : "Monitor: off", g.monitor.w - 8.0f).c_str(), v.monitor, true);
+                button(g.offDown, "-", false, true);
+                button(g.offUp, "+", false, true);
+                paint.outline(g.offValue, body, theme::kInk);
+                words.centred(fitTextEllipsis(font, v.offsetText.c_str(), g.offValue.w - 6.0f).c_str(), g.offValue, body, theme::kInk);
             }
 
             if (v.midi) {   // the synth of this track

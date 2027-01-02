@@ -36,6 +36,8 @@ struct InspectorView {
     int audioInput{0};
     std::string midiSource{"All inputs"};
     std::string audioDevice{"Default input"};   // audio track: the text of the input device button
+    bool monitor{false};                        // audio track: the Monitor button is on
+    std::string offsetText{"Offset: auto"};     // audio track: the text between the offset [-] and [+]
     int midiChannel{0};
 
     // The track's sends: on / off, which return bus, level 0..1, before or after the fader.
@@ -132,7 +134,11 @@ struct InspectorState {
     // sustain, release; the new value is `newSynthValue`, real units; the undo step comes with `commitReady`, kind 5..8).
     // The track's input: a channel button (audio), the source button (a click = the next source, UiMain knows the
     // list) or the channel [-] / [+] (MIDI); each is one undo step.
-    bool audioDeviceReady{false};   // the device button: a click = the next device (UiMain knows the list)
+    bool audioDeviceReady{false};   // the device button: a click opens the list of inputs (UiMain knows it)
+    bool monitorReady{false};       // the Monitor button (audio track)
+    bool offsetReady{false};        // the record offset [-] / [+] (audio track): `offsetDelta` milliseconds, or `offsetAuto`
+    int offsetDelta{0};
+    bool offsetAuto{false};         // a click on the number: back to the app's value
     bool audioInputReady{false};
     int newAudioInput{0};
     bool midiSourceReady{false};
@@ -277,6 +283,8 @@ public:
         RectPx inputTitle{};                    // the "Input" caption
         std::array<RectPx, 3> audioIn{};        // audio track: both / left / right buttons
         RectPx audioDevice{};                   // audio track: the input device button
+        RectPx monitor{};                       // audio track: the Monitor button
+        RectPx offDown{}, offValue{}, offUp{};  // audio track: [-] [Offset: auto (23 ms)] [+]
         RectPx midiSource{};                    // MIDI track: the source button (all inputs / keyboard / a controller)
         RectPx chDown{}, chValue{}, chUp{};     // MIDI track: [-] [Channel: all] [+]
         RectPx synthTitle{};                    // MIDI track: the "Synth" caption

@@ -48,8 +48,6 @@ SettingsDropdown::Geometry SettingsDropdown::computeGeometry(RectPx button, int 
     y += kBtnH + kBtnGap;
     g.clickButton = RectPx{innerX, y, innerW, kBtnH};
     y += kBtnH + kBtnGap;
-    g.monitorButton = RectPx{innerX, y, innerW, kBtnH};
-    y += kBtnH + kBtnGap;
     g.countInButton = RectPx{innerX, y, innerW, kBtnH};
     y += kBtnH + 8.0f;
     g.midiLabel = RectPx{innerX, y, innerW, kLabelH};
@@ -119,10 +117,6 @@ bool SettingsDropdown::update(SettingsDropdownState& state, const MouseInputStat
     }
     if (pointInRect(g.clickButton, mouse.x, mouse.y)) {
         settings.clickFollowsSound = !settings.clickFollowsSound;
-        changed = true;
-    }
-    if (pointInRect(g.monitorButton, mouse.x, mouse.y)) {
-        settings.monitorInput = !settings.monitorInput;
         changed = true;
     }
     if (pointInRect(g.countInButton, mouse.x, mouse.y)) {
@@ -203,13 +197,6 @@ void SettingsDropdown::render(QuadBatch& batch, const AppSettings& settings, con
         paint.outline(g.clickButton, screen, theme::kInk);
         text.centred(settings.clickFollowsSound ? "Click: follows the sound" : "Click: on the playhead",
                      g.clickButton, screen, theme::kInk);
-    }
-
-    {
-        const bool hot = pointInRect(g.monitorButton, mouse.x, mouse.y);
-        paint.fill(g.monitorButton, screen, hot ? theme::kGrid : theme::kPaper);
-        paint.outline(g.monitorButton, screen, theme::kInk);
-        text.centred(settings.monitorInput ? "Monitor input: on (headphones)" : "Monitor input: off", g.monitorButton, screen, theme::kInk);
     }
 
     {

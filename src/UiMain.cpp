@@ -176,9 +176,9 @@ struct RtAudioContext {
     // Setting "Click: follows the sound": the click is delayed like the mix. Off: it plays at song time.
     std::atomic<bool> clickFollowsSound{true};
 
-    // Input monitoring (the capture thread fills the ring while a take runs and the setting is on).
-    MonitorRing* monitor{nullptr};
-    bool monitorPrimed{false};   // audio thread: the ring holds enough that blocks can be filled evenly
+    // Input monitoring: one ring per audio take (the capture thread fills it while a take runs and its track has Monitor on).
+    std::array<MonitorRing*, kMaxAudioTakes> monitors{};
+    std::array<bool, kMaxAudioTakes> monitorPrimed{};   // audio thread: that ring holds enough that blocks can be filled evenly
 
     // Count-in before a take: the audio thread plays the clicks, then starts the transport itself, so the song
     // begins exactly where the last click ends. The UI sets the numbers, then countInActive (release); the audio
@@ -219,20 +219,22 @@ static void addInputsAndCountIn(RtAudioContext* ctx, float* out, snd_pcm_uframes
         }
     }
 
-    if (ctx->monitor != nullptr) {
-        if (!ctx->monitor->enabled()) {
-            ctx->monitor->trimTo(0);
-            ctx->monitorPrimed = false;
+    for (std::size_t k = 0; k < ctx->monitors.size(); ++k) {
+        MonitorRing* const ring = ctx->monitors[k];
+        if (ring == nullptr) continue;
+        if (!ring->enabled()) {
+            ring->trimTo(0);
+            ctx->monitorPrimed[k] = false;
         } else if (ctx->scratchL != nullptr && ctx->scratchR != nullptr) {
-            ctx->monitor->trimTo(4096);   // never more than about 80 ms behind
-            const std::size_t have = ctx->monitor->available();
+            ring->trimTo(4096);   // never more than about 80 ms behind
+            const std::size_t have = ring->available();
             // Start when a block plus a cushion is there, so uneven capture reads do not chop the sound.
-            if (!ctx->monitorPrimed && have >= n + 256) ctx->monitorPrimed = true;
-            if (ctx->monitorPrimed) {
+            if (!ctx->monitorPrimed[k] && have >= n + 256) ctx->monitorPrimed[k] = true;
+            if (ctx->monitorPrimed[k]) {
                 if (have < n) {
-                    ctx->monitorPrimed = false;   // ran dry: wait for the cushion again
+                    ctx->monitorPrimed[k] = false;   // ran dry: wait for the cushion again
                 } else {
-                    ctx->monitor->pop(ctx->scratchL, ctx->scratchR, n);
+                    ring->pop(ctx->scratchL, ctx->scratchR, n);
                     for (std::size_t i = 0; i < n; ++i) {
                         out[i * ctx->channels] += ctx->scratchL[i];
                         if (ctx->channels > 1) out[i * ctx->channels + 1] += ctx->scratchR[i];
@@ -466,7 +468,9 @@ int main(int argc, char** argv) {
     // The MIDI tracks play their own synths inside the mixer.
     mixer.setMidiSource(&patternStore, &transport);
 
-    MonitorRing monitorRing;   // the input, for the audio callback to add to the output (see RtAudioContext::monitor)
+    // The inputs, for the audio callback to add to the output (see RtAudioContext::monitors): one ring per audio take slot,
+    // on the heap (each is 128 KB).
+    const auto monitorRings = std::make_unique<std::array<MonitorRing, kMaxAudioTakes>>();
     RtAudioContext rtAudioCtx{
         .transport = &transport,
         .mixer = &mixer,
@@ -945,7 +949,7 @@ int main(int argc, char** argv) {
         if (!recSessions[k]) recSessions[k] = std::make_unique<RecordSession>();
         return *recSessions[k];
     };
-    rtAudioCtx.monitor = &monitorRing;
+    for (std::size_t k = 0; k < kMaxAudioTakes; ++k) rtAudioCtx.monitors[k] = &(*monitorRings)[k];
     struct ActiveTake {
         bool active{false};
         bool primary{false};              // opened the device; the takes on the same device follow this one
@@ -958,6 +962,7 @@ int main(int argc, char** argv) {
         std::size_t lastPos{0};           // the playhead last frame: a jump back (loop, seek) ends the take
         bool waitingPlay{false};          // a count-in is playing: the song (and skipFrames) is not known yet
         std::size_t roundTrip{0};
+        bool monitor{false};              // this track's input is played through the speakers while the take runs
         float meterL{0.0f};               // the input level (shown in the track's header meter)
         float meterR{0.0f};
     };
@@ -1138,6 +1143,12 @@ int main(int argc, char** argv) {
         for (const AudioInputDevice& d : audioInputs) if (d.name == dev) return d.name == "default" ? d.label : d.label + " [" + d.name + "]";
         return dev + " (not found)";
     };
+    // What a track without an offset of its own uses, in ms (for the inspector): record_offset_ms= or the estimate.
+    const auto defaultOffsetMs = [&]() -> int {
+        if (settings.recordOffsetMs >= 0) return settings.recordOffsetMs;
+        const double sr = std::max(1.0, static_cast<double>(engine.sampleRate()));
+        return static_cast<int>(std::lround((static_cast<double>(engine.bufferFrames()) + 256.0) / sr * 1000.0));
+    };
     // The name of the controller an event came from ("" when it is not known): what a track's source filter compares.
     const auto midiSourceOf = [&](int id) -> std::string {
         for (const MidiSource& s : midiSources) if (midiIdOf(s) == id) return s.name;
@@ -1234,8 +1245,7 @@ int main(int argc, char** argv) {
             else groups.push_back(Group{dev, {k}});
         }
         for (std::size_t k = 0; k < kMaxAudioTakes; ++k) if (recSessions[k]) recSessions[k]->setMonitorRing(nullptr);
-        sessionAt(0).setMonitorRing(&monitorRing);
-        for (std::size_t k = 1; k < n; ++k) (void)sessionAt(k);
+        for (std::size_t k = 0; k < n; ++k) sessionAt(k).setMonitorRing(trackInput(k).monitor ? &(*monitorRings)[k] : nullptr);
         std::vector<std::size_t> started;
         std::string err;
         bool ok = true;
@@ -1262,10 +1272,14 @@ int main(int argc, char** argv) {
         const double sr = static_cast<double>(engine.sampleRate());
         const std::size_t startFrame = transport.positionFrames();
         // The sound the input hears now was played about one output buffer ago and read about one period late:
-        // the take is cut that much later at its start (record_offset_ms= in settings.conf sets it by hand).
-        const std::size_t roundTrip = settings.recordOffsetMs >= 0
-            ? static_cast<std::size_t>(static_cast<double>(settings.recordOffsetMs) * 0.001 * sr)
-            : static_cast<std::size_t>(engine.bufferFrames()) + 256;
+        // the take is cut that much later at its start. The track's own offset sets it by hand, else
+        // record_offset_ms= in settings.conf, else the estimate.
+        const auto roundTripOf = [&](std::size_t k) -> std::size_t {
+            const int own = trackInput(k).recordOffsetMs;
+            if (own >= 0) return static_cast<std::size_t>(static_cast<double>(own) * 0.001 * sr);
+            return settings.recordOffsetMs >= 0 ? static_cast<std::size_t>(static_cast<double>(settings.recordOffsetMs) * 0.001 * sr)
+                                                : static_cast<std::size_t>(engine.bufferFrames()) + 256;
+        };
         takes = {};
         timelineState.recTakes.clear();
         for (std::size_t k = 0; k < n; ++k) {
@@ -1277,7 +1291,8 @@ int main(int argc, char** argv) {
             t.generation = projectGeneration;
             t.startFrame = startFrame;
             t.lastPos = startFrame;
-            t.roundTrip = roundTrip;
+            t.roundTrip = roundTripOf(k);
+            t.monitor = trackInput(k).monitor;
             t.waitingPlay = countIn;
             rtAudioCtx.captureFrames[k] = countIn ? &recSessions[k]->framesCounter() : nullptr;   // (the audio thread reads them at the end of the count-in)
         }
@@ -1285,7 +1300,7 @@ int main(int argc, char** argv) {
         for (const Group& g : groups) takes[g.members.front()].primary = true;
         if (!countIn && !transport.isPlaying()) transport.play();
         for (std::size_t k = 0; k < n; ++k) {
-            if (!countIn) takes[k].skipFrames = static_cast<std::size_t>(recSessions[k]->frames()) + roundTrip;   // (frames read before Play started)
+            if (!countIn) takes[k].skipFrames = static_cast<std::size_t>(recSessions[k]->frames()) + takes[k].roundTrip;   // (frames read before Play started)
             aura::ui::TimelineState::RecTake rec;
             rec.track = tracks[k];
             rec.startBeat = transport.framesToBeats(startFrame, sr);
@@ -1656,7 +1671,9 @@ int main(int argc, char** argv) {
             mouse.leftPressed = mouse.leftDown = mouse.leftDoubleClicked = false;
         }
         rtAudioCtx.clickFollowsSound.store(settings.clickFollowsSound, std::memory_order_relaxed);
-        monitorRing.setEnabled(settings.monitorInput && anyAudioTake());   // (the input is only read while a take is open)
+        for (std::size_t k = 0; k < kMaxAudioTakes; ++k) {   // (an input is only read while its take is open)
+            (*monitorRings)[k].setEnabled(takes[k].active && takes[k].monitor);
+        }
         const aura::ui::MouseInputState rawMouse = mouse;
         const bool settingsWasOpen = settingsState.open;
         if (aura::ui::SettingsDropdown::update(settingsState, rawMouse, transportButtons.settings,
@@ -2462,6 +2479,9 @@ int main(int argc, char** argv) {
                 iv.audioInput = t.input.audio;
                 iv.midiSource = midiSourceText(t.input.midiSource);
                 iv.audioDevice = audioDeviceText(t.input.audioDevice);
+                iv.monitor = t.input.monitor;
+                iv.offsetText = t.input.recordOffsetMs >= 0 ? "Offset: " + std::to_string(t.input.recordOffsetMs) + " ms"
+                                                            : "Offset: auto (" + std::to_string(defaultOffsetMs()) + " ms)";
                 iv.midiChannel = t.input.midiChannel;
                 if (t.isMidi()) {
                     const SynthSettings ss = t.midi->synthSettings();
@@ -2757,6 +2777,14 @@ int main(int argc, char** argv) {
                         deviceMenuX = mouse.x;
                         deviceMenuY = mouse.y;
                     }
+                    if (!t.isMidi() && is.monitorReady) {
+                        after.monitor = !t.input.monitor;
+                        what = "Record Monitor";
+                    }
+                    if (!t.isMidi() && is.offsetReady) {   // from what the track uses now (auto: the app's value)
+                        after.recordOffsetMs = is.offsetAuto ? -1 : std::clamp((t.input.recordOffsetMs >= 0 ? t.input.recordOffsetMs : defaultOffsetMs()) + is.offsetDelta, 0, 500);
+                        what = "Record Offset";
+                    }
                     if (t.isMidi() && is.midiSourceReady) {   // the next source
                         const std::vector<std::string> list = midiSourceChoices(t.input.midiSource);
                         const auto it = std::find(list.begin(), list.end(), t.input.midiSource);
@@ -2900,6 +2928,7 @@ int main(int argc, char** argv) {
             is.gainReady = is.panReady = is.muteReady = is.soloReady = is.commitReady = false;
             is.synthWaveReady = is.synthAdsrReady = false;
             is.audioInputReady = is.audioDeviceReady = is.midiSourceReady = is.midiChannelReady = false;
+            is.monitorReady = is.offsetReady = is.offsetAuto = false;
             is.sendLevelReady = is.sendEditReady = is.addSendReady = is.addBusReady = is.clipGainReady = false;
             is.renameReady = is.colourReady = is.fieldReady = false;
             is.uniqueReady = is.duplicateReady = false;

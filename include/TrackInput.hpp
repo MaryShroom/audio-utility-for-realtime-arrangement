@@ -11,6 +11,10 @@ struct TrackInput {
     static constexpr std::string_view kKeyboard = "@keyboard";
 
     int audio{0};            // audio track: 0 = both input channels, 1 = left only, 2 = right only (RecordInput)
+    bool monitor{false};     // audio track: hear this track's input through the speakers while a take runs (headphones:
+                             // a microphone near speakers howls)
+    int recordOffsetMs{-1};  // audio track: how much earlier its take is placed to cancel the sound's round trip;
+                             // -1 = the app's value (record_offset_ms= in settings.conf, else an estimate from the buffers)
     std::string audioDevice; // audio track: the ALSA capture device to record from ("" = the app's own choice, the
                              // capture_device= line of settings.conf); a name from AudioDevices.hpp
     std::string midiSource;  // MIDI track: "" = every controller and the computer keyboard, kKeyboard = the computer
@@ -24,6 +28,7 @@ struct TrackInput {
         TrackInput t = *this;
         t.audio = std::clamp(t.audio, 0, 2);
         t.midiChannel = std::clamp(t.midiChannel, 0, 16);
+        t.recordOffsetMs = std::clamp(t.recordOffsetMs, -1, 500);
         if (t.midiSource.size() > 200) t.midiSource.clear();
         if (t.audioDevice.size() > 200) t.audioDevice.clear();
         return t;

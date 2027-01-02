@@ -80,7 +80,6 @@ AppSettings AppSettings::load(const std::filesystem::path& path) {
         takeFlag("timeline_follow", out.timelineFollow);
         takeFlag("menus_own_window", out.menusOwnWindow);
         takeFlag("click_follows_sound", out.clickFollowsSound);
-        takeFlag("monitor_input", out.monitorInput);
         for (int i = 0; i < kFloatSlots; ++i) {
             const std::string base = std::string("float_") + kFloatNames[i];
             const std::string k(key);
@@ -121,7 +120,6 @@ bool AppSettings::save(const std::filesystem::path& path) const {
         << "menus_own_window=" << (menusOwnWindow ? 1 : 0) << '\n'
         << "click_follows_sound=" << (clickFollowsSound ? 1 : 0) << '\n'
         << "record_offset_ms=" << recordOffsetMs << '\n'
-        << "monitor_input=" << (monitorInput ? 1 : 0) << '\n'
         << "count_in_bars=" << countInBars << '\n'
         << "capture_device=" << captureDevice << '\n'
         << "theme=" << theme << '\n';
