@@ -42,6 +42,7 @@
 #include "ui/InspectorWidget.hpp"
 #include "ui/FxPanelWidget.hpp"
 #include "ui/ProjectDialog.hpp"
+#include "ui/ProjectController.hpp"
 #include "ui/PianoRollWidget.hpp"
 #include "ui/SettingsDropdown.hpp"
 #include "ui/PopupMenu.hpp"
@@ -524,29 +525,10 @@ int main(int argc, char** argv) {
         if (ec) browserState.root.clear();
     }
 
-    // The project file: where Ctrl+S writes (empty = not saved yet), its name, and what the project
-    // looked like at the last save / open (to tell whether opening another one would lose work).
-    std::string projectPath;
-    std::string projectName = "Untitled";
-    std::string savedJson;
-    std::string pendingOpen;     // a project the user asked to open while there were unsaved changes
-    float pendingOpenSec = 0.0f;
-    bool projectDirty = false;   // changed since the last save / open (checked every second or so: title "*")
-    float dirtyCheckSec = 0.0f;
-    float quitConfirmSec = 0.0f; // the window was closed with unsaved changes: closing again within this time quits
     aura::ui::ProjectDialogState projectDialog;   // the Save As / Open box
     bool projectDialogTyping = false;
-    const auto projectDir = [&]() -> std::string {
-        return projectPath.empty() ? browserState.root : std::filesystem::path(projectPath).parent_path().string();
-    };
-    const auto captureNow = [&](std::size_t* skipped = nullptr) {
-        const ProjectLoopData loop{timelineState.hasLoop, timelineState.loopOn,
-                                   timelineState.loopStartBeat, timelineState.loopEndBeat};
-        ProjectSession session = captureProject(mixer, patternStore, transport, audioPool, engine.sampleRate(), loop,
-                                                projectName, projectDir(), skipped);
-        session.autoRecord = timelineState.autoRecord;
-        return session;
-    };
+    aura::ui::ProjectController project({mixer, patternStore, transport, audioPool, engine, timelineState,
+                                         browserState, toastState, window});
     // ---- Render... (bounce the project to a WAV file) ----
     // The audio engine is stopped while it runs: the job drives the live mixer a slice per frame on
     // this thread, so nothing else touches the mixer meanwhile (input is blocked, see blockInput).
@@ -571,15 +553,15 @@ int main(int argc, char** argv) {
             return;
         }
         std::size_t skipped = 0;
-        const ProjectSession session = captureNow(&skipped);
-        projectDirty = projectToJson(session) != savedJson;   // for a close during the render
+        const ProjectSession session = project.capture(&skipped);
+        project.noteUnsaved(session);   // for a close during the render
         // Next to the project file (or in the browser's folder), never over an existing file.
-        const fs::path base = !projectPath.empty() ? fs::path(projectPath).parent_path()
+        const fs::path base = !project.path().empty() ? fs::path(project.path()).parent_path()
                             : (browserState.root.empty() ? fs::path(".") : fs::path(browserState.root));
-        fs::path target = fs::absolute(base / (projectName + " render.wav"));
+        fs::path target = fs::absolute(base / (project.name() + " render.wav"));
         std::error_code ec;
         for (int n = 2; fs::exists(target, ec) && n < 1000; ++n) {
-            target = fs::absolute(base / (projectName + " render " + std::to_string(n) + ".wav"));
+            target = fs::absolute(base / (project.name() + " render " + std::to_string(n) + ".wav"));
         }
         OfflineRenderConfig cfg;
         cfg.outputWavPath = target.string();
@@ -610,13 +592,7 @@ int main(int argc, char** argv) {
             toastState.push(std::to_string(skipped) + " clip(s) could not be included.", aura::ui::ToastLevel::Warning);
         }
     };
-    const auto showProjectTitle = [&]() {
-        const std::string label = projectPath.empty() ? "untitled" : std::filesystem::path(projectPath).filename().string();
-        window.setTitle(label + (projectDirty ? "*" : "") + " - AURA v" + std::string(aura::versionString()));
-    };
-    savedJson = projectToJson(captureNow());
-    projectDirty = false;
-    showProjectTitle();
+    project.markSaved();
     // `aura some.aura` (what a double-click in the file manager runs): open it on the first frame.
     if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
         std::string arg = argv[1];
@@ -1029,14 +1005,14 @@ int main(int argc, char** argv) {
     const auto startAudioTakes = [&](const std::vector<int>& tracks, bool countIn) -> bool {
         namespace fs = std::filesystem;
         const std::size_t n = std::min(tracks.size(), kMaxAudioTakes);
-        const std::string dirText = projectDir();
+        const std::string dirText = project.dir();
         const fs::path dir = dirText.empty() ? fs::path(".") : fs::path(dirText);
         std::error_code ec;
         std::vector<std::string> paths;
         for (std::size_t k = 0; k < n; ++k) {
             fs::path target;
             for (int i = 1; i < 1000; ++i) {   // never over an earlier take, nor the name of another take of this press
-                target = fs::absolute(dir / (projectName + " take " + std::to_string(i) + ".wav"));
+                target = fs::absolute(dir / (project.name() + " take " + std::to_string(i) + ".wav"));
                 if (!fs::exists(target, ec) && std::find(paths.begin(), paths.end(), target.string()) == paths.end()) break;
             }
             paths.push_back(target.string());
@@ -1213,15 +1189,7 @@ int main(int argc, char** argv) {
         if (!window.pollEvents(pollTimeoutMs)) {
             // Closing the window with unsaved changes: the first request only warns; closing again
             // within a few seconds quits. (A render in progress is cancelled on the way out.)
-            const bool unsaved = renderJob ? projectDirty : projectToJson(captureNow()) != savedJson;
-            if (quitConfirmSec <= 0.0f && unsaved) {
-                quitConfirmSec = 6.0f;
-                window.cancelClose();
-                toastState.push("Unsaved changes. Close the window again to quit without saving, or press Ctrl+S first.",
-                                aura::ui::ToastLevel::Warning, 6.0f);
-            } else {
-                break;
-            }
+            if (project.confirmClose(renderJob != nullptr)) break;
         }
         const std::uint64_t frameStartMs = SDL_GetTicks64();
         if (frameStartMs - midiScanMs >= 2000) {   // a controller plugged in or out shows up within a moment
@@ -1555,10 +1523,10 @@ int main(int argc, char** argv) {
             if (projectDialog.mode == PDMode::None) {
                 if (renderJob == nullptr && !settingsState.open && !typingElsewhere) {
                     if (rawMouse.saveAsPressed) {
-                        PD::openSaveAs(projectDialog, projectDir().empty() ? std::string(".") : projectDir(),
-                                       projectPath.empty() ? std::string("untitled") : projectName);
+                        PD::openSaveAs(projectDialog, project.dir().empty() ? std::string(".") : project.dir(),
+                                       project.path().empty() ? std::string("untitled") : project.name());
                     } else if (rawMouse.openPressed) {
-                        PD::openOpen(projectDialog, PD::scan({projectDir(), browserState.root}));
+                        PD::openOpen(projectDialog, PD::scan({project.dir(), browserState.root}));
                     }
                 }
             } else {
@@ -3291,65 +3259,8 @@ int main(int argc, char** argv) {
             }
         }
         // ---- Save (Ctrl+S), Save As (Ctrl+Shift+S) and open (Ctrl+O, or double-click a .aura file) ----
-        // Writes the project to `target`. On failure nothing about the project changes.
-        const auto saveTo = [&](const std::filesystem::path& target) -> bool {
-            const std::string oldPath = projectPath, oldName = projectName;
-            projectPath = target.string();
-            projectName = target.stem().string();
-            std::size_t skipped = 0;
-            const ProjectSession session = captureNow(&skipped);
-            const ProjectSaveResult saved = saveProjectToFile(session, projectPath);
-            if (saved) {
-                savedJson = projectToJson(session);
-                projectDirty = false;
-                showProjectTitle();
-                toastState.push("Saved " + target.filename().string() +
-                                (skipped > 0 ? " (" + std::to_string(skipped) + " clip(s) could not be saved)" : ""),
-                                skipped > 0 ? aura::ui::ToastLevel::Warning : aura::ui::ToastLevel::Info);
-                aura::ui::BrowserWidget::rescan(browserState);
-                return true;
-            }
-            projectPath = oldPath;
-            projectName = oldName;
-            toastState.push("Could not save: " + saved.error, aura::ui::ToastLevel::Error);
-            return false;
-        };
-        if (mouse.savePressed) {
-            namespace fs = std::filesystem;
-            fs::path target = projectPath;
-            if (target.empty()) {   // first save: untitled.aura in the browser's folder, never over an existing file
-                const fs::path base = browserState.root.empty() ? fs::path(".") : fs::path(browserState.root);
-                target = fs::absolute(base / "untitled.aura");
-                std::error_code ec;
-                for (int n = 2; fs::exists(target, ec) && n < 1000; ++n) {
-                    target = fs::absolute(base / ("untitled " + std::to_string(n) + ".aura"));
-                }
-            }
-            (void)saveTo(target);
-        }
-        if (projectDialog.mode == aura::ui::ProjectDialogState::Mode::SaveAs && projectDialog.saveReady) {
-            namespace fs = std::filesystem;
-            projectDialog.saveReady = false;
-            std::string name = projectDialog.text;
-            while (!name.empty() && name.back() == ' ') name.pop_back();
-            while (!name.empty() && name.front() == ' ') name.erase(name.begin());
-            if (name.size() > 5 && name.compare(name.size() - 5, 5, ".aura") == 0) name.resize(name.size() - 5);
-            if (name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos) {
-                projectDialog.error = "Type a name without / in it.";
-            } else {
-                const fs::path target = fs::absolute(fs::path(projectDialog.dir) / (name + ".aura"));
-                std::error_code ec;
-                const bool exists = fs::exists(target, ec);
-                const bool sameFile = exists && !projectPath.empty() && fs::equivalent(target, projectPath, ec);
-                if (exists && !sameFile && !(projectDialog.overwriteAsk && projectDialog.askedName == name)) {
-                    projectDialog.overwriteAsk = true;   // ask once: Enter again replaces it
-                    projectDialog.askedName = name;
-                    projectDialog.error = name + ".aura exists. Press Enter again to replace it.";
-                } else if (saveTo(target)) {
-                    aura::ui::ProjectDialog::close(projectDialog);
-                }
-            }
-        }
+        if (mouse.savePressed) project.save();
+        project.saveAs(projectDialog);
         if (projectDialog.mode == aura::ui::ProjectDialogState::Mode::Open && projectDialog.openReady) {
             projectDialog.openReady = false;
             if (projectDialog.selected >= 0 && static_cast<std::size_t>(projectDialog.selected) < projectDialog.items.size()) {
@@ -3361,64 +3272,24 @@ int main(int argc, char** argv) {
 
         if (browserState.openReady) {
             browserState.openReady = false;
-            const std::string path = browserState.openPath;
-            std::cerr << "AURA: opening " << path << "\n";
-            const std::string name = std::filesystem::path(path).filename().string();
-            const bool dirty = projectToJson(captureNow()) != savedJson;
-            if (dirty && pendingOpen != path) {
-                // Opening replaces everything: ask once (the same double-click again confirms).
-                pendingOpen = path;
-                pendingOpenSec = 6.0f;
-                toastState.push("Unsaved changes. Open " + name + " again (double-click it, or Ctrl+O) to discard them, or press Ctrl+S first.", aura::ui::ToastLevel::Warning);
-            } else {
-                pendingOpen.clear();
-                pianoReleaseAll();
-                const OpenProjectResult opened = openProject(
-                    path, mixer, patternStore, transport, audioPool, engine.sampleRate(),
-                    [&engine]() { engine.stop(); }, [&engine]() { engine.start(); });
-                if (!opened.ok) {
-                    std::cerr << "AURA: could not open: " << opened.error << "\n";
-                    toastState.push(opened.error, aura::ui::ToastLevel::Error);
-                } else {
-                    // Everything the UI remembered about the old tracks is stale.
-                    timelineState.selTrack = -1;
-                    clearTrackEditing();
-                    timelineState.hasSel = false;
-                    timelineState.hasLoop = opened.loop.has;
-                    timelineState.loopOn = opened.loop.on;
-                    timelineState.autoRecord = opened.autoRecord;
-                    timelineState.loopStartBeat = opened.loop.startBeat;
-                    timelineState.loopEndBeat = opened.loop.endBeat;
-                    rollTarget = RollTarget{};
-                    undoStack.clear();
-                    ++projectGeneration;
-                    projectPath = path;
-                    projectName = std::filesystem::path(path).stem().string();
-                    savedJson = projectToJson(captureNow());
-                    projectDirty = false;
-                    showProjectTitle();
-                    toastState.push("Opened " + name + (opened.warning.empty() ? "" : ": " + opened.warning),
-                                    opened.warning.empty() ? aura::ui::ToastLevel::Info : aura::ui::ToastLevel::Warning);
-                }
-            }
+            // pianoReleaseAll() comes first, while the held notes still match their track numbers.
+            project.requestOpen(browserState.openPath, pianoReleaseAll, [&](const OpenProjectResult& opened) {
+                // Everything the UI remembered about the old tracks is stale.
+                timelineState.selTrack = -1;
+                clearTrackEditing();
+                timelineState.hasSel = false;
+                timelineState.hasLoop = opened.loop.has;
+                timelineState.loopOn = opened.loop.on;
+                timelineState.autoRecord = opened.autoRecord;
+                timelineState.loopStartBeat = opened.loop.startBeat;
+                timelineState.loopEndBeat = opened.loop.endBeat;
+                rollTarget = RollTarget{};
+                undoStack.clear();
+                ++projectGeneration;
+            });
         }
-        if (quitConfirmSec > 0.0f) quitConfirmSec -= dtSec;
-        // The title shows "*" while there are unsaved changes. Looked at every second or so (building the
-        // project description costs a little), and not in the middle of a drag, a render or the Save/Open box.
-        dirtyCheckSec -= dtSec;
-        if (dirtyCheckSec <= 0.0f && !rawMouse.leftDown && renderJob == nullptr &&
-            projectDialog.mode == aura::ui::ProjectDialogState::Mode::None) {
-            dirtyCheckSec = 1.5f;
-            const bool dirty = projectToJson(captureNow()) != savedJson;
-            if (dirty != projectDirty) {
-                projectDirty = dirty;
-                showProjectTitle();
-            }
-        }
-        if (pendingOpenSec > 0.0f) {
-            pendingOpenSec -= dtSec;
-            if (pendingOpenSec <= 0.0f) pendingOpen.clear();
-        }
+        project.tick(dtSec, !rawMouse.leftDown && renderJob == nullptr &&
+                                projectDialog.mode == aura::ui::ProjectDialogState::Mode::None);
 
         if (rightPanelState.floating) {
             SidePanel::updateFloating(rightPanelState, SidePanel::Side::Right,

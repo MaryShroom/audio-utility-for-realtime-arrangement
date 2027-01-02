@@ -31,7 +31,7 @@ Headers are in `include/`, sources in `src/`; a bare name means its `.hpp` and `
 | MIDI and synth | Patterns, scheduling, controller input, synth | `MidiTrack`, `MidiClip`, `MidiInput`, `MidiPorts`, `PolySynth`, `SynthSettings`, `TrackInput`, `HeldNotes` |
 | Time and automation | Transport, metronome, lanes, knob recording | `Transport`, `Metronome`, `Automation*` |
 | Recording | Capture, WAV writer thread, input monitoring | `RecordSession`, `AudioCapture`, `ProgramCapture`, `AudioDevices`, `AudioRecorder`, `MonitorRing` |
-| Project and render | `.aura` JSON, load/save glue, offline bounce | `ProjectSerializer`, `ProjectIO`, `Json`, `OfflineRenderer` |
+| Project and render | `.aura` JSON, load/save glue, offline bounce | `ProjectSerializer`, `ProjectIO`, `ui/ProjectController`, `Json`, `OfflineRenderer` |
 | Undo | Command stack, clip and track edits | `UndoStack`, `ClipCommands.hpp`, `TrackCommands.hpp` |
 | UI shell | Main loop (owns every widget's `*State` struct, feeds input once per frame, applies what the widgets ask for), windows, settings, engine snapshot | `UiMain.cpp`, `UiAudioCallback`, `UiWindow`, `OsWindow`, `DetachedMixer`, `OsPopupMenu`, `AppSettings`, `UiSnapshot`, `AuraVersion` |
 | UI widgets | Timeline, editors, panels, dialogs | `TimelineWidget`, `PianoRollWidget`, `MixerWidget`, `InspectorWidget`, `BrowserWidget`, `*Panel*`, `TransportIndicator`, `PopupMenu`, `SettingsDropdown`, `ProjectDialog`, `Toast`; state in `TimelineState`, `PianoRollState` |
