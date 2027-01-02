@@ -404,7 +404,8 @@ void drawWaveform(
         const std::size_t step = std::max<std::size_t>(1, (last - first) / 64);
         float peak = 0.0f;
         for (std::size_t frame = first; frame < last; frame += step) {
-            peak = std::max(peak, std::fabs(clip.data->sampleAt(frame, 0)));
+            for (std::uint32_t ch = 0; ch < clip.data->channels(); ++ch)
+                peak = std::max(peak, std::fabs(clip.data->sampleAt(frame, ch)));
         }
 
         // Follow the fade in / fade out, so the picture matches what is played.
