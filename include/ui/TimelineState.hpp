@@ -76,6 +76,8 @@ namespace aura::ui {
         std::string autoPickFilter;   // what is typed in the list's search row (UiMain edits it; words, case ignored)
         int autoPickHot{-1};
         // The point under the mouse (for the highlight); -1 = none.
+        int autoSelTrack{-1};      // the automation lane that shows its points: the one last clicked (-1: none)
+        int autoSelLane{-1};
         int autoHoverTrack{-1};
         int autoHoverLane{-1};
         int autoHoverPoint{-1};
