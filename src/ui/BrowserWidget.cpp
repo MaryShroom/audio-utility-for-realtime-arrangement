@@ -158,7 +158,7 @@ void BrowserWidget::rescan(BrowserState& s) noexcept {
                 if (s.rows[i].path == keep) s.selected = static_cast<int>(i);
             }
         }
-        // A press or drag in progress points at a row index: drop it when the rows changed under it.
+        // A press in progress follows its file by path to the new row index; it is dropped if the file is gone.
         s.pressRow = -1;
         for (std::size_t i = 0; i < s.rows.size(); ++i) {
             if (!pressed.empty() && s.rows[i].path == pressed) s.pressRow = static_cast<int>(i);

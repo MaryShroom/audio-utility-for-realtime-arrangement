@@ -125,3 +125,5 @@ DONE src/ui/BrowserWidget.cpp  # 2E-2
 DONE src/ui/SidePanel.cpp  # 2E-2
 DONE src/ui/InspectorWidget.cpp  # 2E-2
 DONE src/ui/PianoRollWidget.cpp  # 2E-2
+DONE src/ui/MixerWidget.cpp  # 2E-3
+DONE src/ui/TimelineWidget.cpp  # 2E-3

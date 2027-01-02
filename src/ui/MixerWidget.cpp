@@ -165,7 +165,7 @@ void drawVerticalFader(
         theme::kInk.b
     );
 
-    // Thumb cap + center tick (matches AuraUi 16x18 fader cap)
+    // Thumb cap + center tick (16x18 cap)
     const RectPx thumb{cx - 8.0f, thumbY - 9.0f, 16.0f, 18.0f};
     addRectPxSafe(batch, thumb, vw, vh, theme::kPaper.r, theme::kPaper.g, theme::kPaper.b, 1);
     emitRectOutlinePx(batch, thumb, vw, vh, 1.0f, theme::kInk.r, theme::kInk.g, theme::kInk.b);
@@ -193,7 +193,7 @@ void drawStripBasics(
     int vh,
     std::vector<GlyphQuadPx>& scratch
 ) noexcept {
-    // Header divider line at y + 20 (matches AuraUi drawStripBasics)
+    // Header divider line at y + 20
     const RectPx headerBox{stripRect.x, stripRect.y, stripRect.w, 20.0f};
     drawCenteredText(batch, font, title, headerBox, vw, vh, theme::kInk, scratch);
 

@@ -1,4 +1,4 @@
-// The timeline, ported one to one from drawTimeline() in AuraUi.
+// The timeline / arrangement view.
 //
 //   +---------------------------------------------+
 //   |            TIMELINE / ARRANGEMENT VIEW      |  title   (kTitleH)
@@ -848,7 +848,7 @@ void drawAutomationLane(const Painter& paint, const AutomationLane& lane, const 
     fillHairlineH(paint, row.x, row.y + row.h - 1.0f, row.w, view, theme::kSoft);
 }
 
-// ---- Track header controls (record-arm, mute, solo are visual only for now) ----
+// ---- Track header controls (record-arm, mute, solo, automation lanes) ----
 constexpr float kBtnS = 18.0f;      // square button size
 constexpr float kBtnGap = 4.0f;
 constexpr float kMeterBarH = 7.0f;  // one channel bar
@@ -1399,7 +1399,7 @@ void TimelineWidget::update(
         const bool inTrackHeads = pointInRect(g.heads, m.x, m.y);
         const bool inBusHeads = g.busHeads.h > 0.0f && pointInRect(g.busHeads, m.x, m.y);
         if (mixer != nullptr && (inTrackHeads || inBusHeads)) {
-            // Mute / solo buttons in the track headers (record-arm does nothing yet). Anywhere
+            // Mute / solo buttons in the track headers (the record dot sends armRequest). Anywhere
             // else in a header selects the track.
             bool onButton = false;
             const std::size_t n = inTrackHeads ? std::min(trackCount, mixer->trackCount()) : 0;
@@ -1754,6 +1754,7 @@ void TimelineWidget::update(
         s.regionMoved = false;
     }
 
+    // Clip drags edit the live clip lists every frame; release records the undo step from dragBefore / midiBefore.
     // Do what the drag says. (leftPressed is also checked, so a very quick click still counts.)
     const bool held = m.leftDown || m.leftPressed;
     if (held) {
@@ -2908,8 +2909,8 @@ void TimelineWidget::render(
                     paint.fill(RectPx{lineX - half, ruler.y + 12.0f + static_cast<float>(row), 2.0f * half + 1.0f, 1.0f},
                                ruler, theme::kPlayhead);
                 }
-                // The line goes on through the loop strip, over the loop band (drawn above).   // <- new
-                paint.fill(RectPx{lineX, g.loop.y, 1.0f, kLoopH}, RectPx{ruler.x, g.loop.y, ruler.w, kLoopH},   // <- new
+                // The line goes on through the loop strip, over the loop band (drawn above).
+                paint.fill(RectPx{lineX, g.loop.y, 1.0f, kLoopH}, RectPx{ruler.x, g.loop.y, ruler.w, kLoopH},
                            theme::kPlayhead);
             }
             fillHairlineH(paint, bounds.x, bounds.y + kLanesTop, bounds.w, bounds, theme::kInk);
