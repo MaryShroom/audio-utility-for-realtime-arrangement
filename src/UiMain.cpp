@@ -1300,7 +1300,6 @@ int main(int argc, char** argv) {
                 m.startBeat = transport.framesToBeats(startFrame, sr);
                 mtakes.push_back(std::move(m));
             }
-            pianoKeysOn = true;   // the keys are how the notes get in
             if (!countIn && !transport.isPlaying()) transport.play();
         }
         if (countIn) {   // clicks first; the audio thread starts the song after the last one
@@ -1429,7 +1428,6 @@ int main(int argc, char** argv) {
                     toastState.push("At most " + std::to_string(kMaxAudioTakes) + " audio tracks can record at once.", aura::ui::ToastLevel::Warning);
                 } else {
                     t.recArm = !t.recArm;
-                    if (t.recArm && t.isMidi()) pianoKeysOn = true;   // (the keys play the armed MIDI tracks)
                 }
             }
         }
